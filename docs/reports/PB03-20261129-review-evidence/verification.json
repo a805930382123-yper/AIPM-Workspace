@@ -1,0 +1,83 @@
+{
+  "baseCommit": "8caa4afd733c1cb02aecb6184dde0affe0a05b64",
+  "candidateTree": "f735fe8e7a953f11608f25936f56ea4becdb085d",
+  "inputSha256": "9015d665f1bb145ed73ff93e192711486f755533912024114bccb164ce450dd7",
+  "node": "24.22.1",
+  "finalCheck": {
+    "command": "node .scratch/pb03-isolate.cjs check",
+    "exit": 0,
+    "tests": 1265,
+    "passed": 1265,
+    "failed": 0,
+    "skipped": 0,
+    "testDurationMs": 99010.0805,
+    "lintErrors": 0,
+    "lintWarnings": 751,
+    "buildModules": 333,
+    "viteDurationSeconds": 1.7
+  },
+  "target": {
+    "passed": 110,
+    "total": 110,
+    "durationMs": 24414.2325
+  },
+  "priorRuns": [
+    {
+      "tests": 1265,
+      "passed": 1264,
+      "failed": 1,
+      "reason": "Old UI filter count expected 4, now 5; builder repaired only old test"
+    },
+    {
+      "tests": 1265,
+      "passed": 1263,
+      "failed": 2,
+      "reason": "Existing search embedding request-count and WORK01 missing-data-root observations; both not reproduced in same-tree 20/20 targeted run or final complete run; no product/test relaxation"
+    }
+  ],
+  "evals": {
+    "standardExtract": "8/8, facts 21/21",
+    "newsRelevance": "12/12",
+    "weeklyReview": "9/9, 8 fake requests, 0 real requests"
+  },
+  "negativeControls": {
+    "baselineExit": 0,
+    "wrongDoneExit": 1,
+    "doubleParentExit": 1,
+    "forgedRefExit": 1
+  },
+  "browser": {
+    "version": "Edge 158.0.4370.45",
+    "viewports": [
+      [
+        1440,
+        900
+      ],
+      [
+        390,
+        844
+      ]
+    ],
+    "exit": 0,
+    "pageConsoleErrors": 0,
+    "externalRequests": 0,
+    "horizontalOverflow": false,
+    "actions": [
+      "manual reminder run",
+      "weekly category",
+      "acknowledge",
+      "snooze",
+      "correct week navigation and refresh",
+      "generate review",
+      "local plan and actual outputs",
+      "edit and archive",
+      "Markdown download",
+      "legacy edit",
+      "real-time period query",
+      "keyboard source navigation"
+    ]
+  },
+  "realModelRequests": 0,
+  "productCommit": "4148757f45d28d6381bd66ab1023d10393fe7eba",
+  "remoteCi": "Windows Node 22 and 24 completed/success; run 46249543840; independent jobs query, coordinator live-origin and run/commit handoff"
+}

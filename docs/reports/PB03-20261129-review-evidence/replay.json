@@ -1,0 +1,176 @@
+{
+  "schemaVersion": 1,
+  "runId": "2026-11-29T09-40-59-228Z-07137316",
+  "chain": "weekly-review",
+  "mode": "replay",
+  "recording": "synthetic-v1",
+  "cases": [
+    {
+      "id": "active-week",
+      "status": "PASS",
+      "requests": 1,
+      "aggregation": true,
+      "projection": true,
+      "measures": {
+        "structure": 1,
+        "referenceRate": 1,
+        "factRecall": 1,
+        "forbiddenAssertions": 0,
+        "partitionViolations": 0
+      },
+      "refs": [
+        "wiki:synthetic-guide",
+        "work:synthetic-review:closed"
+      ]
+    },
+    {
+      "id": "overdue-and-failures",
+      "status": "PASS",
+      "requests": 1,
+      "aggregation": true,
+      "projection": true,
+      "measures": {
+        "structure": 1,
+        "referenceRate": 1,
+        "factRecall": 1,
+        "forbiddenAssertions": 0,
+        "partitionViolations": 0
+      },
+      "refs": [
+        "work:synthetic-overdue",
+        "metric:automation:failed",
+        "run:synthetic-failure"
+      ]
+    },
+    {
+      "id": "restricted-source-filtered",
+      "status": "PASS",
+      "requests": 1,
+      "aggregation": true,
+      "projection": true,
+      "measures": {
+        "structure": 1,
+        "referenceRate": 1,
+        "factRecall": 1,
+        "forbiddenAssertions": 0,
+        "partitionViolations": 0
+      },
+      "refs": [
+        "wiki:synthetic-open",
+        "metric:knowledge:hidden"
+      ]
+    },
+    {
+      "id": "empty-week",
+      "status": "PASS",
+      "requests": 0,
+      "aggregation": true,
+      "projection": true,
+      "measures": {
+        "structure": 1,
+        "referenceRate": 1,
+        "factRecall": 1,
+        "forbiddenAssertions": 0,
+        "partitionViolations": 0
+      },
+      "refs": []
+    },
+    {
+      "id": "plan-mixed-completion",
+      "status": "PASS",
+      "requests": 1,
+      "aggregation": true,
+      "projection": true,
+      "measures": {
+        "structure": 1,
+        "referenceRate": 1,
+        "factRecall": 1,
+        "forbiddenAssertions": 0,
+        "partitionViolations": 0
+      },
+      "refs": [
+        "metric:weekly-plan:planned",
+        "metric:weekly-plan:done",
+        "weekly-task:00000000-0000-4000-8000-000000000001"
+      ]
+    },
+    {
+      "id": "plan-carry-split-source",
+      "status": "PASS",
+      "requests": 1,
+      "aggregation": true,
+      "projection": true,
+      "measures": {
+        "structure": 1,
+        "referenceRate": 1,
+        "factRecall": 1,
+        "forbiddenAssertions": 0,
+        "partitionViolations": 0
+      },
+      "refs": [
+        "metric:weekly-plan:planned",
+        "metric:weekly-plan:split",
+        "weekly-task-operation:00000000-0000-4000-8000-000000000100:00000000-0000-4000-8000-000000000013"
+      ]
+    },
+    {
+      "id": "plan-carry-split-target",
+      "status": "PASS",
+      "requests": 1,
+      "aggregation": true,
+      "projection": true,
+      "measures": {
+        "structure": 1,
+        "referenceRate": 1,
+        "factRecall": 1,
+        "forbiddenAssertions": 0,
+        "partitionViolations": 0
+      },
+      "refs": [
+        "metric:weekly-plan:planned",
+        "weekly-task:00000000-0000-4000-8000-000000000013"
+      ]
+    },
+    {
+      "id": "plan-source-failure",
+      "status": "PASS",
+      "requests": 1,
+      "aggregation": true,
+      "projection": true,
+      "measures": {
+        "structure": 1,
+        "referenceRate": 1,
+        "factRecall": 1,
+        "forbiddenAssertions": 0,
+        "partitionViolations": 0
+      },
+      "refs": []
+    },
+    {
+      "id": "plan-private-body",
+      "status": "PASS",
+      "requests": 1,
+      "aggregation": true,
+      "projection": true,
+      "measures": {
+        "structure": 1,
+        "referenceRate": 1,
+        "factRecall": 1,
+        "forbiddenAssertions": 0,
+        "partitionViolations": 0
+      },
+      "refs": [
+        "weekly-task:00000000-0000-4000-8000-000000000020",
+        "metric:weekly-plan:done"
+      ]
+    }
+  ],
+  "summary": {
+    "passed": 9,
+    "total": 9,
+    "pass": true,
+    "fakeRequests": 8,
+    "networkRequests": 0,
+    "realModelRequests": 0
+  }
+}

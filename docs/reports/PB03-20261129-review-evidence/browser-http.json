@@ -1,0 +1,437 @@
+{
+  "http": [
+    {
+      "url": "/api/weekly-plans/session",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/status",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/schedules",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/schedules/system.selfcheck",
+      "method": "PATCH",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/schedules/news.daily",
+      "method": "PATCH",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/schedules/wiki.lint",
+      "method": "PATCH",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/schedules/wiki.inspect",
+      "method": "PATCH",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/schedules/work.reminders",
+      "method": "PATCH",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/schedules/review.weekly",
+      "method": "PATCH",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/reminders",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/reminders/settings",
+      "method": "PATCH",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/weekly-reviews",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/weekly-reviews/settings",
+      "method": "PATCH",
+      "status": 200
+    },
+    {
+      "url": "/api/product-blueprints",
+      "method": "POST",
+      "status": 201
+    },
+    {
+      "url": "/api/product-blueprints",
+      "method": "POST",
+      "status": 201
+    },
+    {
+      "url": "/api/weekly-plans/2026-W47",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/weekly-plans/2026-W47/commands",
+      "method": "POST",
+      "status": 200
+    },
+    {
+      "url": "/api/weekly-plans/2026-W47",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/weekly-plans/2026-W47/commands",
+      "method": "POST",
+      "status": 200
+    },
+    {
+      "url": "/api/weekly-plans/2026-W47",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/weekly-plans/2026-W47/commands",
+      "method": "POST",
+      "status": 200
+    },
+    {
+      "url": "/api/weekly-plans/2026-W47",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/weekly-plans/2026-W47/commands",
+      "method": "POST",
+      "status": 200
+    },
+    {
+      "url": "/api/weekly-plans/2026-W47",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/weekly-plans/2026-W47/commands",
+      "method": "POST",
+      "status": 200
+    },
+    {
+      "url": "/api/weekly-plans/2026-W47",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/weekly-plans/2026-W47/commands",
+      "method": "POST",
+      "status": 200
+    },
+    {
+      "url": "/api/weekly-plans/2026-W47",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/weekly-plans/2026-W47/commands",
+      "method": "POST",
+      "status": 200
+    },
+    {
+      "url": "/api/weekly-plans/2026-W47",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/weekly-plans/2026-W47/commands",
+      "method": "POST",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/tasks/work.reminders/run",
+      "method": "POST",
+      "status": 202
+    },
+    {
+      "url": "/api/automation/runs/d2e66eb5-0a86-48ce-82ac-81a99da7647b",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/runs/d2e66eb5-0a86-48ce-82ac-81a99da7647b",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/reminders?status=all",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/tasks/work.reminders/run",
+      "method": "POST",
+      "status": 202
+    },
+    {
+      "url": "/api/automation/runs/525f0379-65a7-4b74-b1f2-887351c71863",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/runs/525f0379-65a7-4b74-b1f2-887351c71863",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/reminders",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/weekly-reviews/2026-W47/regenerate",
+      "method": "POST",
+      "status": 202
+    },
+    {
+      "url": "/api/automation/runs/3cd37360-00e3-4c7f-8cf5-aa230111ab1e",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/runs/3cd37360-00e3-4c7f-8cf5-aa230111ab1e",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/weekly-reviews/2026-W47",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/weekly-plans/2026-W47",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/weekly-plans/2026-W47/commands",
+      "method": "POST",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/weekly-reviews/2026-W47",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/tasks/work.reminders/run",
+      "method": "POST",
+      "status": 202
+    },
+    {
+      "url": "/api/automation/runs/e6d6cf0f-35e1-4da0-bff8-cc4d8d6aa80b",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/runs/e6d6cf0f-35e1-4da0-bff8-cc4d8d6aa80b",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/reminders?status=all",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/weekly-reviews/2026-W48/regenerate",
+      "method": "POST",
+      "status": 202
+    },
+    {
+      "url": "/api/automation/runs/bf08c418-08b7-48d2-8e96-3fba4db8a280",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/runs/bf08c418-08b7-48d2-8e96-3fba4db8a280",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/weekly-reviews/2026-W48",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/weekly-reviews/2026-W46",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/reminders",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/tasks/work.reminders/run",
+      "method": "POST",
+      "status": 202
+    },
+    {
+      "url": "/api/automation/runs/30c2bd74-d4bc-474f-9fa6-9e4e992b56a1",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/runs/30c2bd74-d4bc-474f-9fa6-9e4e992b56a1",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/reminders",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/weekly-reviews/2026-W45/regenerate",
+      "method": "POST",
+      "status": 202
+    },
+    {
+      "url": "/api/automation/runs/0c061a3f-9c0a-483b-97fc-edfca0fc4822",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/runs/0c061a3f-9c0a-483b-97fc-edfca0fc4822",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/weekly-reviews/2026-W45",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/runs/b84979f8-bc34-46b6-a3ac-c5fc01c5e282",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/runs/b84979f8-bc34-46b6-a3ac-c5fc01c5e282",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/runs/48d2b2df-3e9a-4719-a973-bc4d6b5f8bcb",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/runs/48d2b2df-3e9a-4719-a973-bc4d6b5f8bcb",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/weekly-reviews/2026-W47",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/weekly-reviews/2026-W47",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/weekly-reviews/2026-W46",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/runs/2510d666-9afc-4fc8-8c43-6a86621c2a86",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/runs/2510d666-9afc-4fc8-8c43-6a86621c2a86",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/runs/5550341f-661f-4752-b155-39ff8afbbf11",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/runs/5550341f-661f-4752-b155-39ff8afbbf11",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/weekly-reviews/2026-W47",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/weekly-reviews/2026-W47",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/weekly-reviews/2026-W46",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/weekly-plans/session",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/status",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/weekly-reviews/2026-W47",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/weekly-reviews/2026-W46",
+      "method": "GET",
+      "status": 200
+    }
+  ],
+  "assertions": [
+    "two genuine product blueprints created",
+    "HTTP immutable snapshot, explicit 3/1/2.5 and carry/split gold, scan read-only, task completion resolves reminder",
+    "corrupt plan preserves prior reminders and produces error section without fake zeros",
+    "real backup CLI restored old and new archives unchanged"
+  ],
+  "widths": [
+    1440,
+    390
+  ],
+  "errors": [],
+  "external": [],
+  "backup": [
+    {
+      "action": "export",
+      "exit": 0
+    },
+    {
+      "action": "restore",
+      "exit": 0
+    }
+  ],
+  "browser": "158.0.4370.45"
+}

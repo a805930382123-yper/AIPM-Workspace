@@ -1,0 +1,24 @@
+{
+  "http": [
+    {
+      "url": "/api/weekly-plans/session",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "url": "/api/automation/status",
+      "method": "GET",
+      "status": 200
+    }
+  ],
+  "assertions": [
+    "Keyboard opens review tab and task source links to correct week at both sizes"
+  ],
+  "widths": [
+    1440,
+    390
+  ],
+  "errors": [],
+  "external": [],
+  "backup": []
+}

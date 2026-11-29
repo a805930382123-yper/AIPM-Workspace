@@ -1,0 +1,102 @@
+{
+  "baseCommit": "8caa4afd733c1cb02aecb6184dde0affe0a05b64",
+  "combinedSha256": "9015d665f1bb145ed73ff93e192711486f755533912024114bccb164ce450dd7",
+  "files": [
+    {
+      "path": "app/App.tsx",
+      "sha256": "bfdf8bf8f34e90a6f7bdd7348e52ef2bceebcbf65f84b5acc02994cdac6ca9af"
+    },
+    {
+      "path": "app/components/PeriodReview.tsx",
+      "sha256": "1af0bd8277d7054356f7b4387f48c400c656184073313d0e32dc37ae231a3a04"
+    },
+    {
+      "path": "app/components/automation/InboxTab.tsx",
+      "sha256": "2860788ad513cdeadae796b56000ba71a01bc271708e64033a5d016c38b8b6c8"
+    },
+    {
+      "path": "app/components/automation/WorkRemindersPanel.tsx",
+      "sha256": "ab0b8485be648e832e3084fe126a676cf08c359b9097852e85adf58f6103420d"
+    },
+    {
+      "path": "app/components/automation/automationMeta.ts",
+      "sha256": "4edce57047d808b3b6d20850acec67b6f45da02129836df963829e59f845ef45"
+    },
+    {
+      "path": "app/home.css",
+      "sha256": "81684220da35afa6ea3f3c6c9d12736b3035122cfcbfca864b13e15c64459106"
+    },
+    {
+      "path": "app/pages/AutomationPage.tsx",
+      "sha256": "d3d9d622ea01024a215d88bb1f1f265166b59a716122027d86425e8541995644"
+    },
+    {
+      "path": "evals/cases/weekly-review/synthetic-v1.json",
+      "sha256": "3ec912b4dcf7ff56124d6f0190b7570f24f700351ee52ed443da8af83f769956"
+    },
+    {
+      "path": "scripts/eval/weekly-review.mjs",
+      "sha256": "9c19bd11a666b36d765efe0f6286812d40e068cbd92f4292f373abbe177c7928"
+    },
+    {
+      "path": "server/index.ts",
+      "sha256": "390475921dcecac43e6c72b913278dc8477f31852c61a3a890626504bf9847f4"
+    },
+    {
+      "path": "services/automation/desktop-notify.ts",
+      "sha256": "d549e5324465c8ab2248b9e7faa14bd4fe24d82e5e63ec2f0817cf3abbcce892"
+    },
+    {
+      "path": "services/automation/reminders.ts",
+      "sha256": "9c2a3c4f3396ff8637d0d372b969920b6f1f807515c2342f7f154cf0f3e33d3f"
+    },
+    {
+      "path": "services/automation/tasks/work-reminders.ts",
+      "sha256": "7c498bcac09c3cfeb8e683b633c0b3b0f757858d6684f3871caa6c686d00f4be"
+    },
+    {
+      "path": "services/automation/weekly-review-snapshot.ts",
+      "sha256": "275a48eb206dd2ba7e2679dd3c545e4cc8606f25e2791b2f5b0e40b4271897ba"
+    },
+    {
+      "path": "services/automation/weekly-review-store.ts",
+      "sha256": "df42707ff332f7aec78eecd11bede7512371e5ce70be937cbbb8b3b66eb56485"
+    },
+    {
+      "path": "services/weekly-plans/store.ts",
+      "sha256": "41fc09599f69a92acf04412b61f1c3d882f70ab10a3454fa7975c38d1677f9b7"
+    },
+    {
+      "path": "services/weekly-plans/week.ts",
+      "sha256": "ed52c3d3e4b7406606f7f2e1f33f3309bdd7736e57f013ea854d982b73b93f8c"
+    },
+    {
+      "path": "tests/autoux02-ui.test.tsx",
+      "sha256": "1d747cd4bb3f0a0acd6d569e594a980ffa6d80898a9529dc0296a40f7dbb5512"
+    },
+    {
+      "path": "tests/pb03-automation.test.ts",
+      "sha256": "b4663d579432efffe41e37499ab2b1957b1cae0d3bfaa94ef2f02dc19ea73976"
+    },
+    {
+      "path": "tests/pb03-backup.test.ts",
+      "sha256": "773d7462fcf687e2b453ac1add748836075b71a55ee482dccb9f9821bf53baa4"
+    },
+    {
+      "path": "tests/pb03-http.test.ts",
+      "sha256": "d0b370b07f37bb58af6bbad1e0a103b2639e41a5ffeb38a5b78132a639d5e800"
+    },
+    {
+      "path": "tests/pb03-replay.test.ts",
+      "sha256": "3f95dcbcb3e9ff69d367d8ccb3fc68501173456d37bde5d2a1afcf8a1f29c22a"
+    },
+    {
+      "path": "tests/pb03-review.test.ts",
+      "sha256": "6ef9893f9fdd4cdf1e12eae3385496699d36f0c33a0717bd0ff54b448c74c4ed"
+    },
+    {
+      "path": "tests/pb03-ui.test.tsx",
+      "sha256": "d4e92eb661607d47674a8618d9281d669313745a196455f930037a5e66ee1790"
+    }
+  ]
+}
