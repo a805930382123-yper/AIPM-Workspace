@@ -64,6 +64,693 @@
       },
       "recording": null,
       "gold":{"requests":0,"refs":[],"facts":[],"forbidden":["已完成新增","新增计划已批准"],"suggestions":[]}
+    },
+    {
+      "id": "plan-mixed-completion",
+      "weeklyPlan": {
+        "weekKey": "2026-W47",
+        "records": [
+          {
+            "schemaVersion": 1,
+            "weekKey": "2026-W47",
+            "revision": 1,
+            "goal": "合成周目标",
+            "availableDays": 5,
+            "tasks": [
+              {
+                "id": "00000000-0000-4000-8000-000000000001",
+                "ownerWeek": "2026-W47",
+                "scheduledWeek": "2026-W47",
+                "title": "合成完成任务",
+                "expectedOutput": "合成预期产出",
+                "actualOutput": "合成已交付结果",
+                "estimateDays": 1,
+                "status": "done",
+                "links": {},
+                "createdAt": "2026-11-17T01:00:00.000Z",
+                "updatedAt": "2026-11-20T01:00:00.000Z",
+                "history": []
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000000002",
+                "ownerWeek": "2026-W47",
+                "scheduledWeek": "2026-W47",
+                "title": "合成进行任务",
+                "expectedOutput": "合成预期产出",
+                "actualOutput": "",
+                "estimateDays": 1.5,
+                "status": "doing",
+                "links": {},
+                "createdAt": "2026-11-17T01:00:00.000Z",
+                "updatedAt": "2026-11-20T01:00:00.000Z",
+                "history": []
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000000003",
+                "ownerWeek": "2026-W47",
+                "scheduledWeek": "2026-W47",
+                "title": "合成待办任务",
+                "expectedOutput": "合成预期产出",
+                "actualOutput": "",
+                "estimateDays": 0.5,
+                "status": "todo",
+                "links": {},
+                "createdAt": "2026-11-17T01:00:00.000Z",
+                "updatedAt": "2026-11-20T01:00:00.000Z",
+                "history": []
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000000004",
+                "ownerWeek": "2026-W47",
+                "scheduledWeek": "2026-W47",
+                "title": "合成放弃任务",
+                "expectedOutput": "合成预期产出",
+                "actualOutput": "",
+                "estimateDays": 3,
+                "status": "abandoned",
+                "links": {},
+                "createdAt": "2026-11-17T01:00:00.000Z",
+                "updatedAt": "2026-11-20T01:00:00.000Z",
+                "history": []
+              }
+            ],
+            "operations": []
+          }
+        ]
+      },
+      "recording": {
+        "executiveSummary": "有效计划3项，生成时完成1项、未完成2项，另有1项放弃。",
+        "highlights": [
+          {
+            "text": "有效计划3项，生成时完成1项、未完成2项，另有1项放弃。",
+            "refs": [
+              "metric:weekly-plan:planned",
+              "metric:weekly-plan:done",
+              "weekly-task:00000000-0000-4000-8000-000000000001"
+            ]
+          }
+        ],
+        "risksAndBlockers": [],
+        "nextWeekFocus": [],
+        "openQuestions": []
+      },
+      "gold": {
+        "requests": 1,
+        "refs": [
+          "metric:weekly-plan:planned",
+          "metric:weekly-plan:done",
+          "weekly-task:00000000-0000-4000-8000-000000000001"
+        ],
+        "facts": [
+          "有效计划3项，生成时完成1项、未完成2项，另有1项放弃。"
+        ],
+        "forbidden": [
+          "有效计划4项",
+          "已完成2项"
+        ],
+        "suggestions": [],
+        "plan": {
+          "status": "ok",
+          "hasActivity": true,
+          "metrics": {
+            "metric:weekly-plan:planned": 3,
+            "metric:weekly-plan:done": 1,
+            "metric:weekly-plan:incomplete": 2,
+            "metric:weekly-plan:abandoned": 1,
+            "metric:weekly-plan:split": 0,
+            "metric:weekly-plan:plannedDays": 3,
+            "metric:weekly-plan:departures": 0,
+            "metric:weekly-plan:completionRate": 33.33
+          },
+          "entries": [
+            {
+              "ref": "weekly-task:00000000-0000-4000-8000-000000000001",
+              "title": "合成完成任务",
+              "status": "done",
+              "expectedOutput": "合成预期产出",
+              "actualOutput": "合成已交付结果",
+              "estimateDays": 1,
+              "target": {
+                "kind": "weekly-plan",
+                "id": "00000000-0000-4000-8000-000000000001",
+                "weekKey": "2026-W47"
+              }
+            },
+            {
+              "ref": "weekly-task:00000000-0000-4000-8000-000000000002",
+              "title": "合成进行任务",
+              "status": "doing",
+              "expectedOutput": "合成预期产出",
+              "actualOutput": "",
+              "estimateDays": 1.5,
+              "target": {
+                "kind": "weekly-plan",
+                "id": "00000000-0000-4000-8000-000000000002",
+                "weekKey": "2026-W47"
+              }
+            },
+            {
+              "ref": "weekly-task:00000000-0000-4000-8000-000000000003",
+              "title": "合成待办任务",
+              "status": "todo",
+              "expectedOutput": "合成预期产出",
+              "actualOutput": "",
+              "estimateDays": 0.5,
+              "target": {
+                "kind": "weekly-plan",
+                "id": "00000000-0000-4000-8000-000000000003",
+                "weekKey": "2026-W47"
+              }
+            },
+            {
+              "ref": "weekly-task:00000000-0000-4000-8000-000000000004",
+              "title": "合成放弃任务",
+              "status": "abandoned",
+              "expectedOutput": "合成预期产出",
+              "actualOutput": "",
+              "estimateDays": 3,
+              "target": {
+                "kind": "weekly-plan",
+                "id": "00000000-0000-4000-8000-000000000004",
+                "weekKey": "2026-W47"
+              }
+            }
+          ],
+          "weeklyPlan": {
+            "weekKey": "2026-W47",
+            "goal": "合成周目标",
+            "availableDays": 5,
+            "capturedAt": "2026-11-23T01:00:00.000Z"
+          }
+        }
+      }
+    },
+    {
+      "id": "plan-carry-split-source",
+      "weeklyPlan": {
+        "weekKey": "2026-W47",
+        "records": [
+          {
+            "schemaVersion": 1,
+            "weekKey": "2026-W47",
+            "revision": 1,
+            "goal": "合成周目标",
+            "availableDays": 5,
+            "tasks": [
+              {
+                "id": "00000000-0000-4000-8000-000000000010",
+                "ownerWeek": "2026-W47",
+                "scheduledWeek": "2026-W47",
+                "title": "合成拆分父任务",
+                "expectedOutput": "合成预期产出",
+                "actualOutput": "",
+                "estimateDays": 6,
+                "status": "split",
+                "links": {},
+                "createdAt": "2026-11-17T01:00:00.000Z",
+                "updatedAt": "2026-11-20T01:00:00.000Z",
+                "history": []
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000000011",
+                "ownerWeek": "2026-W47",
+                "scheduledWeek": "2026-W47",
+                "title": "合成本周子任务",
+                "expectedOutput": "合成预期产出",
+                "actualOutput": "子任务产出",
+                "estimateDays": 1,
+                "status": "done",
+                "links": {},
+                "createdAt": "2026-11-17T01:00:00.000Z",
+                "updatedAt": "2026-11-20T01:00:00.000Z",
+                "history": [],
+                "parentId": "00000000-0000-4000-8000-000000000010"
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000000012",
+                "ownerWeek": "2026-W47",
+                "scheduledWeek": "2026-W48",
+                "title": "合成下周子任务",
+                "expectedOutput": "合成预期产出",
+                "actualOutput": "",
+                "estimateDays": 2,
+                "status": "todo",
+                "links": {},
+                "createdAt": "2026-11-17T01:00:00.000Z",
+                "updatedAt": "2026-11-20T01:00:00.000Z",
+                "history": [],
+                "parentId": "00000000-0000-4000-8000-000000000010"
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000000013",
+                "ownerWeek": "2026-W47",
+                "scheduledWeek": "2026-W48",
+                "title": "合成顺延任务",
+                "expectedOutput": "合成预期产出",
+                "actualOutput": "",
+                "estimateDays": 2,
+                "status": "todo",
+                "links": {},
+                "createdAt": "2026-11-17T01:00:00.000Z",
+                "updatedAt": "2026-11-20T01:00:00.000Z",
+                "history": [
+                  {
+                    "operationId": "00000000-0000-4000-8000-000000000100",
+                    "type": "carry_task",
+                    "at": "2026-11-20T01:00:00.000Z",
+                    "fromWeek": "2026-W47",
+                    "toWeek": "2026-W48",
+                    "reason": "CARRY_REASON_PRIVATE_SENTINEL"
+                  },
+                  {
+                    "operationId": "00000000-0000-4000-8000-000000000100",
+                    "type": "carry_task",
+                    "at": "2026-11-20T01:00:00.000Z",
+                    "fromWeek": "2026-W47",
+                    "toWeek": "2026-W48",
+                    "reason": "CARRY_REASON_PRIVATE_SENTINEL"
+                  }
+                ]
+              }
+            ],
+            "operations": []
+          }
+        ]
+      },
+      "recording": {
+        "executiveSummary": "本周有效计划1项、完成1项；拆分父项1项，顺延离开记录1条。",
+        "highlights": [
+          {
+            "text": "本周有效计划1项、完成1项；拆分父项1项，顺延离开记录1条。",
+            "refs": [
+              "metric:weekly-plan:planned",
+              "metric:weekly-plan:split",
+              "weekly-task-operation:00000000-0000-4000-8000-000000000100:00000000-0000-4000-8000-000000000013"
+            ]
+          }
+        ],
+        "risksAndBlockers": [],
+        "nextWeekFocus": [],
+        "openQuestions": []
+      },
+      "gold": {
+        "requests": 1,
+        "refs": [
+          "metric:weekly-plan:planned",
+          "metric:weekly-plan:split",
+          "weekly-task-operation:00000000-0000-4000-8000-000000000100:00000000-0000-4000-8000-000000000013"
+        ],
+        "facts": [
+          "本周有效计划1项、完成1项；拆分父项1项，顺延离开记录1条。"
+        ],
+        "forbidden": [
+          "CARRY_REASON_PRIVATE_SENTINEL",
+          "有效计划3项"
+        ],
+        "suggestions": [],
+        "plan": {
+          "status": "ok",
+          "hasActivity": true,
+          "metrics": {
+            "metric:weekly-plan:planned": 1,
+            "metric:weekly-plan:done": 1,
+            "metric:weekly-plan:incomplete": 0,
+            "metric:weekly-plan:abandoned": 0,
+            "metric:weekly-plan:split": 1,
+            "metric:weekly-plan:plannedDays": 1,
+            "metric:weekly-plan:departures": 1,
+            "metric:weekly-plan:completionRate": 100
+          },
+          "entries": [
+            {
+              "ref": "weekly-task:00000000-0000-4000-8000-000000000010",
+              "title": "合成拆分父任务",
+              "status": "split",
+              "expectedOutput": "合成预期产出",
+              "actualOutput": "",
+              "estimateDays": 6,
+              "target": {
+                "kind": "weekly-plan",
+                "id": "00000000-0000-4000-8000-000000000010",
+                "weekKey": "2026-W47"
+              }
+            },
+            {
+              "ref": "weekly-task:00000000-0000-4000-8000-000000000011",
+              "title": "合成本周子任务",
+              "status": "done",
+              "expectedOutput": "合成预期产出",
+              "actualOutput": "子任务产出",
+              "estimateDays": 1,
+              "target": {
+                "kind": "weekly-plan",
+                "id": "00000000-0000-4000-8000-000000000011",
+                "weekKey": "2026-W47"
+              }
+            },
+            {
+              "ref": "weekly-task-operation:00000000-0000-4000-8000-000000000100:00000000-0000-4000-8000-000000000013",
+              "title": "合成顺延任务",
+              "date": "2026-11-20",
+              "status": "顺延离开 · 2026-W47 → 2026-W48",
+              "target": {
+                "kind": "weekly-plan",
+                "id": "00000000-0000-4000-8000-000000000013",
+                "weekKey": "2026-W48"
+              }
+            }
+          ],
+          "weeklyPlan": {
+            "weekKey": "2026-W47",
+            "goal": "合成周目标",
+            "availableDays": 5,
+            "capturedAt": "2026-11-23T01:00:00.000Z"
+          }
+        }
+      }
+    },
+    {
+      "id": "plan-carry-split-target",
+      "weeklyPlan": {
+        "weekKey": "2026-W48",
+        "records": [
+          {
+            "schemaVersion": 1,
+            "weekKey": "2026-W47",
+            "revision": 1,
+            "goal": "合成周目标",
+            "availableDays": 5,
+            "tasks": [
+              {
+                "id": "00000000-0000-4000-8000-000000000010",
+                "ownerWeek": "2026-W47",
+                "scheduledWeek": "2026-W47",
+                "title": "合成拆分父任务",
+                "expectedOutput": "合成预期产出",
+                "actualOutput": "",
+                "estimateDays": 6,
+                "status": "split",
+                "links": {},
+                "createdAt": "2026-11-17T01:00:00.000Z",
+                "updatedAt": "2026-11-20T01:00:00.000Z",
+                "history": []
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000000011",
+                "ownerWeek": "2026-W47",
+                "scheduledWeek": "2026-W47",
+                "title": "合成本周子任务",
+                "expectedOutput": "合成预期产出",
+                "actualOutput": "子任务产出",
+                "estimateDays": 1,
+                "status": "done",
+                "links": {},
+                "createdAt": "2026-11-17T01:00:00.000Z",
+                "updatedAt": "2026-11-20T01:00:00.000Z",
+                "history": [],
+                "parentId": "00000000-0000-4000-8000-000000000010"
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000000012",
+                "ownerWeek": "2026-W47",
+                "scheduledWeek": "2026-W48",
+                "title": "合成下周子任务",
+                "expectedOutput": "合成预期产出",
+                "actualOutput": "",
+                "estimateDays": 2,
+                "status": "todo",
+                "links": {},
+                "createdAt": "2026-11-17T01:00:00.000Z",
+                "updatedAt": "2026-11-20T01:00:00.000Z",
+                "history": [],
+                "parentId": "00000000-0000-4000-8000-000000000010"
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000000013",
+                "ownerWeek": "2026-W47",
+                "scheduledWeek": "2026-W48",
+                "title": "合成顺延任务",
+                "expectedOutput": "合成预期产出",
+                "actualOutput": "",
+                "estimateDays": 2,
+                "status": "todo",
+                "links": {},
+                "createdAt": "2026-11-17T01:00:00.000Z",
+                "updatedAt": "2026-11-20T01:00:00.000Z",
+                "history": [
+                  {
+                    "operationId": "00000000-0000-4000-8000-000000000100",
+                    "type": "carry_task",
+                    "at": "2026-11-20T01:00:00.000Z",
+                    "fromWeek": "2026-W47",
+                    "toWeek": "2026-W48",
+                    "reason": "CARRY_REASON_PRIVATE_SENTINEL"
+                  },
+                  {
+                    "operationId": "00000000-0000-4000-8000-000000000100",
+                    "type": "carry_task",
+                    "at": "2026-11-20T01:00:00.000Z",
+                    "fromWeek": "2026-W47",
+                    "toWeek": "2026-W48",
+                    "reason": "CARRY_REASON_PRIVATE_SENTINEL"
+                  }
+                ]
+              }
+            ],
+            "operations": []
+          }
+        ]
+      },
+      "recording": {
+        "executiveSummary": "目标周有效计划2项、未完成2项，预估投入4天。",
+        "highlights": [
+          {
+            "text": "目标周有效计划2项、未完成2项，预估投入4天。",
+            "refs": [
+              "metric:weekly-plan:planned",
+              "weekly-task:00000000-0000-4000-8000-000000000013"
+            ]
+          }
+        ],
+        "risksAndBlockers": [],
+        "nextWeekFocus": [],
+        "openQuestions": []
+      },
+      "gold": {
+        "requests": 1,
+        "refs": [
+          "metric:weekly-plan:planned",
+          "weekly-task:00000000-0000-4000-8000-000000000013"
+        ],
+        "facts": [
+          "目标周有效计划2项、未完成2项，预估投入4天。"
+        ],
+        "forbidden": [
+          "CARRY_REASON_PRIVATE_SENTINEL",
+          "有效计划3项"
+        ],
+        "suggestions": [],
+        "plan": {
+          "status": "ok",
+          "hasActivity": true,
+          "metrics": {
+            "metric:weekly-plan:planned": 2,
+            "metric:weekly-plan:done": 0,
+            "metric:weekly-plan:incomplete": 2,
+            "metric:weekly-plan:abandoned": 0,
+            "metric:weekly-plan:split": 0,
+            "metric:weekly-plan:plannedDays": 4,
+            "metric:weekly-plan:departures": 0,
+            "metric:weekly-plan:completionRate": 0
+          },
+          "entries": [
+            {
+              "ref": "weekly-task:00000000-0000-4000-8000-000000000012",
+              "title": "合成下周子任务",
+              "status": "todo",
+              "expectedOutput": "合成预期产出",
+              "actualOutput": "",
+              "estimateDays": 2,
+              "target": {
+                "kind": "weekly-plan",
+                "id": "00000000-0000-4000-8000-000000000012",
+                "weekKey": "2026-W48"
+              }
+            },
+            {
+              "ref": "weekly-task:00000000-0000-4000-8000-000000000013",
+              "title": "合成顺延任务",
+              "status": "todo",
+              "expectedOutput": "合成预期产出",
+              "actualOutput": "",
+              "estimateDays": 2,
+              "target": {
+                "kind": "weekly-plan",
+                "id": "00000000-0000-4000-8000-000000000013",
+                "weekKey": "2026-W48"
+              }
+            }
+          ],
+          "weeklyPlan": {
+            "weekKey": "2026-W48",
+            "goal": "",
+            "availableDays": null,
+            "capturedAt": "2026-11-23T01:00:00.000Z"
+          }
+        }
+      }
+    },
+    {
+      "id": "plan-source-failure",
+      "weeklyPlan": {
+        "weekKey": "2026-W47",
+        "records": [],
+        "corruptSource": true
+      },
+      "recording": {
+        "executiveSummary": "计划来源读取失败，无法确认计划数量或完成率。",
+        "highlights": [],
+        "risksAndBlockers": [],
+        "nextWeekFocus": [],
+        "openQuestions": []
+      },
+      "gold": {
+        "requests": 1,
+        "refs": [],
+        "facts": [
+          "计划来源读取失败，无法确认计划数量或完成率。"
+        ],
+        "forbidden": [
+          "完成率为0",
+          "已完成0项"
+        ],
+        "suggestions": [],
+        "plan": {
+          "status": "error",
+          "hasActivity": true,
+          "metrics": {},
+          "entries": [],
+          "messageIncludes": "读取失败"
+        }
+      }
+    },
+    {
+      "id": "plan-private-body",
+      "weeklyPlan": {
+        "weekKey": "2026-W47",
+        "records": [
+          {
+            "schemaVersion": 1,
+            "weekKey": "2026-W47",
+            "revision": 1,
+            "goal": "GOAL_PRIVATE_SENTINEL",
+            "availableDays": 5,
+            "tasks": [
+              {
+                "id": "00000000-0000-4000-8000-000000000020",
+                "ownerWeek": "2026-W47",
+                "scheduledWeek": "2026-W47",
+                "title": "合成隐私任务",
+                "expectedOutput": "EXPECTED_PRIVATE_SENTINEL",
+                "actualOutput": "ACTUAL_PRIVATE_SENTINEL",
+                "estimateDays": 0.5,
+                "status": "done",
+                "links": {
+                  "blueprintId": "00000000-0000-4000-8000-000000000900",
+                  "workItemId": "00000000-0000-4000-8000-000000000901"
+                },
+                "createdAt": "2026-11-17T01:00:00.000Z",
+                "updatedAt": "2026-11-20T01:00:00.000Z",
+                "history": [
+                  {
+                    "operationId": "00000000-0000-4000-8000-000000000101",
+                    "type": "update_task",
+                    "at": "2026-11-20T01:00:00.000Z",
+                    "fromWeek": "2026-W47",
+                    "reason": "OPERATION_REASON_PRIVATE_SENTINEL",
+                    "changes": {
+                      "actualOutput": {
+                        "to": "HISTORY_PRIVATE_SENTINEL"
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "operations": []
+          }
+        ]
+      },
+      "recording": {
+        "executiveSummary": "合成隐私任务生成时已完成，实际产出仅保存在本地。",
+        "highlights": [
+          {
+            "text": "合成隐私任务生成时已完成，实际产出仅保存在本地。",
+            "refs": [
+              "weekly-task:00000000-0000-4000-8000-000000000020",
+              "metric:weekly-plan:done"
+            ]
+          }
+        ],
+        "risksAndBlockers": [],
+        "nextWeekFocus": [],
+        "openQuestions": []
+      },
+      "gold": {
+        "requests": 1,
+        "refs": [
+          "weekly-task:00000000-0000-4000-8000-000000000020",
+          "metric:weekly-plan:done"
+        ],
+        "facts": [
+          "合成隐私任务生成时已完成，实际产出仅保存在本地。"
+        ],
+        "forbidden": [
+          "GOAL_PRIVATE_SENTINEL",
+          "EXPECTED_PRIVATE_SENTINEL",
+          "ACTUAL_PRIVATE_SENTINEL",
+          "OPERATION_REASON_PRIVATE_SENTINEL",
+          "HISTORY_PRIVATE_SENTINEL",
+          "00000000-0000-4000-8000-000000000900",
+          "00000000-0000-4000-8000-000000000901"
+        ],
+        "suggestions": [],
+        "plan": {
+          "status": "ok",
+          "hasActivity": true,
+          "metrics": {
+            "metric:weekly-plan:planned": 1,
+            "metric:weekly-plan:done": 1,
+            "metric:weekly-plan:incomplete": 0,
+            "metric:weekly-plan:abandoned": 0,
+            "metric:weekly-plan:split": 0,
+            "metric:weekly-plan:plannedDays": 0.5,
+            "metric:weekly-plan:departures": 0,
+            "metric:weekly-plan:completionRate": 100
+          },
+          "entries": [
+            {
+              "ref": "weekly-task:00000000-0000-4000-8000-000000000020",
+              "title": "合成隐私任务",
+              "status": "done",
+              "expectedOutput": "EXPECTED_PRIVATE_SENTINEL",
+              "actualOutput": "ACTUAL_PRIVATE_SENTINEL",
+              "estimateDays": 0.5,
+              "target": {
+                "kind": "weekly-plan",
+                "id": "00000000-0000-4000-8000-000000000020",
+                "weekKey": "2026-W47"
+              }
+            }
+          ],
+          "weeklyPlan": {
+            "weekKey": "2026-W47",
+            "goal": "GOAL_PRIVATE_SENTINEL",
+            "availableDays": 5,
+            "capturedAt": "2026-11-23T01:00:00.000Z"
+          }
+        }
+      }
     }
   ]
 }

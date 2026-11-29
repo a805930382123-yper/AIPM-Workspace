@@ -31,6 +31,7 @@ export function desktopToastXml(notice: DesktopNotice): string {
     title = notice.itemTitle;
     if (notice.kind === 'due_follow_up') detail = notice.count ? '跟进已逾期 ' + notice.count + ' 天' : '今日到期跟进';
     else if (notice.kind === 'stale_item') detail = '久未推进';
+    else if (notice.kind === 'weekly_task_due') detail = notice.count ? '周任务已逾期' : '周任务本周到期';
     else detail = '有 ' + notice.count + ' 条新资料待分析';
   }
   const escape = (label: string) =>

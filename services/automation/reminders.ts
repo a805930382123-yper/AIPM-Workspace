@@ -14,8 +14,9 @@ import type { WorkItemKind } from '../work-items/types.ts';
 import { sendDesktopNotice, type DesktopNotice, type DesktopNotifier } from './desktop-notify.ts';
 import { isIsoDate, runIdPattern } from './ledger.ts';
 import type { AutomationIssue } from './types.ts';
+import { validWeekKey } from '../weekly-plans/week.ts';
 
-const kinds = ['due_follow_up', 'new_raw_ready', 'stale_item'] as const;
+const kinds = ['due_follow_up', 'new_raw_ready', 'stale_item', 'weekly_task_due'] as const;
 const statuses = ['unread', 'acknowledged', 'snoozed', 'resolved'] as const;
 const deliveryStatuses = [
   'pending',
@@ -33,7 +34,9 @@ export type WorkReminder = {
   dedupeKey: string;
   itemId: string;
   itemTitle: string;
-  itemKind: WorkItemKind;
+  itemKind: WorkItemKind | 'weekly_task';
+  ownerWeek?: string;
+  scheduledWeek?: string;
   kind: ReminderKind;
   summary: string;
   status: (typeof statuses)[number];
@@ -64,7 +67,8 @@ type StoredReminders = Omit<ReminderView, 'unreadCount'>;
 export type ReminderCandidate = Pick<
   WorkReminder,
   'dedupeKey' | 'itemId' | 'itemTitle' | 'itemKind' | 'kind' | 'summary'
-> & { count?: number };
+> &
+  Pick<WorkReminder, 'ownerWeek' | 'scheduledWeek'> & { count?: number };
 export type ReminderScan = {
   candidates: ReminderCandidate[];
   issues: AutomationIssue[];
@@ -108,7 +112,12 @@ function validReminder(value: unknown): value is WorkReminder {
     isUuid(value.itemId) &&
     typeof value.dedupeKey === 'string' &&
     typeof value.itemTitle === 'string' &&
-    workItemKinds.some((kind) => value.itemKind === kind) &&
+    (value.itemKind === 'weekly_task'
+      ? value.kind === 'weekly_task_due' && validWeekKey(value.ownerWeek) && validWeekKey(value.scheduledWeek)
+      : workItemKinds.some((kind) => value.itemKind === kind) &&
+        value.kind !== 'weekly_task_due' &&
+        value.ownerWeek === undefined &&
+        value.scheduledWeek === undefined) &&
     kinds.some((kind) => value.kind === kind) &&
     typeof value.summary === 'string' &&
     statuses.some((status) => value.status === status) &&

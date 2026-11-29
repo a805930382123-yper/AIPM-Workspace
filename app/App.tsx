@@ -287,11 +287,26 @@ export function App() {
     nav('home');
     setWeeklyReviewWeekKey(weekKey);
   };
-  const openReviewReference = ({ kind, id }: WeeklyReviewTarget) => {
+  const openWeeklyPlan = (weekKey?: string) => {
+    window.history.replaceState({ ...window.history.state, appPage: page }, '');
+    updateRouteQuery(
+      (params) => {
+        params.set('blueprintTab', 'weekly');
+        if (weekKey) params.set('week', weekKey);
+        else params.delete('week');
+      },
+      { push: true },
+    );
+    window.history.replaceState({ ...window.history.state, appPage: 'blueprint' }, '');
+    nav('blueprint');
+  };
+  const openReviewReference = (target: WeeklyReviewTarget) => {
+    const { kind, id } = target;
     if (kind === 'wiki') {
       nav('wiki');
       setPendingWikiId(id);
     } else if (kind === 'work') openWorkItem(id);
+    else if (kind === 'weekly-plan') openWeeklyPlan(target.weekKey);
     else if (kind === 'raw') nav('raw', id);
     else if (kind === 'inspection') openWikiInspection(id);
     else if (kind === 'run' || kind === 'lint') {
@@ -474,19 +489,7 @@ export function App() {
           <>
             {page === 'home' && (
               <HomePage
-                onOpenWeeklyPlan={(weekKey) => {
-                  window.history.replaceState({ ...window.history.state, appPage: 'home' }, '');
-                  updateRouteQuery(
-                    (params) => {
-                      params.set('blueprintTab', 'weekly');
-                      if (weekKey) params.set('week', weekKey);
-                      else params.delete('week');
-                    },
-                    { push: true },
-                  );
-                  window.history.replaceState({ ...window.history.state, appPage: 'blueprint' }, '');
-                  nav('blueprint');
-                }}
+                onOpenWeeklyPlan={openWeeklyPlan}
                 initialWeekKey={weeklyReviewWeekKey}
                 onOpenReviewReference={openReviewReference}
                 onQuickCapture={() => setQuickCaptureOpen(true)}
@@ -543,6 +546,7 @@ export function App() {
                 initialTab={automationTabEntry}
                 initialRunId={automationRunEntry}
                 onOpenWeeklyReview={openWeeklyReview}
+                onOpenWeeklyPlan={openWeeklyPlan}
                 candidateFilter={pipelineEntry}
                 onOpenRaw={(id) => nav('raw', id)}
                 onOpenDraft={(id, returnTab) => {

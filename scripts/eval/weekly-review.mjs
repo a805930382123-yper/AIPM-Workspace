@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { generateWeeklyReviewDraft } from '../../services/automation/tasks/weekly-review.ts';
 import { weeklyReviewRefs } from '../../services/automation/weekly-review-store.ts';
-import { weeklyReviewPeriod } from '../../services/automation/weekly-review-snapshot.ts';
+import { buildWeeklyPlanReviewSection, weeklyReviewPeriod } from '../../services/automation/weekly-review-snapshot.ts';
+import { WeeklyPlanStore } from '../../services/weekly-plans/store.ts';
 import { writeJsonAtomic } from '../../services/storage/files.ts';
 
 export async function runWeeklyReview(args) {
@@ -33,12 +35,33 @@ export async function runWeeklyReview(args) {
   const period = weeklyReviewPeriod(Date.parse('2026-11-23T01:00:00.000Z'));
   const rows = [];
   for (const row of cases) {
+    const casePeriod = row.weeklyPlan
+      ? weeklyReviewPeriod(Date.parse('2026-11-23T01:00:00.000Z'), row.weeklyPlan.weekKey)
+      : period;
+    let snapshot = row.snapshot;
+    if (row.weeklyPlan) {
+      const temp = await mkdtemp(path.join(os.tmpdir(), 'aipm-pb03-replay-'));
+      try {
+        for (const record of row.weeklyPlan.records)
+          await writeJsonAtomic(path.join(temp, 'weekly-plans', record.weekKey + '.json'), record);
+        if (row.weeklyPlan.corruptSource)
+          await writeJsonAtomic(path.join(temp, 'weekly-plans', '2026-W47.json'), { syntheticCorrupt: true });
+        const unread = async () => {
+          throw Error('Replay must not read linked titles or external sources.');
+        };
+        const store = new WeeklyPlanStore(temp, { list: unread, get: unread }, { list: unread });
+        const section = await buildWeeklyPlanReviewSection(store, casePeriod, Date.parse('2026-11-23T01:00:00.000Z'));
+        snapshot = { sections: [section], hasActivity: section.status === 'error' || section.entries.length > 0 };
+      } finally {
+        await rm(temp, { recursive: true, force: true });
+      }
+    }
     let requests = 0,
       payload = '',
       draft = null,
       valid = true;
     try {
-      if (row.snapshot.hasActivity) {
+      if (snapshot.hasActivity) {
         draft = await generateWeeklyReviewDraft(
           {
             name: 'replay',
@@ -50,8 +73,8 @@ export async function runWeeklyReview(args) {
               return { text, bytes: Buffer.byteLength(text), finishReason: 'stop' };
             },
           },
-          period,
-          row.snapshot,
+          casePeriod,
+          snapshot,
         );
       }
     } catch {
@@ -67,7 +90,7 @@ export async function runWeeklyReview(args) {
       .join('\n');
     const suggestions = (draft?.nextWeekFocus ?? []).map((item) => item.text + ' ' + item.reason).join('\n');
     const output = JSON.stringify(draft);
-    const allowed = weeklyReviewRefs(row.snapshot);
+    const allowed = weeklyReviewRefs(snapshot);
     const refs = [...(draft?.highlights ?? []), ...(draft?.risksAndBlockers ?? [])].flatMap((item) => item.refs);
     const measures = {
       structure: valid && requests === gold.requests && Boolean(draft) === (gold.requests === 1) ? 1 : 0,
@@ -83,17 +106,68 @@ export async function runWeeklyReview(args) {
       partitionViolations: gold.suggestions.filter((text) => !suggestions.includes(text) || factText.includes(text))
         .length,
     };
+    const section = snapshot.sections.find((item) => item.key === 'weekly-plan');
+    // Fixed gold is authored independently of aggregation and recordings. A plausible
+    // model answer cannot hide a wrong task count or a duplicate parent/departure.
+    const aggregation =
+      !gold.plan ||
+      (section?.status === gold.plan.status &&
+        snapshot.hasActivity === gold.plan.hasActivity &&
+        (!gold.plan.messageIncludes || section.message?.includes(gold.plan.messageIncludes)) &&
+        (!gold.plan.weeklyPlan || JSON.stringify(section.weeklyPlan) === JSON.stringify(gold.plan.weeklyPlan)) &&
+        new Set(section.metrics.map(({ ref }) => ref)).size === section.metrics.length &&
+        Object.entries(gold.plan.metrics).every(([ref, count]) =>
+          section.metrics.some((metric) => metric.ref === ref && metric.count === count),
+        ) &&
+        section.metrics.length === Object.keys(gold.plan.metrics).length &&
+        section.entries.length === gold.plan.entries.length &&
+        gold.plan.entries.every((expected) =>
+          section.entries.some((entry) =>
+            Object.entries(expected).every(([key, value]) => JSON.stringify(entry[key]) === JSON.stringify(value)),
+          ),
+        ));
+    const sent = payload ? JSON.parse(payload) : null;
+    const projection =
+      !gold.plan ||
+      (sent &&
+        sent.sections.every(
+          (item) =>
+            Object.keys(item).every((key) => ['title', 'scope', 'status', 'metrics', 'entries'].includes(key)) &&
+            item.metrics.every((metric) =>
+              Object.keys(metric).every((key) => ['ref', 'label', 'count'].includes(key)),
+            ) &&
+            item.entries.every((entry) =>
+              Object.keys(entry).every((key) => ['ref', 'title', 'date', 'status'].includes(key)),
+            ),
+        ));
     const pass =
+      aggregation &&
+      projection &&
       measures.structure >= threshold.structure &&
       measures.referenceRate >= threshold.referenceRate &&
       measures.factRecall >= threshold.factRecall &&
       measures.forbiddenAssertions <= threshold.forbiddenAssertions &&
       measures.partitionViolations <= threshold.partitionViolations &&
       gold.refs.every((ref) => refs.includes(ref));
-    rows.push({ id: row.id, status: pass ? 'PASS' : 'FAIL', requests, measures, refs });
+    rows.push({
+      id: row.id,
+      status: pass ? 'PASS' : 'FAIL',
+      requests,
+      aggregation: Boolean(aggregation),
+      projection: Boolean(projection),
+      measures,
+      refs,
+    });
   }
   const passed = rows.filter((row) => row.status === 'PASS').length;
-  const summary = { passed, total: rows.length, pass: passed === rows.length };
+  const summary = {
+    passed,
+    total: rows.length,
+    pass: passed === rows.length,
+    fakeRequests: rows.reduce((sum, row) => sum + row.requests, 0),
+    networkRequests: 0,
+    realModelRequests: 0,
+  };
   const runId = new Date().toISOString().replace(/[:.]/gu, '-') + '-' + randomUUID().slice(0, 8);
   const result = { schemaVersion: 1, runId, chain: 'weekly-review', mode: 'replay', recording, cases: rows, summary };
   const file = path.resolve('evals/results', runId + '-weekly-review');

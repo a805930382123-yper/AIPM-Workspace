@@ -61,6 +61,9 @@ export class WeeklyPlanStore {
     requireCompleteSources(sources);
     return sources;
   }
+  automationSnapshot(): Promise<{ revision: string; records: WeeklyPlanRecord[] }> {
+    return this.queue.run(() => this.snapshot());
+  }
   sources() {
     return this.queue.run(() => loadSources(this.blueprints, this.work));
   }

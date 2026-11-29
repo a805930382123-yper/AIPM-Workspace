@@ -55,7 +55,7 @@ export const workflowMeta: Record<WorkflowGroupId, WorkflowMeta> = {
   },
   'work.reminders': {
     title: '工作事项提醒',
-    description: '定时扫描到期跟进、久未推进与新资料待分析事项，去重后按免打扰策略投递通知。',
+    description: '定时扫描到期跟进、久未推进、新资料待分析与到期周任务，去重后按免打扰策略投递通知。',
     boundary: '不改事项状态',
   },
   'review.weekly': {
@@ -146,6 +146,7 @@ export const reminderKinds: Record<WorkReminder['kind'], string> = {
   due_follow_up: '到期跟进',
   stale_item: '久未推进',
   new_raw_ready: '新资料待分析',
+  weekly_task_due: '周任务到期',
 };
 
 export const reminderStatuses: Record<WorkReminder['status'], string> = {
@@ -165,7 +166,7 @@ export const reminderDeliveryLabels: Record<WorkReminder['deliveryStatus'], stri
 };
 
 export function reminderKindTone(kind: WorkReminder['kind']): 'danger' | 'warning' | 'accent' {
-  if (kind === 'due_follow_up') return 'danger';
+  if (kind === 'due_follow_up' || kind === 'weekly_task_due') return 'danger';
   if (kind === 'stale_item') return 'warning';
   return 'accent';
 }

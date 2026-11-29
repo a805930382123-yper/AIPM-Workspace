@@ -16,6 +16,8 @@ import {
 } from '../reminders.ts';
 import type { TaskDefinition } from '../scheduler.ts';
 import type { AutomationIssue } from '../types.ts';
+import type { WeeklyPlanStore } from '../../weekly-plans/store.ts';
+import { weekMonday } from '../../weekly-plans/week.ts';
 
 export const workRemindersType = 'work.reminders';
 
@@ -24,6 +26,7 @@ type ReminderDeps = {
   items: Pick<WorkItemStore, 'scanForReminders'>;
   analysis: Pick<WorkAnalysisRuns, 'reminderBasis'>;
   raws: Pick<RawStore, 'get'>;
+  weeklyPlans?: Pick<WeeklyPlanStore, 'automationSnapshot'>;
 };
 
 export async function scanWorkReminders(
@@ -47,6 +50,36 @@ export async function scanWorkReminders(
   const candidates: ReminderCandidate[] = [];
   const readableRaws = new Map<string, 'allowed' | 'excluded' | 'unknown'>();
   const today = reminderDate(now);
+  let weeklyUncertain = false;
+  if (deps.weeklyPlans) {
+    try {
+      const snapshot = await deps.weeklyPlans.automationSnapshot();
+      for (const task of snapshot.records.flatMap((record) => record.tasks)) {
+        signal.throwIfAborted();
+        if (task.status !== 'todo' && task.status !== 'doing') continue;
+        const monday = weekMonday(task.scheduledWeek) - 8 * 3600_000;
+        if (now < monday + 6 * REMINDER_DAY) continue;
+        candidates.push({
+          itemId: task.id,
+          itemTitle: task.title,
+          itemKind: 'weekly_task',
+          kind: 'weekly_task_due',
+          ownerWeek: task.ownerWeek,
+          scheduledWeek: task.scheduledWeek,
+          dedupeKey: JSON.stringify(['weekly-task', task.id, 'weekly_task_due', task.scheduledWeek]),
+          summary:
+            now >= monday + 7 * REMINDER_DAY
+              ? '周任务已逾期 · ' + task.scheduledWeek
+              : '周任务本周到期 · ' + task.scheduledWeek,
+          count: now >= monday + 7 * REMINDER_DAY ? 1 : 0,
+        });
+      }
+    } catch {
+      signal.throwIfAborted();
+      weeklyUncertain = true;
+      issues.set('weekly-plans', { file: 'weekly-plans', reason: 'read' });
+    }
+  }
   for (const item of scan.items) {
     signal.throwIfAborted();
     if (item.status === 'closed') continue;
@@ -109,8 +142,10 @@ export async function scanWorkReminders(
     candidates,
     issues: [...issues.values()].sort((a, b) => a.file.localeCompare(b.file)),
     uncertain: (itemId, kind) =>
-      (!foundItems.has(itemId) && (wholeScanIncomplete || unreadableItems.has(itemId))) ||
-      (kind === 'new_raw_ready' && uncertainAnalysis.has(itemId)),
+      kind === 'weekly_task_due'
+        ? weeklyUncertain
+        : (!foundItems.has(itemId) && (wholeScanIncomplete || unreadableItems.has(itemId))) ||
+          (kind === 'new_raw_ready' && uncertainAnalysis.has(itemId)),
   };
 }
 

@@ -28,6 +28,7 @@ export type InboxTabProps = {
   onRemindersChanged: () => void;
   onOpenReminderSettings: () => void;
   onOpenWorkItem?: (id: string, focusMaterials?: boolean) => void;
+  onOpenWeeklyPlan?: (weekKey: string) => void;
   onOpenRaw: (id: string) => void;
   onOpenDraft: (id: string) => void;
   onOpenWiki?: (id: string) => void;
@@ -60,6 +61,7 @@ export function InboxTab({
   onRemindersChanged,
   onOpenReminderSettings,
   onOpenWorkItem,
+  onOpenWeeklyPlan,
   onOpenRaw,
   onOpenDraft,
   onOpenWiki,
@@ -111,6 +113,7 @@ export function InboxTab({
         onChanged={onRemindersChanged}
         onOpenSettings={onOpenReminderSettings}
         onOpenWorkItem={onOpenWorkItem}
+        onOpenWeeklyPlan={onOpenWeeklyPlan}
       />
     ) : null;
 

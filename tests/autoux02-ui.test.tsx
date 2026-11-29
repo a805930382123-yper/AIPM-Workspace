@@ -379,7 +379,11 @@ test('A2-01/A2-02: 收件箱子区切换、5 阶段可点击漏斗双向同步�
 
     // 验证 A2-02 分类过滤芯片与空分类提示、未读语义色条
     const chips = [...document.querySelectorAll<HTMLButtonElement>('.automation-filter-chips .automation-filter-chip')];
-    assert.equal(chips.length, 4);
+    assert.equal(chips.length, 5);
+    assert.deepEqual(
+      chips.map((chip) => chip.textContent),
+      ['全部2', '到期跟进1', '久未推进1', '新资料待分析0', '周任务到期0'],
+    );
     assert.equal(chips[0]!.getAttribute('aria-pressed'), 'true');
 
     const dueItem = document.querySelector<HTMLElement>(
@@ -393,6 +397,14 @@ test('A2-01/A2-02: 收件箱子区切换、5 阶段可点击漏斗双向同步�
     assert.equal(staleItem.dataset.status, 'acknowledged');
     assert.equal(staleItem.dataset.tone, 'muted');
 
+    // 既有到期、久未推进分类仍分别只显示对应工作事项。
+    await click(chips[1]!);
+    assert.equal(document.querySelectorAll('.automation-reminder-list li').length, 1);
+    assert.match(document.querySelector('.automation-reminder-list')?.textContent ?? '', /华东重点客户拜访到期/);
+    await click(chips[2]!);
+    assert.equal(document.querySelectorAll('.automation-reminder-list li').length, 1);
+    assert.match(document.querySelector('.automation-reminder-list')?.textContent ?? '', /渠道调研久未推进/);
+
     // 筛选「新资料待分析」（0 条） -> 空分类提示 -> 点击「显示全部提醒」恢复
     await click(chips[3]!);
     assert.match(
@@ -400,6 +412,18 @@ test('A2-01/A2-02: 收件箱子区切换、5 阶段可点击漏斗双向同步�
       /当前分类暂无提醒/,
     );
     await click(findButton('显示全部提醒'));
+    assert.equal(document.querySelectorAll('.automation-reminder-list li').length, 2);
+
+    // PB03 新增周任务分类；旧提醒不会被误归为周任务。
+    await click(chips[4]!);
+    assert.equal(chips[4]!.getAttribute('aria-pressed'), 'true');
+    assert.equal(document.querySelectorAll('.automation-reminder-list li').length, 0);
+    assert.match(
+      document.querySelector('[aria-labelledby="automation-reminders"]')?.textContent ?? '',
+      /当前分类暂无提醒/,
+    );
+    await click(findButton('显示全部提醒'));
+    assert.equal(chips[0]!.getAttribute('aria-pressed'), 'true');
     assert.equal(document.querySelectorAll('.automation-reminder-list li').length, 2);
 
     // 标为已读后，色条与状态同步变为 muted / acknowledged

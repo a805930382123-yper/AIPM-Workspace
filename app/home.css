@@ -255,6 +255,27 @@
 .period-review .weekly-review-fact-list p {
   margin: 4px 0 0;
 }
+.period-review .weekly-review-fact-list li > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.period-review .weekly-review-plan-fields {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0;
+  font-size: 13px;
+}
+.period-review .weekly-review-plan-fields dt {
+  color: var(--muted);
+}
+.period-review .weekly-review-plan-fields dd {
+  margin: 2px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.period-review .weekly-review-plan-context {
+  max-width: 75ch;
+}
 .period-review .weekly-review-draft-group {
   max-width: 75ch;
   margin-top: 14px;

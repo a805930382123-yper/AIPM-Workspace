@@ -23,6 +23,7 @@ import type {
   WeeklyReviewTarget,
 } from '../api';
 import type { HomeAction } from '../../services/home/actions';
+import { taskStatusLabels } from '../pages/weekly-plan/TaskEditor';
 import type { periodReview } from '../../services/home/review';
 type Review = Awaited<ReturnType<typeof periodReview>>;
 function week() {
@@ -944,6 +945,19 @@ function FactSection({
   index: number;
   onOpenReference?: (target: WeeklyReviewTarget) => void;
 }) {
+  const weeklyPlan = section.key === 'weekly-plan';
+  const entryGroups = weeklyPlan
+    ? [
+        {
+          title: '任务明细',
+          entries: section.entries.filter((entry) => !entry.ref.startsWith('weekly-task-operation:')),
+        },
+        {
+          title: '顺延离开记录',
+          entries: section.entries.filter((entry) => entry.ref.startsWith('weekly-task-operation:')),
+        },
+      ]
+    : [{ title: '查看明细', entries: section.entries }];
   return (
     <div className="weekly-review-fact-section">
       <div className="weekly-review-fact-heading">
@@ -956,41 +970,107 @@ function FactSection({
         </p>
       ) : (
         <>
+          {weeklyPlan && (
+            <div className="weekly-review-plan-context">
+              <p className="weekly-review-context">
+                本表统计周报生成时的任务状态。查看过去周时，重新生成会读取当时可见的最新状态。
+              </p>
+              {section.weeklyPlan && (
+                <>
+                  <p className="weekly-review-context">
+                    {section.weeklyPlan.weekKey} · 生成于 {automationTime(section.weeklyPlan.capturedAt)}（上海时间）
+                  </p>
+                  <dl className="weekly-review-plan-fields">
+                    <div>
+                      <dt>周目标</dt>
+                      <dd>{section.weeklyPlan.goal || '未设置'}</dd>
+                    </div>
+                    <div>
+                      <dt>可用天数</dt>
+                      <dd>
+                        {section.weeklyPlan.availableDays === null
+                          ? '未设置'
+                          : `${section.weeklyPlan.availableDays} 天`}
+                      </dd>
+                    </div>
+                  </dl>
+                </>
+              )}
+              <p className="weekly-review-context">
+                有效计划只计待开始、进行中和已完成任务，投入按预估天数相加。放弃、拆分父项和顺延离开项不计入。
+              </p>
+            </div>
+          )}
+          {section.message && <p className="weekly-review-context">{section.message}</p>}
           {section.metrics.length > 0 && (
             <dl className="weekly-review-metrics">
               {section.metrics.map((metric, i) => (
                 <div key={metric.ref} id={factId(index, 'metric', i)} tabIndex={-1}>
                   <dt>{metric.label}</dt>
-                  <dd>{metric.count}</dd>
+                  <dd>
+                    {metric.count}
+                    {metric.ref === 'metric:weekly-plan:completionRate' ? '%' : ''}
+                  </dd>
                 </div>
               ))}
             </dl>
           )}
-          {section.entries.length > 0 && (
-            <details>
-              <summary>查看明细（{section.entries.length} 项）</summary>
-              <ul className="weekly-review-fact-list">
-                {section.entries.map((entry, i) => (
-                  <li key={entry.ref} id={factId(index, 'entry', i)} tabIndex={-1}>
-                    <div>
-                      <strong>{entry.title}</strong>
-                      {(entry.date || entry.status) && (
-                        <p className="weekly-review-context">
-                          {[entry.date, entry.status].filter(Boolean).join(' · ')}
-                        </p>
-                      )}
-                    </div>
-                    {entry.target && (
-                      <ReviewSource
-                        fact={{ label: '查看来源', elementId: factId(index, 'entry', i), target: entry.target }}
-                        onOpenReference={onOpenReference}
-                      />
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
+          {entryGroups
+            .filter((group) => group.entries.length > 0)
+            .map((group) => (
+              <details key={group.title} open={weeklyPlan ? true : undefined}>
+                <summary>
+                  {group.title}（{group.entries.length} 项）
+                </summary>
+                <ul className="weekly-review-fact-list">
+                  {group.entries.map((entry) => {
+                    const i = section.entries.indexOf(entry);
+                    const status =
+                      weeklyPlan && entry.status
+                        ? (taskStatusLabels[entry.status as keyof typeof taskStatusLabels] ?? entry.status)
+                        : entry.status;
+                    return (
+                      <li key={entry.ref} id={factId(index, 'entry', i)} tabIndex={-1}>
+                        <div>
+                          <strong>{entry.title}</strong>
+                          {(entry.date || entry.status) && (
+                            <p className="weekly-review-context">{[entry.date, status].filter(Boolean).join(' · ')}</p>
+                          )}
+                          {weeklyPlan && entry.expectedOutput !== undefined && (
+                            <dl className="weekly-review-plan-fields">
+                              <div>
+                                <dt>预期产出</dt>
+                                <dd>{entry.expectedOutput || '未填写'}</dd>
+                              </div>
+                              <div>
+                                <dt>实际产出</dt>
+                                <dd>{entry.actualOutput || '未填写'}</dd>
+                              </div>
+                              {entry.estimateDays !== undefined && (
+                                <div>
+                                  <dt>预估天数</dt>
+                                  <dd>{entry.estimateDays} 天</dd>
+                                </div>
+                              )}
+                            </dl>
+                          )}
+                        </div>
+                        {entry.target && (
+                          <ReviewSource
+                            fact={{
+                              label: entry.target.kind === 'weekly-plan' ? '打开周计划' : '查看来源',
+                              elementId: factId(index, 'entry', i),
+                              target: entry.target,
+                            }}
+                            onOpenReference={onOpenReference}
+                          />
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </details>
+            ))}
           {section.metrics.length === 0 && section.entries.length === 0 && (
             <p className="weekly-review-context">暂无记录。</p>
           )}

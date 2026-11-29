@@ -328,6 +328,7 @@ const weeklyTask = createWeeklyReview(weeklyReviews, {
   lint: lintSnapshots,
   inspections: knowledgeInspections,
   reminders,
+  weeklyPlans,
   get automation() {
     return automation;
   },
@@ -348,7 +349,7 @@ const automation: AutomationScheduler = new AutomationScheduler({
       automation.successfulRuns(wikiLintType),
     ),
     createWikiInspect(wikiStore, store, knowledgeInspections),
-    createWorkReminders({ root, items: workItems, analysis: workAnalysis, raws: store }, reminders),
+    createWorkReminders({ root, items: workItems, analysis: workAnalysis, raws: store, weeklyPlans }, reminders),
     weeklyTask.task,
   ],
   pruneArtifacts: (now) => lintSnapshots.prune(now),

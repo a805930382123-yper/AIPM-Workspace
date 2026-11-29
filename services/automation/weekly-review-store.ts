@@ -80,6 +80,9 @@ const revision = (value: unknown) => Number.isSafeInteger(value) && Number(value
 function validSettings(value: unknown): value is WeeklyReviewSettings {
   return object(value) && revision(value.revision) && typeof value.aiSummaryEnabled === 'boolean';
 }
+const planText = (value: unknown) => typeof value === 'string' && value.length <= 4000;
+const planDays = (value: unknown, min: number) =>
+  typeof value === 'number' && Number.isFinite(value) && value >= min && value <= 7 && Number.isInteger(value * 2);
 function validSnapshot(value: unknown): value is WeeklyReviewSnapshot {
   return (
     object(value) &&
@@ -93,6 +96,12 @@ function validSnapshot(value: unknown): value is WeeklyReviewSnapshot {
         (section.scope === 'period' || section.scope === 'current') &&
         (section.status === 'ok' || section.status === 'error') &&
         (section.message === undefined || string(section.message)) &&
+        (section.weeklyPlan === undefined ||
+          (object(section.weeklyPlan) &&
+            validWeekKey(section.weeklyPlan.weekKey) &&
+            planText(section.weeklyPlan.goal) &&
+            (section.weeklyPlan.availableDays === null || planDays(section.weeklyPlan.availableDays, 0)) &&
+            isIsoDate(section.weeklyPlan.capturedAt))) &&
         Array.isArray(section.metrics) &&
         section.metrics.every(
           (metric) => object(metric) && string(metric.ref) && string(metric.label) && Number.isFinite(metric.count),
@@ -105,12 +114,17 @@ function validSnapshot(value: unknown): value is WeeklyReviewSnapshot {
             string(entry.title) &&
             (entry.date === undefined || string(entry.date)) &&
             (entry.status === undefined || string(entry.status)) &&
+            (entry.expectedOutput === undefined || planText(entry.expectedOutput)) &&
+            (entry.actualOutput === undefined || planText(entry.actualOutput)) &&
+            (entry.estimateDays === undefined || planDays(entry.estimateDays, 0.5)) &&
             (entry.target === undefined ||
               (object(entry.target) &&
                 string(entry.target.id) &&
-                ['wiki', 'work', 'prompt', 'run', 'inspection', 'lint', 'raw'].some(
-                  (kind) => kind === (entry.target as Record<string, unknown>).kind,
-                ))),
+                (entry.target.kind === 'weekly-plan'
+                  ? validWeekKey(entry.target.weekKey)
+                  : ['wiki', 'work', 'prompt', 'run', 'inspection', 'lint', 'raw'].some(
+                      (kind) => kind === (entry.target as Record<string, unknown>).kind,
+                    )))),
         ),
     )
   );
@@ -313,6 +327,13 @@ export class WeeklyReviewStore {
 
 export function weeklyReviewMarkdown(record: WeeklyReview): string {
   const safe = (text: string) => text.replace(/[\r\n]+/gu, ' ').replace(/[\\*_\[\]#<>|]/gu, '\\$&');
+  const taskStatus: Record<string, string> = {
+    todo: '待开始',
+    doing: '进行中',
+    done: '已完成',
+    abandoned: '已放弃',
+    split: '已拆分',
+  };
   const lines = [
     '# 工作回顾 ' + record.weekKey,
     '',
@@ -327,12 +348,40 @@ export function weeklyReviewMarkdown(record: WeeklyReview): string {
     '',
   ];
   for (const section of record.snapshot.sections) {
-    lines.push('### ' + section.title + (section.scope === 'current' ? '（生成时点）' : ''), '');
+    lines.push(
+      '### ' + section.title + (section.scope === 'current' && section.key !== 'weekly-plan' ? '（生成时点）' : ''),
+      '',
+    );
     if (section.status === 'error') lines.push('- ' + (section.message ?? '读取失败'));
     else {
+      if (section.weeklyPlan) {
+        lines.push(
+          '口径：所选周任务在周报生成时的计划与实际；不是周初承诺，也不是历史重建。',
+          '生成时点：' + section.weeklyPlan.capturedAt,
+          '周目标：' + safe(section.weeklyPlan.goal || '未设置'),
+          '可用天数：' + (section.weeklyPlan.availableDays ?? '未设置'),
+          '',
+        );
+      }
+      if (section.message) lines.push('- ' + safe(section.message));
       for (const metric of section.metrics) lines.push('- ' + metric.label + ' · ' + metric.count);
-      for (const row of section.entries)
-        lines.push('- ' + [safe(row.title), row.date, row.status, '〔' + row.ref + '〕'].filter(Boolean).join(' · '));
+      if (section.key === 'weekly-plan') lines.push('', '#### 所选周任务', '');
+      for (const row of section.entries) {
+        if (section.key === 'weekly-plan' && row.ref.startsWith('weekly-task-operation:')) continue;
+        const status =
+          section.key === 'weekly-plan' && row.status ? (taskStatus[row.status] ?? row.status) : row.status;
+        lines.push('- ' + [safe(row.title), row.date, status, '〔' + row.ref + '〕'].filter(Boolean).join(' · '));
+        if (row.expectedOutput !== undefined) lines.push('  - 预期产出：' + safe(row.expectedOutput || '未填写'));
+        if (row.actualOutput !== undefined) lines.push('  - 实际产出：' + safe(row.actualOutput || '未填写'));
+        if (row.estimateDays !== undefined) lines.push('  - 预估天数：' + row.estimateDays);
+      }
+      if (section.key === 'weekly-plan') {
+        lines.push('', '#### 顺延离开记录', '');
+        const departures = section.entries.filter((row) => row.ref.startsWith('weekly-task-operation:'));
+        for (const row of departures)
+          lines.push('- ' + [safe(row.title), row.date, row.status, '〔' + row.ref + '〕'].filter(Boolean).join(' · '));
+        if (!departures.length) lines.push('- 无顺延离开记录。');
+      }
     }
     lines.push('');
   }

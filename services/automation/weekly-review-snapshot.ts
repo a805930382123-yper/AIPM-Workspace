@@ -8,6 +8,9 @@ import type { KnowledgeInspectionService } from '../llm/knowledge-inspections.ts
 import { reminderDate, REMINDER_DAY, type RemindersStore } from './reminders.ts';
 import type { AutomationScheduler } from './scheduler.ts';
 import type { WikiLintSnapshots } from './tasks/wiki-lint.ts';
+import type { WeeklyPlanStore } from '../weekly-plans/store.ts';
+import { validWeekKey } from '../weekly-plans/week.ts';
+export { validWeekKey } from '../weekly-plans/week.ts';
 
 export type WeeklyReviewPeriod = {
   weekKey: string;
@@ -17,8 +20,20 @@ export type WeeklyReviewPeriod = {
   until: string;
   partialWeek: boolean;
 };
-export type ReviewTarget = { kind: 'wiki' | 'work' | 'prompt' | 'run' | 'inspection' | 'lint' | 'raw'; id: string };
-type Entry = { ref: string; title: string; date?: string; status?: string; target?: ReviewTarget };
+export type ReviewTarget =
+  | { kind: 'wiki' | 'work' | 'prompt' | 'run' | 'inspection' | 'lint' | 'raw'; id: string }
+  | { kind: 'weekly-plan'; id: string; weekKey: string };
+export type ReviewEntry = {
+  ref: string;
+  title: string;
+  date?: string;
+  status?: string;
+  target?: ReviewTarget;
+  expectedOutput?: string;
+  actualOutput?: string;
+  estimateDays?: number;
+};
+type Entry = ReviewEntry;
 type Metric = { ref: string; label: string; count: number };
 export type ReviewSection = {
   key: string;
@@ -28,6 +43,7 @@ export type ReviewSection = {
   message?: string;
   metrics: Metric[];
   entries: Entry[];
+  weeklyPlan?: { weekKey: string; goal: string; availableDays: number | null; capturedAt: string };
 };
 export type WeeklyReviewSnapshot = { sections: ReviewSection[]; hasActivity: boolean };
 
@@ -44,13 +60,6 @@ const isoKey = (monday: number) => {
   const janWeek = localMonday(Date.parse(year + '-01-04T00:00:00.000Z'));
   return year + '-W' + (Math.round((monday - janWeek) / WEEK) + 1).toString().padStart(2, '0');
 };
-
-export function validWeekKey(value: unknown): value is string {
-  if (typeof value !== 'string' || !/^\d{4}-W(?:0[1-9]|[1-4]\d|5[0-3])$/u.test(value)) return false;
-  const monday =
-    localMonday(Date.parse(value.slice(0, 4) + '-01-04T00:00:00.000Z')) + (Number(value.slice(6)) - 1) * WEEK;
-  return isoKey(monday) === value;
-}
 
 export function weeklyReviewPeriod(now: number, weekKey?: string, scheduledAt = now): WeeklyReviewPeriod {
   let monday = localMonday(scheduledAt + SHANGHAI) - WEEK;
@@ -94,7 +103,79 @@ export type WeeklyReviewSources = Parameters<typeof periodReview>[0] & {
   lint: Pick<WikiLintSnapshots, 'get'>;
   inspections: Pick<KnowledgeInspectionService, 'get'>;
   reminders?: Pick<RemindersStore, 'read'>;
+  weeklyPlans?: Pick<WeeklyPlanStore, 'automationSnapshot'>;
 };
+
+export async function buildWeeklyPlanReviewSection(
+  source: Pick<WeeklyPlanStore, 'automationSnapshot'>,
+  period: WeeklyReviewPeriod,
+  now: number,
+): Promise<ReviewSection> {
+  const base = { key: 'weekly-plan', title: '所选周计划与实际（生成时点）', scope: 'current' as const };
+  try {
+    const { records } = await source.automationSnapshot();
+    const metadata = records.find((record) => record.weekKey === period.weekKey);
+    const allTasks = records.flatMap((record) => record.tasks);
+    const tasks = allTasks.filter((task) => task.scheduledWeek === period.weekKey);
+    const effective = tasks.filter((task) => task.status !== 'abandoned' && task.status !== 'split');
+    const done = effective.filter((task) => task.status === 'done').length;
+    const entries: Entry[] = tasks.map((task) => ({
+      ref: 'weekly-task:' + task.id,
+      title: shortTitle(task.title),
+      status: task.status,
+      expectedOutput: task.expectedOutput,
+      actualOutput: task.actualOutput,
+      estimateDays: task.estimateDays,
+      target: { kind: 'weekly-plan', id: task.id, weekKey: task.scheduledWeek },
+    }));
+    const departures = new Set<string>();
+    for (const task of allTasks) {
+      for (const history of task.history) {
+        if (history.type !== 'carry_task' || history.fromWeek !== period.weekKey) continue;
+        const ref = 'weekly-task-operation:' + history.operationId + ':' + task.id;
+        if (departures.has(ref)) continue;
+        departures.add(ref);
+        entries.push({
+          ref,
+          title: shortTitle(task.title),
+          date: reminderDate(Date.parse(history.at)),
+          status: '顺延离开 · ' + history.fromWeek + ' → ' + history.toWeek,
+          target: { kind: 'weekly-plan', id: task.id, weekKey: task.scheduledWeek },
+        });
+      }
+    }
+    const values: Array<[string, string, number]> = [
+      ['planned', '有效计划任务数', effective.length],
+      ['done', '生成时已完成', done],
+      [
+        'incomplete',
+        '生成时未完成',
+        effective.filter((task) => task.status === 'todo' || task.status === 'doing').length,
+      ],
+      ['abandoned', '已放弃', tasks.filter((task) => task.status === 'abandoned').length],
+      ['split', '已拆分父任务', tasks.filter((task) => task.status === 'split').length],
+      ['plannedDays', '预估投入天数（非实际工时）', effective.reduce((sum, task) => sum + task.estimateDays, 0)],
+      ['departures', '顺延离开记录', departures.size],
+    ];
+    if (effective.length)
+      values.push(['completionRate', '生成时完成率（%）', Math.round((done / effective.length) * 10000) / 100]);
+    return {
+      ...base,
+      status: 'ok',
+      ...(effective.length ? {} : { message: '无有效计划任务' }),
+      metrics: values.map(([name, label, count]) => ({ ref: 'metric:weekly-plan:' + name, label, count })),
+      entries,
+      weeklyPlan: {
+        weekKey: period.weekKey,
+        goal: metadata?.goal ?? '',
+        availableDays: metadata?.availableDays ?? null,
+        capturedAt: iso(now),
+      },
+    };
+  } catch {
+    return { ...base, status: 'error', metrics: [], entries: [], message: '读取失败，无法确认所选周计划与实际。' };
+  }
+}
 
 export async function buildWeeklyReviewSnapshot(
   deps: WeeklyReviewSources,
@@ -181,6 +262,7 @@ export async function buildWeeklyReviewSnapshot(
     (date) => date <= today,
   );
   const sections = await Promise.all([
+    ...(deps.weeklyPlans ? [buildWeeklyPlanReviewSection(deps.weeklyPlans, period, now)] : []),
     section('knowledge', '新增 Wiki', 'period', async (metric, entry) => {
       const { knowledge } = await review;
       if (knowledge.status === 'error') throw Error('knowledge source');
@@ -450,7 +532,9 @@ export async function buildWeeklyReviewSnapshot(
     sections,
     hasActivity: sections.some(
       (value) =>
-        value.status === 'error' || value.metrics.some((metric) => activity.has(metric.ref) && metric.count > 0),
+        value.status === 'error' ||
+        (value.key === 'weekly-plan' && value.entries.length > 0) ||
+        value.metrics.some((metric) => activity.has(metric.ref) && metric.count > 0),
     ),
   };
 }

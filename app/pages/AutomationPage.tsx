@@ -45,6 +45,7 @@ export function AutomationPage({
   onOpenLint,
   onOpenInspection,
   onOpenWorkItem,
+  onOpenWeeklyPlan,
   onOpenWeeklyReview,
   initialTab,
   initialRunId,
@@ -57,6 +58,7 @@ export function AutomationPage({
   onOpenLint?: () => void;
   onOpenInspection?: (id?: string) => void;
   onOpenWorkItem?: (id: string, focusMaterials?: boolean) => void;
+  onOpenWeeklyPlan?: (weekKey: string) => void;
   onOpenWeeklyReview?: (weekKey: string) => void;
   initialTab?: AutomationTab;
   initialRunId?: string;
@@ -567,6 +569,7 @@ export function AutomationPage({
             onRemindersChanged={() => setRemindersRevision((value) => value + 1)}
             onOpenReminderSettings={openReminderSettings}
             onOpenWorkItem={onOpenWorkItem}
+            onOpenWeeklyPlan={onOpenWeeklyPlan}
             onOpenRaw={onOpenRaw}
             onOpenDraft={handleOpenDraft}
             onOpenWiki={onOpenWiki}

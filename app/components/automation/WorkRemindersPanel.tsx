@@ -20,6 +20,7 @@ export type WorkRemindersPanelProps = {
   onChanged: () => void;
   onOpenSettings: () => void;
   onOpenWorkItem: (id: string, focusMaterials?: boolean) => void;
+  onOpenWeeklyPlan?: (weekKey: string) => void;
 };
 
 export function WorkRemindersPanel({
@@ -31,6 +32,7 @@ export function WorkRemindersPanel({
   onChanged,
   onOpenSettings,
   onOpenWorkItem,
+  onOpenWeeklyPlan,
 }: WorkRemindersPanelProps) {
   const [kindFilter, setKindFilter] = useState<ReminderFilterKind>('all');
   const [pending, setPending] = useState(false);
@@ -70,6 +72,7 @@ export function WorkRemindersPanel({
   const dueCount = items.filter((item) => item.kind === 'due_follow_up').length;
   const staleCount = items.filter((item) => item.kind === 'stale_item').length;
   const rawReadyCount = items.filter((item) => item.kind === 'new_raw_ready').length;
+  const weeklyTaskCount = items.filter((item) => item.kind === 'weekly_task_due').length;
 
   return (
     <section className="panel automation-panel" aria-labelledby="automation-reminders">
@@ -107,6 +110,7 @@ export function WorkRemindersPanel({
               ['due_follow_up', '到期跟进', dueCount],
               ['stale_item', '久未推进', staleCount],
               ['new_raw_ready', '新资料待分析', rawReadyCount],
+              ['weekly_task_due', '周任务到期', weeklyTaskCount],
             ] as const
           ).map(([key, label, count]) => (
             <button
@@ -135,6 +139,7 @@ export function WorkRemindersPanel({
         <ul className="automation-list automation-reminder-list">
           {filteredItems.map((item) => {
             const newMaterials = item.kind === 'new_raw_ready';
+            const weeklyTask = item.itemKind === 'weekly_task';
             const tone = item.status === 'unread' ? reminderKindTone(item.kind) : 'muted';
             return (
               <li key={item.id} aria-label={item.itemTitle} data-status={item.status} data-tone={tone}>
@@ -198,9 +203,14 @@ export function WorkRemindersPanel({
                   <button
                     type="button"
                     className="secondary-button"
-                    onClick={() => onOpenWorkItem(item.itemId, newMaterials)}
+                    disabled={weeklyTask && (!onOpenWeeklyPlan || !item.scheduledWeek)}
+                    onClick={() => {
+                      if (weeklyTask) {
+                        if (item.scheduledWeek) onOpenWeeklyPlan?.(item.scheduledWeek);
+                      } else onOpenWorkItem(item.itemId, newMaterials);
+                    }}
                   >
-                    {newMaterials ? '前往分析' : '打开事项'}
+                    {weeklyTask ? '打开周计划' : newMaterials ? '前往分析' : '打开事项'}
                   </button>
                 </div>
               </li>
