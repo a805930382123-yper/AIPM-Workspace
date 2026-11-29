@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { JSDOM } from 'jsdom';
 import type { Raw, RawDraftView } from '../app/api';
+import type { WeeklyPlanView } from '../services/weekly-plans/types.ts';
 
 const { window } = new JSDOM('<div id="root"></div>', { url: 'http://localhost', pretendToBeVisual: true });
 const { document } = window;
@@ -462,6 +463,19 @@ test('全局及首页入口、Alt+N 门禁、焦点还原和保存后首页刷�
         openAuditCount: 0,
         promptCount: 0,
       });
+    if (url === '/api/weekly-plans/current')
+      return Response.json({
+        weekKey: '2026-W48',
+        currentWeek: '2026-W48',
+        revision: 'empty-weekly-plan',
+        goal: '',
+        availableDays: null,
+        tasks: [],
+        overdueTasks: [],
+        departures: [],
+        warnings: [],
+        summary: { total: 0, done: 0, plannedDays: 0, availableDays: null, overloaded: null },
+      } satisfies WeeklyPlanView);
     if (url === '/api/home/actions') return Response.json({ items: [], sources: { draft: { status: 'ok' } } });
     if (url.startsWith('/api/automation/candidates'))
       return Response.json({ items: [], counts: { fetched: 0, pending: 0, organizing: 0, drafts: 0, failed: 0 } });

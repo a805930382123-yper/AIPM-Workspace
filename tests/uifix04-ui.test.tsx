@@ -4,6 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { JSDOM } from 'jsdom';
 import type { Audit, Meeting, MeetingCatalog, Prompt, Wiki } from '../app/api.ts';
+import type { WeeklyPlanView } from '../services/weekly-plans/types.ts';
 
 const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
   url: 'http://localhost/',
@@ -717,6 +718,19 @@ test('U4-03 & U4-04: 会议本地纪要默认展开、弹窗焦点与 Escape/遮
         weekStartsOn: '',
       });
     if (url === '/api/raw-processing') return jsonResponse({ items: [] });
+    if (url === '/api/weekly-plans/current')
+      return jsonResponse({
+        weekKey: '2026-W48',
+        currentWeek: '2026-W48',
+        revision: 'empty-weekly-plan',
+        goal: '',
+        availableDays: null,
+        tasks: [],
+        overdueTasks: [],
+        departures: [],
+        warnings: [],
+        summary: { total: 0, done: 0, plannedDays: 0, availableDays: null, overloaded: null },
+      } satisfies WeeklyPlanView);
     if (url === '/api/home/actions') return jsonResponse({ items: [], sources: { draft: { status: 'ok' } } });
     if (url.startsWith('/api/automation/candidates'))
       return jsonResponse({

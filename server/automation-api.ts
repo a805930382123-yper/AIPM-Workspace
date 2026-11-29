@@ -19,7 +19,7 @@ import { weeklyReviewMarkdown, type WeeklyReviewStore } from '../services/automa
 
 const badInput = (message: string) => new StorageError('AUTOMATION_INVALID_INPUT', message, 400);
 
-function localOrigin(req: express.Request): boolean {
+export function localOrigin(req: express.Request): boolean {
   const host = req.get('host');
   if (!host || /[\s/@\\]/u.test(host) || req.get('sec-fetch-site') === 'cross-site') return false;
   try {

@@ -4,7 +4,7 @@ import type { HomeAction } from '../services/home/actions';
 import type { CandidateFilter, ExtractionJob, Raw, RawProcessingState, Stats, WeeklyReviewTarget } from './api';
 import { api, extractionJob, rawProcessing } from './api';
 import { useLatestAsync } from './hooks/useLatestAsync';
-import { type AppPage } from './router/routes';
+import { type AppPage, updateRouteQuery } from './router/routes';
 import { useAppRoute } from './router/useAppRoute';
 import { HomePage } from './pages/HomePage';
 import { NewsPage } from './pages/NewsPage';
@@ -40,10 +40,11 @@ export function App() {
   const [rawOriginal, setRawOriginal] = useState(false);
   const blueprintDirty = useRef(false);
   const blueprintBusy = useRef(false);
+  const blueprintUrl = useRef('');
   const setBlueprintBusy = useCallback((busy: boolean) => {
     blueprintBusy.current = busy;
+    if (busy) blueprintUrl.current = window.location.pathname + window.location.search + window.location.hash;
   }, []);
-  const blueprintUrl = useRef('');
   const setBlueprintDirty = useCallback((dirty: boolean) => {
     blueprintDirty.current = dirty;
     if (dirty) blueprintUrl.current = window.location.pathname + window.location.search + window.location.hash;
@@ -236,6 +237,7 @@ export function App() {
   }, [observedJobId, page, jobPollGeneration, refresh, getNavigationGeneration]);
 
   const nav = (destination: AppPage, preferredRawId?: string) => {
+    if (page === 'blueprint' && destination === 'blueprint') return;
     if (page === 'blueprint' && destination !== 'blueprint' && blueprintBusy.current) return;
     if (
       page === 'blueprint' &&
@@ -472,6 +474,19 @@ export function App() {
           <>
             {page === 'home' && (
               <HomePage
+                onOpenWeeklyPlan={(weekKey) => {
+                  window.history.replaceState({ ...window.history.state, appPage: 'home' }, '');
+                  updateRouteQuery(
+                    (params) => {
+                      params.set('blueprintTab', 'weekly');
+                      if (weekKey) params.set('week', weekKey);
+                      else params.delete('week');
+                    },
+                    { push: true },
+                  );
+                  window.history.replaceState({ ...window.history.state, appPage: 'blueprint' }, '');
+                  nav('blueprint');
+                }}
                 initialWeekKey={weeklyReviewWeekKey}
                 onOpenReviewReference={openReviewReference}
                 onQuickCapture={() => setQuickCaptureOpen(true)}
@@ -568,6 +583,7 @@ export function App() {
             )}
             {page === 'blueprint' && (
               <ProductBlueprintPage
+                key={navigationGeneration}
                 onDirtyChange={setBlueprintDirty}
                 onBusyChange={setBlueprintBusy}
                 onOpenRaw={(id) => {

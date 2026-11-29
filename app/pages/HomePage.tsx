@@ -4,6 +4,7 @@ import { NewsHome } from './NewsPage';
 import type { Wiki, WorkItemSummary } from '../api';
 import { workKindLabel, workStatusLabel } from './WorkItemsPage';
 import { PeriodReview } from '../components/PeriodReview';
+import { WeeklyPlanHomeCard } from '../components/home/WeeklyPlanHomeCard';
 import type { HomeAction } from '../../services/home/actions';
 import type {
   AutomationStatus,
@@ -63,6 +64,7 @@ export function HomePage({
   actionsRevision,
   onOpenWorkItem,
   workItemsRevision,
+  onOpenWeeklyPlan,
 }: {
   onQuickCapture?: () => void;
   onOpenAutomation?: () => void;
@@ -89,6 +91,7 @@ export function HomePage({
   actionsRevision?: number;
   onOpenWorkItem?: (id: string) => void;
   workItemsRevision?: number;
+  onOpenWeeklyPlan?: (weekKey?: string) => void;
 }) {
   const [recentWiki, setRecentWiki] = useState<Wiki[] | null>(null);
   const [wikiError, setWikiError] = useState('');
@@ -378,6 +381,7 @@ export function HomePage({
           </button>
         ))}
       </div>
+      {onOpenWeeklyPlan && <WeeklyPlanHomeCard onOpenWeeklyPlan={onOpenWeeklyPlan} />}
       {reviewOpen && (
         <PeriodReview
           onClose={() => {
