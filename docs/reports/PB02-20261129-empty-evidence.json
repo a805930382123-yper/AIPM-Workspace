@@ -1,0 +1,11 @@
+{
+  "cases": [
+    "1440: direct URL empty week, suggested capacity not saved, no-product task creation, zero capacity overload, dirty tab/reload cancellation, PB01 tab roundtrip",
+    "390: direct URL empty week, suggested capacity not saved, no-product task creation, zero capacity overload, dirty tab/reload cancellation, PB01 tab roundtrip",
+    "Raw/Wiki/Prompt/reminder/weekly-review sentinel and all other non-plan business bytes unchanged; no new files in these roots"
+  ],
+  "errors": [],
+  "external": [],
+  "models": [],
+  "success": true
+}

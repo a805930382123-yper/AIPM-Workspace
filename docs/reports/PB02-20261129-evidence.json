@@ -1,0 +1,588 @@
+{
+  "http": [
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/session",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/current",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/session",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W53",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2027-W01",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W48",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2025-W53",
+      "status": 400
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/%2e%2e%2fsecret",
+      "status": 400
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W48",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/weekly-plans/2026-W48/commands",
+      "status": 403
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/current",
+      "status": 403
+    },
+    {
+      "method": "POST",
+      "url": "/api/product-blueprints",
+      "status": 201
+    },
+    {
+      "method": "PUT",
+      "url": "/api/product-blueprints/b2b17e49-b2f3-485b-b2a8-b58e8063bf49",
+      "status": 200
+    },
+    {
+      "method": "PUT",
+      "url": "/api/product-blueprints/b2b17e49-b2f3-485b-b2a8-b58e8063bf49",
+      "status": 200
+    },
+    {
+      "method": "PUT",
+      "url": "/api/product-blueprints/b2b17e49-b2f3-485b-b2a8-b58e8063bf49",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/product-blueprints",
+      "status": 201
+    },
+    {
+      "method": "PUT",
+      "url": "/api/product-blueprints/724e84a0-45bf-4efe-a081-d26843008abe",
+      "status": 200
+    },
+    {
+      "method": "PUT",
+      "url": "/api/product-blueprints/724e84a0-45bf-4efe-a081-d26843008abe",
+      "status": 200
+    },
+    {
+      "method": "PUT",
+      "url": "/api/product-blueprints/724e84a0-45bf-4efe-a081-d26843008abe",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/work-items",
+      "status": 201
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W48",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/weekly-plans/2026-W48/commands",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W48",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/weekly-plans/2026-W48/commands",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W48",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/weekly-plans/2026-W48/commands",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W48",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W48",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/weekly-plans/2026-W48/commands",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W48",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W48",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/weekly-plans/2026-W48/commands",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W48",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W53",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/weekly-plans/2026-W53/commands",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/session",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/weekly-plans/2026-W53/commands",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/weekly-plans/2026-W53/commands",
+      "status": 409
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W53",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W53",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W53",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/weekly-plans/2026-W53/commands",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2027-W01",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W53",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2027-W01",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/weekly-plans/2027-W01/commands",
+      "status": 500
+    },
+    {
+      "method": "POST",
+      "url": "/api/weekly-plans/2027-W01/commands",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W48",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W48",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/weekly-plans/2026-W48/commands",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W48",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2025-W01",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/weekly-plans/2025-W01/commands",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2025-W01",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/weekly-plans/2025-W01/commands",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2025-W01",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/weekly-plans/2025-W01/commands",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W48",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2025-W01",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2027-W03",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/product-blueprints",
+      "status": 201
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W48",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/weekly-plans/2026-W48/commands",
+      "status": 200
+    },
+    {
+      "method": "DELETE",
+      "url": "/api/product-blueprints/504dda91-30c1-4817-96e4-f016ae89998d",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W48",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W48",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W48",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/weekly-plans/2026-W48/commands",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W48",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2025-W01",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/weekly-plans/2025-W01/commands",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2025-W01",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/weekly-plans/2025-W01/commands",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2025-W01",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/weekly-plans/2025-W01/commands",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W48",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2025-W01",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2027-W03",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/product-blueprints",
+      "status": 201
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W48",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/weekly-plans/2026-W48/commands",
+      "status": 200
+    },
+    {
+      "method": "DELETE",
+      "url": "/api/product-blueprints/a14c9527-8405-4747-8394-d4846b37269f",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W48",
+      "status": 200
+    },
+    {
+      "method": "PUT",
+      "url": "/api/product-blueprints/b2b17e49-b2f3-485b-b2a8-b58e8063bf49",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W48",
+      "status": 200
+    },
+    {
+      "method": "DELETE",
+      "url": "/api/product-blueprints/b2b17e49-b2f3-485b-b2a8-b58e8063bf49",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W48",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W48",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/weekly-plans/2026-W48/commands",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/sources",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W48",
+      "status": 500
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W48",
+      "status": 500
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/session",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2027-W02",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/weekly-plans/2027-W01/commands",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/session",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W48",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W48",
+      "status": 200
+    }
+  ],
+  "browser": [
+    "1440: home failure/retry and browser Back, deep link, metadata, full linked create/edit/complete, 409 retain/refresh, committed response loss retry, dirty navigation/week cancel, carry/abandon/split/history, reload, invalid links editable, keyboard, no overflow",
+    "390: home failure/retry and browser Back, deep link, metadata, full linked create/edit/complete, 409 retain/refresh, committed response loss retry, dirty navigation/week cancel, carry/abandon/split/history, reload, invalid links editable, keyboard, no overflow"
+  ],
+  "backup": [
+    {
+      "args": [
+        "export",
+        "--data-root",
+        "<TEMP>/data",
+        "--output",
+        "<TEMP>/old.json"
+      ],
+      "status": 0
+    },
+    {
+      "args": [
+        "export",
+        "--data-root",
+        "<TEMP>/data",
+        "--output",
+        "<TEMP>/new.json"
+      ],
+      "status": 0
+    },
+    {
+      "args": [
+        "restore",
+        "--input",
+        "<TEMP>/new.json",
+        "--data-root",
+        "<TEMP>/restored"
+      ],
+      "status": 0
+    },
+    {
+      "args": [
+        "restore",
+        "--input",
+        "<TEMP>/old.json",
+        "--data-root",
+        "<TEMP>/legacy"
+      ],
+      "status": 0
+    }
+  ],
+  "assertions": [
+    "cross-product union 6/5, unrelated occupancy 7/5, completed work 4/2, direct+feature dedup",
+    "restart idempotency, changed payload conflict, concurrent revision 200/409, cross-year carry, EIO split whole-old then whole-new, unrelated bytes unchanged",
+    "hypothesis verified and deleted product project unavailable with no old titles; unchanged links editable; corrupt source and plan fail without rewriting",
+    "actual v1 new/old CLI restore, exact weekly bytes, cross-week projection, persistent replay receipt"
+  ],
+  "sizes": [
+    {
+      "width": 1440,
+      "scroll": 1440
+    },
+    {
+      "width": 390,
+      "scroll": 390
+    }
+  ],
+  "expectedErrors": [
+    {
+      "status": 500,
+      "url": "/api/weekly-plans/current"
+    },
+    "Failed to load resource: the server responded with a status of 500 (Internal Server Error)",
+    {
+      "status": 409,
+      "url": "/api/weekly-plans/2026-W48/commands"
+    },
+    "Failed to load resource: the server responded with a status of 409 (Conflict)",
+    "Failed to load resource: net::ERR_FAILED",
+    {
+      "status": 500,
+      "url": "/api/weekly-plans/current"
+    },
+    "Failed to load resource: the server responded with a status of 500 (Internal Server Error)",
+    {
+      "status": 409,
+      "url": "/api/weekly-plans/2026-W48/commands"
+    },
+    "Failed to load resource: the server responded with a status of 409 (Conflict)",
+    "Failed to load resource: net::ERR_FAILED"
+  ],
+  "unexpectedErrors": [],
+  "pageErrors": [],
+  "consoleErrors": [],
+  "external": [],
+  "models": [],
+  "currentWeek": "2026-W48",
+  "browserVersion": "158.0.4370.45",
+  "success": true
+}

@@ -1,0 +1,130 @@
+{
+  "baseline": "560d55ad15c45d4fa55bcf0cfcd91f823aec317d",
+  "files": [
+    {
+      "path": "app/App.tsx",
+      "sha256": "4b98070fd6ca103931d1a6f1d3a6ff1ca53ce72648fb12162fba0d35f1d5da95"
+    },
+    {
+      "path": "app/api/weekly-plans.ts",
+      "sha256": "b76683f9e377904b0a5cc984bf9bb350edbcdbd876781dd78b0acb41f8259ccb"
+    },
+    {
+      "path": "app/components/home/WeeklyPlanHomeCard.tsx",
+      "sha256": "1d2969373586ac185eda6b91a0b7df9d7dc3a075d777d1cad3af0b720b78cb35"
+    },
+    {
+      "path": "app/pages/HomePage.tsx",
+      "sha256": "1662cc19e0674f2c292a0dad770b6e4831b8c35fc9b4551979b3e394779a5a41"
+    },
+    {
+      "path": "app/pages/ProductBlueprintPage.tsx",
+      "sha256": "8cd868a3cca380ab316ebc8dbc1c1f70db5ee90134a5e1179fd05084d677d8b3"
+    },
+    {
+      "path": "app/pages/product-blueprint/BlueprintWorkspace.tsx",
+      "sha256": "b3218ac0d24d1ad24c0fcb3badbbaf4384e186f6b7c21adcf070c65102b2aef3"
+    },
+    {
+      "path": "app/pages/weekly-plan/SplitHistory.tsx",
+      "sha256": "aecc528da8d94b8969934dba9b14ec51e8a0526830e57f76e6f62dc56c8421cf"
+    },
+    {
+      "path": "app/pages/weekly-plan/TaskEditor.tsx",
+      "sha256": "b81106a7645ba93cd1aa09cba7d39be6de5938e9b20749835c0802cadc1f4d42"
+    },
+    {
+      "path": "app/pages/weekly-plan/TaskList.tsx",
+      "sha256": "b4db9ddc7e1906cbc11326a33b4e5697eaccb1a61a8bbf1d05dd9fbb0aa15a22"
+    },
+    {
+      "path": "app/pages/weekly-plan/TaskResolution.tsx",
+      "sha256": "7b6faced18715f01ac3f22f21c51d56dceee4364c0616f4919f94f3e55e446c1"
+    },
+    {
+      "path": "app/pages/weekly-plan/WeeklyPlanPanel.tsx",
+      "sha256": "49c33353118bd4e48a53db8467ee258bbcb02b244fce3a6d5cf12dcfcf99d7bd"
+    },
+    {
+      "path": "app/router/routes.ts",
+      "sha256": "4c20dc67af98b2e6a24162018fbef97b91ed413ea4f434acda902e85ea784857"
+    },
+    {
+      "path": "app/weekly-plan.css",
+      "sha256": "995cf5c3f3deaeeec41c7349a9a13d16c373d0a86037c5e08f8bbe6ee6c0a83b"
+    },
+    {
+      "path": "scripts/backup_workspace.ts",
+      "sha256": "d32ce622457fd717f34aaceb7f2dedefbe043246e1c9a8eac534b476821fbe94"
+    },
+    {
+      "path": "server/automation-api.ts",
+      "sha256": "741b7d7a8485bd0064b23a09664cfc87fb6caed9581efdee6b8fa1196b5ae5e4"
+    },
+    {
+      "path": "server/index.ts",
+      "sha256": "a2cdc031de6e0e465a61d9d62b83a28eaa408a5e4b644bab20db818a43a98d9e"
+    },
+    {
+      "path": "server/weekly-plans-api.ts",
+      "sha256": "a106278cbe448f8bf9394204282087489f8c595b441b0dfcc0e6e407bbac662b"
+    },
+    {
+      "path": "services/weekly-plans/projection.ts",
+      "sha256": "aa56d76ffa708979108a024e055d5d76837f685a660136090f50e6df15a8d853"
+    },
+    {
+      "path": "services/weekly-plans/sources.ts",
+      "sha256": "6d45a08eca95b5872c5690bb3f108332b15a39aed51a69f121078318d2b29992"
+    },
+    {
+      "path": "services/weekly-plans/store.ts",
+      "sha256": "76af699737b63e404d6f06c5f1d4d55fca917d8673ee6e21e2560d3d0cc5c0b7"
+    },
+    {
+      "path": "services/weekly-plans/types.ts",
+      "sha256": "9fcdb912c094950e31dbccf12eae7e9cb81ec2a30eb6f6ddd45ee640fc4a4e7f"
+    },
+    {
+      "path": "services/weekly-plans/validation.ts",
+      "sha256": "cc107f8008b15ee4f976ced0986bcba4281ae6c27949bd3f6d7657037c3f19f8"
+    },
+    {
+      "path": "services/weekly-plans/week.ts",
+      "sha256": "bc0ea380d12c6e1a4d3175021f7d578c4f27dae36965d8b073b2d6ff789ab9c7"
+    },
+    {
+      "path": "tests/fe01-router.test.tsx",
+      "sha256": "17c3fdf9acc29177c2837909d969edbfcfa5e63c6de832f1ee6132713b8320f4"
+    },
+    {
+      "path": "tests/pb02-backup.test.ts",
+      "sha256": "99e273813435ecb97c394f71d19c4d06014d3a3cc058a057cac0c9ce7f381840"
+    },
+    {
+      "path": "tests/pb02-http.test.ts",
+      "sha256": "d1dd7c58e9471d71849d169789937dc9dacc7c5a9449b9a319666d662525f1c8"
+    },
+    {
+      "path": "tests/pb02-store.test.ts",
+      "sha256": "fcf011c4771afe3183cb23e5f9881fcaf8a2d64c36de5dab8b7ac97ae1a59673"
+    },
+    {
+      "path": "tests/pb02-ui.test.tsx",
+      "sha256": "4e6b5f3b13cd66364b92b5fe5eb0e51b6bb8dd13803037b8d53a2c7af6619588"
+    },
+    {
+      "path": "tests/quickux01-ui.test.tsx",
+      "sha256": "e5e01bc9a57b2ccf17fa0b6ecbeff68517b82e484f7476d151156863102aa865"
+    },
+    {
+      "path": "tests/support/pb02-fixture.ts",
+      "sha256": "afcca620863da009a2be115e68fefeb5aae87af51748ac038d2e556f8331caa3"
+    },
+    {
+      "path": "tests/uifix04-ui.test.tsx",
+      "sha256": "8ca355085ca036e06a60f5c19dde2d12c129d3f7b0de821a0c017fce8b682c36"
+    }
+  ],
+  "candidateTree": "7efa72cacf6f1379401c74209b1593c734aa39c8"
+}

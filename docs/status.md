@@ -3,7 +3,9 @@
 <!-- ENG03 inserted:start -->
 ## 当前状态摘要
 
-- **PB01 产品构想骨架整体 PASS（2026-11-29）**。主导航已支持产品构想和五区保存。PB01-01～06 独立验收通过，覆盖逐字引文、C1–C7、引用与版本冲突、Markdown 导出和新旧备份恢复。双视口实测通过，产品模型请求为 0。产品提交 `bd5e1d3` 的 Windows Node 22、24 均通过 1,232/1,232 项测试、三条离线评估及构建。PB02 未启动。[施工报告](reports/PB01-20261129-builder.md) · [独立验收](reports/PB01-20261129-review.md) · [产品 CI](https://github.com/a805930382123-yper/AIPM-Workspace/actions/runs/46167343859) · [路线图](batches/PB-ROADMAP-20261128.md)。
+- **PB02 跨产品个人周计划整体 PASS（2026-11-29）**。首页「本周计划」和「产品构想 → 周计划」已接通。支持按周安排目标、可用天数、任务和产出，手动顺延、放弃或拆分，按里程碑检查容量与延期。PB02-01～07 独立通过，本地全量 1,251/1,251、定向 81/81；双尺寸真实 Edge 与新旧备份恢复通过，产品模型请求为 0。产品提交 `205df5c` 的 Windows Node 22、24 CI 均成功。PB03 待单独授权。[任务卡](handoffs/PB02-20261129-task.md) · [施工报告](reports/PB02-20261129-builder.md) · [独立验收](reports/PB02-20261129-review.md) · [产品 CI](https://github.com/a805930382123-yper/AIPM-Workspace/actions/runs/46239266180)。
+
+- **PB01 产品构想骨架整体 PASS（2026-11-29）**。主导航已支持产品构想和五区保存。PB01-01～06 独立验收通过，覆盖逐字引文、C1–C7、引用与版本冲突、Markdown 导出和新旧备份恢复。双视口实测通过，产品模型请求为 0。产品提交 `bd5e1d3` 的 Windows Node 22、24 均通过 1,232/1,232 项测试、三条离线评估及构建。用户已确认 PB01 试用通过。[施工报告](reports/PB01-20261129-builder.md) · [独立验收](reports/PB01-20261129-review.md) · [产品 CI](https://github.com/a805930382123-yper/AIPM-Workspace/actions/runs/46167343859) · [路线图](batches/PB-ROADMAP-20261128.md)。
 
 - **FE07 整体 PASS，ENG04 波次 2 前端页面拆分全部收官（2026-11-29）**。AutomationPage 从 955 行缩至 720 行，8 组读取逻辑与原实现等价。定向 41/41、全量 1,225/1,225、三条离线 eval 及双尺寸真实 Edge 验收通过。产品提交 `7e36f48` [Windows Node 22/24 CI](https://github.com/a805930382123-yper/AIPM-Workspace/actions/runs/46166179238) · [Round 2 签发](reports/FE07-20261129-review.md) · [任务卡](handoffs/FE07-20261129-task.md)。
 
