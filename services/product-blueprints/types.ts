@@ -1,3 +1,5 @@
+import type { BlueprintAiReceipt } from './ai-types.ts';
+
 export type BlueprintStatus = 'exploring' | 'defining' | 'planning' | 'executing' | 'paused' | 'archived';
 export type Persona = {
   id: string;
@@ -58,6 +60,7 @@ export type Blueprint = {
   features: Feature[];
   vision: { northStar: string; targetScope: string; outOfScope: string; metrics: Metric[]; risks: Risk[] };
   milestones: Milestone[];
+  aiAdoptions?: BlueprintAiReceipt[];
 };
 export type BlueprintCheck = {
   code: 'C1' | 'C2' | 'C3' | 'C4' | 'C5' | 'C6' | 'C7';

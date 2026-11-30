@@ -6,6 +6,7 @@ export type WeeklyTaskLinks = {
   workItemId?: string;
 };
 export type WeeklyTaskStatus = 'todo' | 'doing' | 'done' | 'abandoned' | 'split';
+export type WeeklyTaskAiSource = { blueprintId: string; runId: string; itemId: string };
 export type WeeklyTaskHistory = {
   operationId: string;
   type: 'create_task' | 'update_task' | 'carry_task' | 'abandon_task' | 'split_task';
@@ -31,6 +32,7 @@ export type WeeklyTask = {
   createdAt: string;
   updatedAt: string;
   history: WeeklyTaskHistory[];
+  aiSource?: WeeklyTaskAiSource;
 };
 export type WeeklyTaskLinkLabel = { available: boolean; title?: string; message?: string };
 export type WeeklyTaskView = WeeklyTask & {

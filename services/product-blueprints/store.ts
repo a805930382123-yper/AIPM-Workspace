@@ -9,7 +9,10 @@ import type { WorkItemStore } from '../work-items/store.ts';
 import { isUuid } from '../storage/record-validators.ts';
 import { readJsonRecord, scanJsonRecords, SerialQueue, StorageError, writeJsonAtomic } from '../storage/files.ts';
 import { checksFor } from './checks.ts';
+import type { BlueprintAiReceipt } from './ai-types.ts';
 import type { Blueprint, BlueprintDetail, SourceDisplay } from './types.ts';
+
+type AiAdoption = { receipt: BlueprintAiReceipt; apply?: (blueprint: Blueprint) => void };
 
 const collections = [
   'personas',
@@ -214,6 +217,26 @@ function validStored(value: unknown, id: string): value is Blueprint {
       typeof b.updatedAt !== 'string'
     )
       return false;
+    if (b.aiAdoptions !== undefined) {
+      if (!Array.isArray(b.aiAdoptions)) return false;
+      const seen = new Set<string>();
+      for (const value of b.aiAdoptions) {
+        const receipt = record(value);
+        if (
+          !isUuid(receipt.runId) ||
+          !isUuid(receipt.itemId) ||
+          seen.has(receipt.itemId) ||
+          typeof receipt.target !== 'string' ||
+          !['blueprint', 'personas', 'pains', 'risks', 'features'].includes(receipt.target) ||
+          receipt.week !== undefined ||
+          receipt.id !== (receipt.target === 'blueprint' ? id : receipt.itemId) ||
+          typeof receipt.at !== 'string' ||
+          !Number.isFinite(Date.parse(receipt.at))
+        )
+          return false;
+        seen.add(receipt.itemId);
+      }
+    }
     validate(b);
     checkRefs(b, b);
     return true;
@@ -346,6 +369,35 @@ export class ProductBlueprintStore {
   async get(id: string) {
     return this.detail(await this.current(id));
   }
+  async getForAi(id: string): Promise<Blueprint> {
+    return this.current(id);
+  }
+  async aiAdoptions(id: string): Promise<BlueprintAiReceipt[]> {
+    return (await this.current(id)).aiAdoptions ?? [];
+  }
+  async adoptAiItem(id: string, prepare: (detail: BlueprintDetail) => Promise<AiAdoption>) {
+    return this.queue.run(async () => {
+      const old = await this.current(id);
+      const detail = await this.detail(old);
+      const { receipt, apply } = await prepare(detail);
+      if (!apply) return { detail, receipt };
+
+      const next = structuredClone(old);
+      apply(next);
+      validate(next);
+      checkRefs(next, old);
+      if (receipt.target === 'pains') {
+        const pain = next.pains.find((p) => p.id === receipt.id);
+        if (pain?.kind === 'fact' && pain.evidence) await this.assertFactEvidence(next, pain.evidence);
+      }
+      (next.aiAdoptions ??= []).push(receipt);
+      next.revision++;
+      next.updatedAt = receipt.at;
+      const result = await this.detail(next);
+      await this.save(next);
+      return { detail: result, receipt };
+    });
+  }
   async candidates() {
     const raw = (await this.raws.list({ strictScan: true }))
       .filter((item) => {
@@ -413,6 +465,11 @@ export class ProductBlueprintStore {
       await mkdir(path.join(this.dir, 'recycle'), { recursive: true });
       await rename(this.file(id), path.join(this.dir, 'recycle', `${id}.json`));
     });
+  }
+  private async assertFactEvidence(b: Blueprint, evidence: NonNullable<Blueprint['pains'][number]['evidence']>) {
+    const source = await this.raw(evidence.rawId);
+    if (!b.links.rawIds.includes(evidence.rawId) || !source.raw || !source.raw.body.includes(evidence.quote!))
+      invalid('事实引文必须逐字来自已关联且可用的 Raw。');
   }
   async update(id: string, input: unknown) {
     const v = record(input);
@@ -538,15 +595,7 @@ export class ProductBlueprintStore {
             previous?.kind === 'fact' &&
             previous.evidence?.rawId === p.evidence.rawId &&
             previous.evidence.quote === p.evidence.quote;
-          if (!unchanged) {
-            const source = await this.raw(p.evidence.rawId);
-            if (
-              !b.links.rawIds.includes(p.evidence.rawId) ||
-              !source.raw ||
-              !source.raw.body.includes(p.evidence.quote!)
-            )
-              invalid('事实引文必须逐字来自已关联且可用的 Raw。');
-          }
+          if (!unchanged) await this.assertFactEvidence(b, p.evidence);
         }
       b.revision++;
       b.updatedAt = new Date().toISOString();

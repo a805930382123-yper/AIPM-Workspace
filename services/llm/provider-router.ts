@@ -475,6 +475,7 @@ export class ProviderRouter implements LlmProvider {
       } catch (error) {
         const failed = route.attempts[0];
         if (
+          request.singleAttempt ||
           !primary ||
           !backup ||
           primary[tier].matchesTarget(backup[tier]) ||

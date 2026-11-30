@@ -61,6 +61,8 @@ import { WorkItemStore } from '../services/work-items/store.ts';
 import { registerWorkItemRoutes } from './work-items-api.ts';
 import { ProductBlueprintStore } from '../services/product-blueprints/store.ts';
 import { registerProductBlueprintRoutes } from './product-blueprints-api.ts';
+import { BlueprintAiAdoption } from '../services/product-blueprints/ai-adoption.ts';
+import { BlueprintAiRuns } from '../services/product-blueprints/ai-runs.ts';
 import { WeeklyPlanStore } from '../services/weekly-plans/store.ts';
 import { registerWeeklyPlanRoutes } from './weekly-plans-api.ts';
 import { WorkAnalysisRuns } from '../services/work-items/analysis-runs.ts';
@@ -314,6 +316,8 @@ const wikiHealth = new WikiHealth(root, lintSnapshots, knowledgeInspections);
 const workItems = new WorkItemStore(root, store);
 const productBlueprints = new ProductBlueprintStore(root, store, wikiStore, workItems);
 const weeklyPlans = new WeeklyPlanStore(root, productBlueprints, workItems);
+const blueprintAiRuns = new BlueprintAiRuns(root, (id) => productBlueprints.getForAi(id), store, providerFactory);
+const blueprintAiAdoption = new BlueprintAiAdoption(productBlueprints, weeklyPlans, blueprintAiRuns);
 const workAnalysis = new WorkAnalysisRuns(root, (id) => workItems.get(id), store, providerFactory);
 const reminders = new RemindersStore(root, createDesktopNotifier());
 const weeklyReviews = new WeeklyReviewStore(root);
@@ -740,8 +744,8 @@ app.delete('/api/wiki/:id', async (req, res, next) => {
 });
 registerHomeRoutes(app, { root, raws: store, wiki: wikiStore, runner, prompts });
 registerWorkItemRoutes(app, workItems, workAnalysis);
-registerProductBlueprintRoutes(app, productBlueprints);
-registerWeeklyPlanRoutes(app, weeklyPlans);
+const canWriteWeek = registerWeeklyPlanRoutes(app, weeklyPlans);
+registerProductBlueprintRoutes(app, productBlueprints, blueprintAiRuns, blueprintAiAdoption, canWriteWeek);
 registerB04Routes(app, {
   root,
   rulesDir,

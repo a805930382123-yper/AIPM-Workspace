@@ -11,6 +11,8 @@ import {
 import type { Blueprint, BlueprintDetail } from '../../../services/product-blueprints/types';
 import { Background, Users, Values, Features, Concept } from './Sections';
 import { Field } from './Fields';
+import { BlueprintAiPanel } from './BlueprintAiPanel';
+import { updateRouteQuery } from '../../router/routes';
 import '../../product-blueprint.css';
 
 type Section = 'background' | 'users' | 'values' | 'features' | 'concept';
@@ -87,16 +89,20 @@ export function BlueprintWorkspace({
   onOpenRaw,
   onDirtyChange,
   onBusyChange,
+  onOpenWeek,
 }: {
   onOpenRaw: (id: string) => void;
   onDirtyChange: (dirty: boolean) => void;
   onBusyChange: (busy: boolean) => void;
+  onOpenWeek: (week: string) => void;
 }) {
   const [items, setItems] = useState<Blueprint[]>([]);
   const [listErrors, setListErrors] = useState<{ id: string; message: string }[]>([]);
   const [detail, setDetail] = useState<BlueprintDetail | null>(null);
   const [draft, setDraft] = useState<Blueprint | null>(null);
-  const [tab, setTab] = useState<Section>('background');
+  const [tab, setTab] = useState<Section | 'ai'>(() =>
+    new URLSearchParams(window.location.search).get('blueprintSection') === 'ai' ? 'ai' : 'background',
+  );
   const [showArchived, setShowArchived] = useState(false);
   const [title, setTitle] = useState('');
   const [oneLiner, setOneLiner] = useState('');
@@ -112,6 +118,13 @@ export function BlueprintWorkspace({
     !!detail &&
     JSON.stringify(sectionData(draft, section)) !== JSON.stringify(sectionData(detail.blueprint, section));
   const anyDirty = tabs.some(([s]) => dirty(s));
+  const selectTab = (next: Section | 'ai') => {
+    setTab(next);
+    updateRouteQuery((params) => {
+      if (next === 'ai') params.set('blueprintSection', 'ai');
+      else params.delete('blueprintSection');
+    });
+  };
   useEffect(() => {
     onDirtyChange(anyDirty);
   }, [anyDirty, onDirtyChange]);
@@ -153,7 +166,7 @@ export function BlueprintWorkspace({
       const next = await getBlueprint(id);
       setDetail(next);
       setDraft(next.blueprint);
-      setTab('background');
+      selectTab('background');
       setSelectedId(id);
     } catch (e) {
       fail(e);
@@ -186,7 +199,7 @@ export function BlueprintWorkspace({
         .catch(fail);
   }, []);
   const save = async () => {
-    if (!draft || !detail) return;
+    if (!draft || !detail || tab === 'ai') return;
     setBusy(true);
     setError('');
     try {
@@ -208,7 +221,7 @@ export function BlueprintWorkspace({
       setDetail(next);
       setDraft(next.blueprint);
       setSelectedId(next.blueprint.id);
-      setTab('background');
+      selectTab('background');
       setTitle('');
       setOneLiner('');
       await refresh();
@@ -222,6 +235,7 @@ export function BlueprintWorkspace({
     if (anyDirty && !window.confirm('存在未保存的修改，确定返回列表吗？')) return;
     setDetail(null);
     setDraft(null);
+    selectTab('background');
     setSelectedId(null);
     setError('');
   };
@@ -233,6 +247,7 @@ export function BlueprintWorkspace({
       await deleteBlueprint(detail.blueprint.id, detail.blueprint.revision);
       setDetail(null);
       setDraft(null);
+      selectTab('background');
       setSelectedId(null);
       await refresh();
     } catch (e) {
@@ -264,7 +279,7 @@ export function BlueprintWorkspace({
         : collection === 'features'
           ? 'features'
           : 'concept';
-    setTab(next);
+    selectTab(next);
     window.setTimeout(() => {
       const node = document.getElementById('pb-' + id);
       node?.scrollIntoView({ block: 'center' });
@@ -355,78 +370,115 @@ export function BlueprintWorkspace({
                     disabled={busy}
                     key={s}
                     className={tab === s ? 'active' : ''}
-                    onClick={() => setTab(s)}
+                    aria-pressed={tab === s}
+                    onClick={() => selectTab(s)}
                   >
                     {label}
                     {dirty(s) ? ' •' : ''}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-pressed={tab === 'ai'}
+                  className={tab === 'ai' ? 'active' : ''}
+                  onClick={() => selectTab('ai')}
+                >
+                  AI 草稿
+                </button>
               </nav>
-              <section className="pb-panel">
-                <div className="pb-card-head">
-                  <h2>{tabs.find(([s]) => s === tab)?.[1]}</h2>
-                  <span>{dirty(tab) ? '未保存' : '已保存'}</span>
-                </div>
-                <fieldset className="pb-form" disabled={busy}>
-                  {tab === 'background' && (
-                    <Background
-                      draft={draft}
-                      saved={detail.blueprint}
-                      detail={detail}
-                      choices={choices}
-                      change={setDraft}
-                      onOpenRaw={onOpenRaw}
-                    />
-                  )}
-                  {tab === 'users' && (
-                    <Users
-                      draft={draft}
-                      saved={detail.blueprint}
-                      detail={detail}
-                      choices={choices}
-                      change={setDraft}
-                      onOpenRaw={onOpenRaw}
-                    />
-                  )}
-                  {tab === 'values' && (
-                    <Values
-                      draft={draft}
-                      saved={detail.blueprint}
-                      detail={detail}
-                      change={setDraft}
-                      onOpenRaw={onOpenRaw}
-                    />
-                  )}
-                  {tab === 'features' && (
-                    <Features
-                      draft={draft}
-                      saved={detail.blueprint}
-                      detail={detail}
-                      change={setDraft}
-                      onOpenRaw={onOpenRaw}
-                    />
-                  )}
-                  {tab === 'concept' && (
-                    <Concept
-                      draft={draft}
-                      saved={detail.blueprint}
-                      detail={detail}
-                      change={setDraft}
-                      onOpenRaw={onOpenRaw}
-                    />
-                  )}
-                </fieldset>
-                <div className="pb-save">
-                  <button
-                    type="button"
-                    className="primary-button"
-                    disabled={busy || !dirty(tab)}
-                    onClick={() => void save()}
-                  >
-                    保存{tabs.find(([s]) => s === tab)?.[1]}
-                  </button>
-                </div>
-              </section>
+              {tab === 'ai' ? (
+                <BlueprintAiPanel
+                  key={detail.blueprint.id}
+                  detail={detail}
+                  dirty={anyDirty}
+                  onBusyChange={setBusy}
+                  onDetailChange={(next) => {
+                    setDetail(next);
+                    setDraft(next.blueprint);
+                    setItems((current) =>
+                      current.map((item) => (item.id === next.blueprint.id ? next.blueprint : item)),
+                    );
+                  }}
+                  onRefreshDetail={async () => {
+                    const next = await getBlueprint(detail.blueprint.id);
+                    setDetail(next);
+                    setDraft(next.blueprint);
+                  }}
+                  onOpenRaw={onOpenRaw}
+                  onOpenTarget={(receipt) => {
+                    if (receipt.week) onOpenWeek(receipt.week);
+                    else if (receipt.target === 'blueprint') selectTab('concept');
+                    else locate(receipt.target, receipt.id);
+                  }}
+                />
+              ) : (
+                <section className="pb-panel">
+                  <div className="pb-card-head">
+                    <h2>{tabs.find(([s]) => s === tab)?.[1]}</h2>
+                    <span>{dirty(tab) ? '未保存' : '已保存'}</span>
+                  </div>
+                  <fieldset className="pb-form" disabled={busy}>
+                    {tab === 'background' && (
+                      <Background
+                        draft={draft}
+                        saved={detail.blueprint}
+                        detail={detail}
+                        choices={choices}
+                        change={setDraft}
+                        onOpenRaw={onOpenRaw}
+                      />
+                    )}
+                    {tab === 'users' && (
+                      <Users
+                        draft={draft}
+                        saved={detail.blueprint}
+                        detail={detail}
+                        choices={choices}
+                        change={setDraft}
+                        onOpenRaw={onOpenRaw}
+                      />
+                    )}
+                    {tab === 'values' && (
+                      <Values
+                        draft={draft}
+                        saved={detail.blueprint}
+                        detail={detail}
+                        change={setDraft}
+                        onOpenRaw={onOpenRaw}
+                      />
+                    )}
+                    {tab === 'features' && (
+                      <Features
+                        draft={draft}
+                        saved={detail.blueprint}
+                        detail={detail}
+                        change={setDraft}
+                        onOpenRaw={onOpenRaw}
+                      />
+                    )}
+                    {tab === 'concept' && (
+                      <Concept
+                        draft={draft}
+                        saved={detail.blueprint}
+                        detail={detail}
+                        change={setDraft}
+                        onOpenRaw={onOpenRaw}
+                      />
+                    )}
+                  </fieldset>
+                  <div className="pb-save">
+                    <button
+                      type="button"
+                      className="primary-button"
+                      disabled={busy || !dirty(tab)}
+                      onClick={() => void save()}
+                    >
+                      保存{tabs.find(([s]) => s === tab)?.[1]}
+                    </button>
+                  </div>
+                </section>
+              )}
             </div>
             <aside className="pb-panel pb-checks">
               <h2>追溯检查</h2>

@@ -39,11 +39,12 @@ test('routes pure helpers handle query stripping, hash building, and parseLocati
   assert.equal(routes.getPageTitle('meeting'), '会议档案');
   assert.equal(routes.getPageTitle('wiki'), '知识库');
 
-  assert.deepEqual(routes.getForeignQueryKeys('meeting'), ['blueprint', 'blueprintTab', 'week']);
+  assert.deepEqual(routes.getForeignQueryKeys('meeting'), ['blueprint', 'blueprintTab', 'blueprintSection', 'week']);
   assert.deepEqual(routes.getForeignQueryKeys('wiki'), [
     ...routes.MEETING_QUERY_KEYS,
     'blueprint',
     'blueprintTab',
+    'blueprintSection',
     'week',
   ]);
 
@@ -105,28 +106,37 @@ test('routes pure helpers handle query stripping, hash building, and parseLocati
   window.history.replaceState({}, '', '/');
 });
 
-test('weekly-plan query remains in blueprint and clears on exit while preserving unrelated query and hash', async () => {
-  window.history.replaceState({ appPage: 'blueprint' }, '', '/?blueprintTab=weekly&week=2026-W48&keep=yes#week');
-  let current!: ReturnType<typeof useAppRoute>;
-  function Harness() {
-    current = useAppRoute();
-    return createElement('div', null, current.page);
-  }
-  const root = createRoot(document.getElementById('root')!);
-  try {
-    await act(async () => root.render(createElement(Harness)));
-    assert.equal(current.page, 'blueprint');
-    await act(async () => current.navigate('blueprint'));
-    assert.equal(window.location.search, '?blueprintTab=weekly&week=2026-W48&keep=yes');
-    assert.equal(window.location.hash, '#week');
-    await act(async () => current.navigate('home'));
-    assert.equal(window.location.search, '?keep=yes');
-    assert.equal(window.location.hash, '#week');
-  } finally {
-    await act(async () => root.unmount());
-    window.history.replaceState({}, '', '/');
-  }
-});
+for (const [label, query] of [
+  ['weekly plan', 'blueprintTab=weekly&week=2026-W48'],
+  ['AI drafts', 'blueprint=b1&blueprintSection=ai'],
+]) {
+  test(
+    label + ' deep link remains in blueprint and clears on exit while preserving unrelated query and hash',
+    async () => {
+      const search = '?' + query + '&keep=yes';
+      window.history.replaceState({}, '', '/' + search + '#detail');
+      let current!: ReturnType<typeof useAppRoute>;
+      function Harness() {
+        current = useAppRoute();
+        return createElement('div', null, current.page);
+      }
+      const root = createRoot(document.getElementById('root')!);
+      try {
+        await act(async () => root.render(createElement(Harness)));
+        assert.equal(current.page, 'blueprint');
+        await act(async () => current.navigate('blueprint'));
+        assert.equal(window.location.search, search);
+        assert.equal(window.location.hash, '#detail');
+        await act(async () => current.navigate('home'));
+        assert.equal(window.location.search, '?keep=yes');
+        assert.equal(window.location.hash, '#detail');
+      } finally {
+        await act(async () => root.unmount());
+        window.history.replaceState({}, '', '/');
+      }
+    },
+  );
+}
 
 test('useAppRoute strips meeting query params on exit, preserves hash/other params, avoids ?page=, and syncs popstate', async () => {
   window.history.replaceState({}, '', '/?meeting=m1&mq=q&mt=t&mg=g&mc=c&mp=p&ml=Public&mo=asc&keep=yes#sec');

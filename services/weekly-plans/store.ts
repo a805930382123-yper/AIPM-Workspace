@@ -3,8 +3,16 @@ import path from 'node:path';
 import type { ProductBlueprintStore } from '../product-blueprints/store.ts';
 import type { WorkItemStore } from '../work-items/store.ts';
 import { readJsonRecord, scanJsonRecords, SerialQueue, StorageError, writeJsonAtomic } from '../storage/files.ts';
-import type { WeeklyPlanRecord, WeeklyPlanResult, WeeklyTask, WeeklyTaskHistory } from './types.ts';
-import { request, validRecord, week, invalid } from './validation.ts';
+import type {
+  WeeklyPlanCommand,
+  WeeklyPlanRecord,
+  WeeklyPlanRequest,
+  WeeklyPlanResult,
+  WeeklyTask,
+  WeeklyTaskAiSource,
+  WeeklyTaskHistory,
+} from './types.ts';
+import { command, request, validRecord, week, invalid } from './validation.ts';
 import { currentWeek } from './week.ts';
 import { loadSources, requireCompleteSources, validateNewLinks } from './sources.ts';
 import { projectPlan } from './projection.ts';
@@ -80,14 +88,37 @@ export class WeeklyPlanStore {
 
   async execute(weekKey: string, value: unknown, now = new Date()): Promise<WeeklyPlanResult> {
     week(weekKey);
-    const input = request(value);
+    return this.executeCommand(weekKey, request(value), now);
+  }
+
+  async createAiTask(
+    weekKey: string,
+    fields: Omit<Extract<WeeklyPlanCommand, { type: 'create_task' }>, 'type' | 'actualOutput'>,
+    aiSource: WeeklyTaskAiSource,
+    now = new Date(),
+  ): Promise<WeeklyPlanResult> {
+    week(weekKey);
+    return this.executeCommand(
+      weekKey,
+      { operationId: aiSource.itemId, command: command({ type: 'create_task', ...fields, actualOutput: '' }) },
+      now,
+      aiSource,
+    );
+  }
+
+  private async executeCommand(
+    weekKey: string,
+    input: Omit<WeeklyPlanRequest, 'baseRevision'> & { baseRevision?: string },
+    now: Date,
+    aiSource?: WeeklyTaskAiSource,
+  ): Promise<WeeklyPlanResult> {
     return this.queue.run(async () => {
       const snapshot = await this.snapshot();
-      const requestDigest = digest({ weekKey, command: input.command });
+      const requestDigest = digest({ weekKey, command: input.command, aiSource });
       const receipt = snapshot.records.flatMap((r) => r.operations).find((op) => op.operationId === input.operationId);
       if (receipt && receipt.requestDigest !== requestDigest) conflict('此操作 ID 已用于不同请求，请刷新后重试。');
       // An acknowledged retry is checked before revision and before changing any state.
-      if (!receipt && input.baseRevision !== snapshot.revision)
+      if (!receipt && !aiSource && input.baseRevision !== snapshot.revision)
         conflict('周计划已被其他操作更新。请保留输入并刷新后重试。');
       const sources = await this.sourceSnapshot();
       if (receipt)
@@ -157,6 +188,7 @@ export class WeeklyPlanStore {
           },
           weekKey,
         );
+        if (aiSource) task.aiSource = aiSource;
         record.tasks.push(task);
         taskIds.push(task.id);
       } else {

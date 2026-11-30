@@ -39,13 +39,15 @@ export function ProductBlueprintPage({
     },
     [onDirtyChange, onBusyChange],
   );
-  const changeTab = (next: string) => {
+  const changeTab = (next: string, week?: string) => {
     if (next === tab || busy.current) return;
     if (dirty.current && !window.confirm('存在未保存的修改，确定切换页签吗？')) return;
     reportDirty(false);
     updateRouteQuery((params) => {
-      if (next === 'weekly') params.set('blueprintTab', 'weekly');
-      else {
+      if (next === 'weekly') {
+        params.set('blueprintTab', 'weekly');
+        if (week) params.set('week', week);
+      } else {
         params.delete('blueprintTab');
         params.delete('week');
       }
@@ -66,7 +68,12 @@ export function ProductBlueprintPage({
       {tab === 'weekly' ? (
         <WeeklyPlanPanel onDirtyChange={reportDirty} onBusyChange={reportBusy} />
       ) : (
-        <BlueprintWorkspace onOpenRaw={onOpenRaw} onDirtyChange={reportDirty} onBusyChange={reportBusy} />
+        <BlueprintWorkspace
+          onOpenRaw={onOpenRaw}
+          onDirtyChange={reportDirty}
+          onBusyChange={reportBusy}
+          onOpenWeek={(week) => changeTab('weekly', week)}
+        />
       )}
     </>
   );

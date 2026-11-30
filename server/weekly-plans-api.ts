@@ -1,11 +1,12 @@
 import { randomBytes } from 'node:crypto';
-import type { Express } from 'express';
+import type { Express, Request } from 'express';
 import type { WeeklyPlanStore } from '../services/weekly-plans/store.ts';
 import { StorageError } from '../services/storage/files.ts';
 import { localOrigin } from './automation-api.ts';
 
 export function registerWeeklyPlanRoutes(app: Express, store: WeeklyPlanStore) {
   const writeToken = randomBytes(24).toString('base64url');
+  const canWrite = (req: Request) => req.get('x-fmcg-weekly-plan-token') === writeToken;
   app.use('/api/weekly-plans', (req, res, next) => {
     res.set('Cache-Control', 'no-store');
     if (!localOrigin(req))
@@ -13,7 +14,7 @@ export function registerWeeklyPlanRoutes(app: Express, store: WeeklyPlanStore) {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       if (!req.is('application/json'))
         return next(new StorageError('WEEKLY_PLAN_JSON_REQUIRED', '周计划写入需要 JSON。', 415));
-      if (req.get('x-fmcg-weekly-plan-token') !== writeToken)
+      if (!canWrite(req))
         return next(new StorageError('WEEKLY_PLAN_TOKEN_INVALID', '周计划操作令牌已失效，请刷新后重试。', 403));
     }
     next();
@@ -25,4 +26,5 @@ export function registerWeeklyPlanRoutes(app: Express, store: WeeklyPlanStore) {
   app.post('/api/weekly-plans/:weekKey/commands', async (req, res) =>
     res.json(await store.execute(req.params.weekKey, req.body)),
   );
+  return canWrite;
 }

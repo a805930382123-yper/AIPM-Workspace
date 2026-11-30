@@ -149,6 +149,7 @@ export function validRecord(value: unknown, filenameWeek: string): value is Week
         'createdAt',
         'updatedAt',
         'history',
+        'aiSource',
       ]);
       const id = uuid(task.id);
       if (
@@ -162,6 +163,13 @@ export function validRecord(value: unknown, filenameWeek: string): value is Week
       taskFields(task);
       if (task.parentId !== undefined) uuid(task.parentId);
       if (!timestamp(task.createdAt) || !timestamp(task.updatedAt) || !Array.isArray(task.history)) return false;
+      if (task.aiSource !== undefined) {
+        const source = object(task.aiSource);
+        keys(source, ['blueprintId', 'runId', 'itemId']);
+        if (!isUuid(source.blueprintId) || !isUuid(source.runId) || !isUuid(source.itemId)) return false;
+        const creation = object(task.history[0]);
+        if (creation.type !== 'create_task' || creation.operationId !== source.itemId) return false;
+      }
       for (const item of task.history) {
         const h = object(item);
         keys(h, ['operationId', 'type', 'at', 'fromWeek', 'toWeek', 'reason', 'parentId', 'childIds', 'changes']);

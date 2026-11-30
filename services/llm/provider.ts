@@ -41,6 +41,7 @@ export type LlmCompletionRequest = {
   signal?: AbortSignal;
   purpose?: 'knowledge' | 'prompt' | 'diagnostic';
   tier?: 'heavy' | 'light';
+  singleAttempt?: boolean;
   structuredOutput?: StructuredOutput;
   image?: Buffer;
   media?: { format: 'json_schema' | 'json_object'; omitTemperature?: boolean; completionTokenField?: boolean };

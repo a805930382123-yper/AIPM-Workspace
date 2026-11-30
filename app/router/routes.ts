@@ -18,7 +18,11 @@ export const APP_ROUTES: Record<AppPage, AppRouteDefinition> = {
   settings: { page: 'settings', title: '设置', ownedQueryKeys: [] },
   meeting: { page: 'meeting', title: '会议档案', ownedQueryKeys: MEETING_QUERY_KEYS },
   work: { page: 'work', title: '工作事项', ownedQueryKeys: [] },
-  blueprint: { page: 'blueprint', title: '产品构想', ownedQueryKeys: ['blueprint', 'blueprintTab', 'week'] },
+  blueprint: {
+    page: 'blueprint',
+    title: '产品构想',
+    ownedQueryKeys: ['blueprint', 'blueprintTab', 'blueprintSection', 'week'],
+  },
   automation: { page: 'automation', title: '自动化', ownedQueryKeys: [] },
 };
 
@@ -71,7 +75,9 @@ export function parseLocation(
   locationLike?: { pathname?: string; search?: string } | null,
   historyState?: unknown,
 ): AppPage {
-  if (new URLSearchParams(locationLike?.search ?? '').get('blueprintTab') === 'weekly') return 'blueprint';
+  const query = new URLSearchParams(locationLike?.search ?? '');
+  if (query.get('blueprintTab') === 'weekly' || (query.get('blueprintSection') === 'ai' && query.has('blueprint')))
+    return 'blueprint';
   if (historyState && typeof historyState === 'object') {
     const candidate = (historyState as { appPage?: unknown }).appPage;
     if (isAppPage(candidate)) return candidate;
