@@ -1,0 +1,169 @@
+{
+  "widths": [
+    {
+      "width": 1440,
+      "overflow": 0,
+      "cap": "extract_roles_pains",
+      "run": "69da1dcf-270a-434b-9f3a-ca5bb3544eee",
+      "adopted": 2
+    },
+    {
+      "width": 390,
+      "overflow": 0,
+      "cap": "draft_weekly_tasks",
+      "run": "7e317df3-e9a6-48b0-9742-2c37e0b305b2",
+      "adopted": 2
+    }
+  ],
+  "backup": [
+    "export",
+    "restore"
+  ],
+  "pageErrors": [],
+  "external": [],
+  "requests": [
+    "derive_features",
+    "challenge_value",
+    "draft_blueprint",
+    "extract_roles_pains",
+    "draft_weekly_tasks"
+  ],
+  "http": [
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/session",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/raw",
+      "status": 201
+    },
+    {
+      "method": "POST",
+      "url": "/api/product-blueprints",
+      "status": 201
+    },
+    {
+      "method": "POST",
+      "url": "/api/product-blueprints",
+      "status": 201
+    },
+    {
+      "method": "PUT",
+      "url": "/api/product-blueprints/13bdddbc-badc-4d0f-944f-b8336ab6c169",
+      "status": 200
+    },
+    {
+      "method": "PUT",
+      "url": "/api/product-blueprints/13bdddbc-badc-4d0f-944f-b8336ab6c169",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/product-blueprints/13bdddbc-badc-4d0f-944f-b8336ab6c169/ai-runs",
+      "status": 201
+    },
+    {
+      "method": "POST",
+      "url": "/api/product-blueprints/13bdddbc-badc-4d0f-944f-b8336ab6c169/ai-runs/ab29ea72-7060-4f51-92bb-9c72d418d152/adopt",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/product-blueprints/13bdddbc-badc-4d0f-944f-b8336ab6c169",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/product-blueprints/13bdddbc-badc-4d0f-944f-b8336ab6c169/ai-runs",
+      "status": 201
+    },
+    {
+      "method": "POST",
+      "url": "/api/product-blueprints/13bdddbc-badc-4d0f-944f-b8336ab6c169/ai-runs/a3958ffd-1590-4a2c-91d6-5edbe5a86fbe/adopt",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/product-blueprints/13bdddbc-badc-4d0f-944f-b8336ab6c169",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/product-blueprints/13bdddbc-badc-4d0f-944f-b8336ab6c169/ai-runs",
+      "status": 201
+    },
+    {
+      "method": "POST",
+      "url": "/api/product-blueprints/13bdddbc-badc-4d0f-944f-b8336ab6c169/ai-runs/86193e0b-bfe9-4514-a096-10ca871a74c0/adopt",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/product-blueprints/13bdddbc-badc-4d0f-944f-b8336ab6c169",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/product-blueprints/13bdddbc-badc-4d0f-944f-b8336ab6c169",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/product-blueprints/13bdddbc-badc-4d0f-944f-b8336ab6c169",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W49",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/session",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/product-blueprints/758c5cbd-7aa9-42ae-9e2d-200fb7a1ccfc",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/product-blueprints/13bdddbc-badc-4d0f-944f-b8336ab6c169/ai-runs/69da1dcf-270a-434b-9f3a-ca5bb3544eee",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/2026-W50",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/product-blueprints/13bdddbc-badc-4d0f-944f-b8336ab6c169/ai-runs/69da1dcf-270a-434b-9f3a-ca5bb3544eee",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/product-blueprints/13bdddbc-badc-4d0f-944f-b8336ab6c169/ai-runs",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/product-blueprints/13bdddbc-badc-4d0f-944f-b8336ab6c169",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/product-blueprints/13bdddbc-badc-4d0f-944f-b8336ab6c169/ai-runs/69da1dcf-270a-434b-9f3a-ca5bb3544eee/adopt",
+      "status": 409
+    }
+  ],
+  "browser": "158.0.4370.45",
+  "backupFiles": {
+    "blueprints": 7,
+    "weeks": 2
+  },
+  "success": true
+}

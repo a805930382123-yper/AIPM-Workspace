@@ -1,0 +1,119 @@
+{
+  "baseline": "2c41dba073de735c2a63cd750c21f17525f34bdb",
+  "firstListSha256": "8852f233d9b8e63e0fe83b260a167df0102803d30d5720e0a8735c4f94d7f72e",
+  "finalListSha256": "60ac35211a8ff7bd1536a024fc79b76fffc4493ad6d27dc31149ab7f0e237bb2",
+  "files": [
+    {
+      "path": "app/api/product-blueprints.ts",
+      "sha256": "2db1a2c78dcefe0c7ae3037a9f14da88c2e614fedd171a47e94208c99372d396"
+    },
+    {
+      "path": "app/api/weekly-plans.ts",
+      "sha256": "f3a3f7b9635a3de9e9ca3e9ef824a7b6e5fceef4aef0724372b6beac240afdf3"
+    },
+    {
+      "path": "app/pages/product-blueprint/AiDraftResult.tsx",
+      "sha256": "cadcb8a57063e842ef7c5675efdb705f6f1039a9fdfc085df521e9ece8970226"
+    },
+    {
+      "path": "app/pages/product-blueprint/BlueprintAiPanel.tsx",
+      "sha256": "7de69c76c6711a7a0d4e57e81480240500e3b2369ecb88e51ed9ea270de178e3"
+    },
+    {
+      "path": "app/pages/product-blueprint/BlueprintWorkspace.tsx",
+      "sha256": "46290e8ac090bd6d002fdf66c40069f8cfc3d2ee61a63dd6eccdf7a5b41144b4"
+    },
+    {
+      "path": "app/pages/ProductBlueprintPage.tsx",
+      "sha256": "9562d127779b782e8a1d90123473f1ac503de316b3ce69d1c870dd904a7fd6db"
+    },
+    {
+      "path": "app/product-blueprint.css",
+      "sha256": "cbafb6030d539850c3c12ed7383b364c4ad8d6ad93f2483c294b6e19646ed22c"
+    },
+    {
+      "path": "app/router/routes.ts",
+      "sha256": "9642fbed3fa1ff1cde789f991a87391308c48e92a755b98f568451ea341a6f4b"
+    },
+    {
+      "path": "server/index.ts",
+      "sha256": "d8aa846c780b2a4f557f342f6db4268aebbaeb4e8afc7cba03f0a3d271a703ac"
+    },
+    {
+      "path": "server/product-blueprints-api.ts",
+      "sha256": "25b33c4bc90c87eb744f03a4252cd161c332906f7621f74a77a151afcd5f2714"
+    },
+    {
+      "path": "server/weekly-plans-api.ts",
+      "sha256": "c0f645dabf5d3c680b30587494ba44dfa1951e599851aa65bca66d9ec7e1187f"
+    },
+    {
+      "path": "services/llm/provider-router.ts",
+      "sha256": "dc2165870566477cd1763c553158dbdab0fe2a19778e9506ca9c6e4fb3aec3f7"
+    },
+    {
+      "path": "services/llm/provider.ts",
+      "sha256": "f7d76ed1d8f297043ba5df38e1dfb6b830ac1d0dcfe94b0cee23e40fe5d65c77"
+    },
+    {
+      "path": "services/product-blueprints/ai-adoption.ts",
+      "sha256": "a184452348e7a0396723f05bbe2da6918bede7292d1c9cf0935a4f8ceebdce60"
+    },
+    {
+      "path": "services/product-blueprints/ai-input.ts",
+      "sha256": "7d03e4728ebff8e42dce0e3e02dd09459c95060de7177f1bc5df2c6a8905bbfc"
+    },
+    {
+      "path": "services/product-blueprints/ai-output.ts",
+      "sha256": "d1a751d8b1c39dcb2f06e0259eeaf76ded5df83c84f5b9d4bc36cbb0477d4ea5"
+    },
+    {
+      "path": "services/product-blueprints/ai-runs.ts",
+      "sha256": "57c9fd23846f6adb473fcae118fde20b4f44867d7d3b28ca640513b9fd396dcc"
+    },
+    {
+      "path": "services/product-blueprints/ai-types.ts",
+      "sha256": "bab39f569d62dc072d92c998bfb6a289779000c1d60b4f749d4be3e9cf4adbd1"
+    },
+    {
+      "path": "services/product-blueprints/store.ts",
+      "sha256": "793345aba24715254156de6057ec91303cb9d5dcdd9f2495caa1a5bc4dbc0741"
+    },
+    {
+      "path": "services/product-blueprints/types.ts",
+      "sha256": "a4c189e9eb01c228e1962a7695a3ae1e81534d9f973bb215fd9d3a26107c3bdf"
+    },
+    {
+      "path": "services/weekly-plans/store.ts",
+      "sha256": "b454e25f8704d854373d5792fc455e005b11e6af622318f6e11ce6b478132e0d"
+    },
+    {
+      "path": "services/weekly-plans/types.ts",
+      "sha256": "bec6ca4ff0985408bbc6295e56561e3090609c951185d907950371aa25bad647"
+    },
+    {
+      "path": "services/weekly-plans/validation.ts",
+      "sha256": "c7cec51080e54144112e3867295bdfc59458f5baa667173ace830dea72853615"
+    },
+    {
+      "path": "tests/fe01-router.test.tsx",
+      "sha256": "7519c7c40c5be0755019e9f06404d57c4db4eaca94eb91dcd8f45565526fb4a0"
+    },
+    {
+      "path": "tests/pb04-adoption.test.ts",
+      "sha256": "c793eca9cc4929de0fa405a135649c6988a7ae038c3559383d9b303ba233e149"
+    },
+    {
+      "path": "tests/pb04-http.test.ts",
+      "sha256": "308823449581d52d0a3f99cee26bc24a5da171363c6e20f489868242b1e92e6a"
+    },
+    {
+      "path": "tests/pb04-runs.test.ts",
+      "sha256": "121ba68c1df7bfbda4db8bde0f722b6408076275bc06c96bbe12e3a2c94ac7e1"
+    },
+    {
+      "path": "tests/pb04-ui.test.tsx",
+      "sha256": "061ff9e7b9b1f96fa619eceb42cea499aa995abfff0b5b696e2db3454f6e3f16"
+    }
+  ]
+}
