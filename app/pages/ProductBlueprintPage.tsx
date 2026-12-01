@@ -6,10 +6,12 @@ import '../weekly-plan.css';
 
 export function ProductBlueprintPage({
   onOpenRaw,
+  onOpenWorkItem = () => {},
   onDirtyChange,
   onBusyChange,
 }: {
   onOpenRaw: (id: string) => void;
+  onOpenWorkItem?: (id: string) => void;
   onDirtyChange: (dirty: boolean) => void;
   onBusyChange: (busy: boolean) => void;
 }) {
@@ -70,6 +72,7 @@ export function ProductBlueprintPage({
       ) : (
         <BlueprintWorkspace
           onOpenRaw={onOpenRaw}
+          onOpenWorkItem={onOpenWorkItem}
           onDirtyChange={reportDirty}
           onBusyChange={reportBusy}
           onOpenWeek={(week) => changeTab('weekly', week)}

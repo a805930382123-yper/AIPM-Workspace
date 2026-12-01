@@ -91,28 +91,31 @@ export function usePromptLibrary(onChanged: () => void) {
   }, []);
 
   const defaultCategoryId = schema?.categories[0]?.id ?? 'office';
-  const startCreate = useCallback(() => {
-    selectionVersion.current += 1;
-    historyRequest.current += 1;
-    renderRequest.current += 1;
-    releaseBusy();
-    setSelectedId(null);
-    setDetail(null);
-    setVersions([]);
-    setViewVersion(null);
-    setValues({});
-    setPreview(null);
-    setPreviewMissing([]);
-    setCopy({ status: 'idle', text: '', message: '' });
-    setError('');
-    setNotice('');
-    setBaseVersion(null);
-    setForm(emptyInput(defaultCategoryId));
-    // A retry of the *same* new-prompt session keeps its requestId; an id already claimed by an
-    // in-flight create belongs to a different form and must never be reused for this one.
-    if (requestId.current && inflightRequestIds.current.has(requestId.current)) requestId.current = null;
-    requestId.current = requestId.current ?? newRequestId();
-  }, [defaultCategoryId, releaseBusy]);
+  const startCreate = useCallback(
+    (initial?: PromptInput) => {
+      selectionVersion.current += 1;
+      historyRequest.current += 1;
+      renderRequest.current += 1;
+      releaseBusy();
+      setSelectedId(null);
+      setDetail(null);
+      setVersions([]);
+      setViewVersion(null);
+      setValues({});
+      setPreview(null);
+      setPreviewMissing([]);
+      setCopy({ status: 'idle', text: '', message: '' });
+      setError('');
+      setNotice('');
+      setBaseVersion(null);
+      setForm(initial ?? emptyInput(defaultCategoryId));
+      // A retry of the *same* new-prompt session keeps its requestId; an id already claimed by an
+      // in-flight create belongs to a different form and must never be reused for this one.
+      if (initial || (requestId.current && inflightRequestIds.current.has(requestId.current))) requestId.current = null;
+      requestId.current = requestId.current ?? newRequestId();
+    },
+    [defaultCategoryId, releaseBusy],
+  );
 
   useEffect(() => {
     const create = () => {

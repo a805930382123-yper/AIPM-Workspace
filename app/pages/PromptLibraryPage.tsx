@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { promptSourceLabels } from '../api';
 import '../prompt.css';
 import { PromptAiWorkbench } from './PromptAiWorkbench.tsx';
@@ -5,6 +6,7 @@ import { PromptEditor } from './prompt/PromptEditor';
 import { PromptDeleteDialog } from './prompt/PromptDeleteDialog';
 import { VersionDetail } from './prompt/VersionDetail';
 import { PromptDetail } from './prompt/PromptDetail';
+import { ProductPromptTemplates } from './prompt/ProductPromptTemplates';
 import { usePromptLibrary } from './prompt/usePromptLibrary';
 
 export function PromptLibraryPage({
@@ -14,6 +16,7 @@ export function PromptLibraryPage({
   onChanged: () => void;
   onOpenWiki: (id: string) => void;
 }) {
+  const [showTemplates, setShowTemplates] = useState(false);
   const {
     workbench,
     setWorkbench,
@@ -84,9 +87,22 @@ export function PromptLibraryPage({
           </p>
         </div>
         <div className="heading-actions">
+          {workbench === 'library' && (
+            <button
+              type="button"
+              className="secondary-button"
+              aria-expanded={showTemplates}
+              aria-controls="product-prompt-templates"
+              onClick={() => setShowTemplates(!showTemplates)}
+              disabled={!schema}
+            >
+              产品内置模板
+            </button>
+          )}
           <button
             className="primary-button"
             onClick={() => {
+              setShowTemplates(false);
               setWorkbench('library');
               startCreate();
             }}
@@ -108,7 +124,10 @@ export function PromptLibraryPage({
             key={id}
             className={`prompt-tab ${workbench === id ? 'active' : ''}`}
             aria-current={workbench === id ? 'page' : undefined}
-            onClick={() => setWorkbench(id)}
+            onClick={() => {
+              if (id !== 'library') setShowTemplates(false);
+              setWorkbench(id);
+            }}
           >
             {label}
           </button>
@@ -125,6 +144,15 @@ export function PromptLibraryPage({
         />
       ) : (
         <>
+          {showTemplates && (
+            <ProductPromptTemplates
+              onClose={() => setShowTemplates(false)}
+              onUse={(input) => {
+                setShowTemplates(false);
+                startCreate(input);
+              }}
+            />
+          )}
           {error && (
             <div className="prompt-message error-message" role="alert">
               {error}
@@ -233,7 +261,7 @@ export function PromptLibraryPage({
                         ? '换个关键词，或清空筛选条件。'
                         : '创建第一条模板，把常用提问方式固定下来。'}
                     </span>
-                    <button className="secondary-button" onClick={startCreate}>
+                    <button className="secondary-button" onClick={() => startCreate()}>
                       新建 Prompt
                     </button>
                   </div>
@@ -293,7 +321,7 @@ export function PromptLibraryPage({
                   <span className="empty-symbol">✳</span>
                   <b>选择或创建一条 Prompt</b>
                   <span>Library 与知识库分离：这里保存的是工作方法，不会写入 Wiki。</span>
-                  <button className="secondary-button" onClick={startCreate}>
+                  <button className="secondary-button" onClick={() => startCreate()}>
                     新建 Prompt
                   </button>
                 </div>

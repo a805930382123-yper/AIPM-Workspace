@@ -9,13 +9,17 @@ import {
   saveBlueprint,
 } from '../../api/product-blueprints';
 import type { Blueprint, BlueprintDetail } from '../../../services/product-blueprints/types';
+import { blueprintStageLabels as statusLabels } from '../../../services/product-blueprints/snapshot-types';
 import { Background, Users, Values, Features, Concept } from './Sections';
 import { Field } from './Fields';
 import { BlueprintAiPanel } from './BlueprintAiPanel';
+import { BlueprintSnapshotsPanel } from './BlueprintSnapshotsPanel';
+import { BlueprintVerificationPanel } from './BlueprintVerificationPanel';
 import { updateRouteQuery } from '../../router/routes';
 import '../../product-blueprint.css';
 
 type Section = 'background' | 'users' | 'values' | 'features' | 'concept';
+type WorkspaceTab = Section | 'ai' | 'verification' | 'snapshots';
 const tabs: [Section, string][] = [
   ['background', '背景'],
   ['users', '使用者'],
@@ -23,14 +27,11 @@ const tabs: [Section, string][] = [
   ['features', '功能'],
   ['concept', '构想'],
 ];
-const statusLabels: Record<Blueprint['status'], string> = {
-  exploring: '探索中',
-  defining: '定义中',
-  planning: '规划中',
-  executing: '执行中',
-  paused: '暂停',
-  archived: '已归档',
-};
+const extraTabs = [
+  ['ai', 'AI 草稿'],
+  ['verification', '假设验证'],
+  ['snapshots', '阶段评审'],
+] as const;
 function sectionData(b: Blueprint, section: Section) {
   if (section === 'background')
     return { meta: { title: b.title, oneLiner: b.oneLiner, status: b.status }, context: b.context, links: b.links };
@@ -87,11 +88,13 @@ function setSelectedId(id: string | null) {
 }
 export function BlueprintWorkspace({
   onOpenRaw,
+  onOpenWorkItem,
   onDirtyChange,
   onBusyChange,
   onOpenWeek,
 }: {
   onOpenRaw: (id: string) => void;
+  onOpenWorkItem: (id: string) => void;
   onDirtyChange: (dirty: boolean) => void;
   onBusyChange: (busy: boolean) => void;
   onOpenWeek: (week: string) => void;
@@ -100,9 +103,11 @@ export function BlueprintWorkspace({
   const [listErrors, setListErrors] = useState<{ id: string; message: string }[]>([]);
   const [detail, setDetail] = useState<BlueprintDetail | null>(null);
   const [draft, setDraft] = useState<Blueprint | null>(null);
-  const [tab, setTab] = useState<Section | 'ai'>(() =>
-    new URLSearchParams(window.location.search).get('blueprintSection') === 'ai' ? 'ai' : 'background',
-  );
+  const [tab, setTab] = useState<WorkspaceTab>(() => {
+    const section = new URLSearchParams(window.location.search).get('blueprintSection');
+    return extraTabs.find(([key]) => key === section)?.[0] ?? 'background';
+  });
+  const [review, setReview] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [title, setTitle] = useState('');
   const [oneLiner, setOneLiner] = useState('');
@@ -118,29 +123,30 @@ export function BlueprintWorkspace({
     !!detail &&
     JSON.stringify(sectionData(draft, section)) !== JSON.stringify(sectionData(detail.blueprint, section));
   const anyDirty = tabs.some(([s]) => dirty(s));
-  const selectTab = (next: Section | 'ai') => {
+  const hasUnsavedChanges = anyDirty || Boolean(review?.trim());
+  const selectTab = (next: WorkspaceTab) => {
     setTab(next);
     updateRouteQuery((params) => {
-      if (next === 'ai') params.set('blueprintSection', 'ai');
+      if (extraTabs.some(([key]) => key === next)) params.set('blueprintSection', next);
       else params.delete('blueprintSection');
     });
   };
   useEffect(() => {
-    onDirtyChange(anyDirty);
-  }, [anyDirty, onDirtyChange]);
+    onDirtyChange(hasUnsavedChanges);
+  }, [hasUnsavedChanges, onDirtyChange]);
   useEffect(() => {
     onBusyChange(busy);
   }, [busy, onBusyChange]);
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
-      if (anyDirty) {
+      if (hasUnsavedChanges) {
         event.preventDefault();
         event.returnValue = '';
       }
     };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [anyDirty]);
+  }, [hasUnsavedChanges]);
   const refresh = async () => {
     const result = await listBlueprints();
     setItems(result.items);
@@ -159,13 +165,14 @@ export function BlueprintWorkspace({
     );
   };
   const open = async (id: string) => {
-    if (anyDirty && !window.confirm('存在未保存的修改，确定离开当前构想吗？')) return;
+    if (hasUnsavedChanges && !window.confirm('存在未保存的修改，确定离开当前构想吗？')) return;
     setError('');
     setBusy(true);
     try {
       const next = await getBlueprint(id);
       setDetail(next);
       setDraft(next.blueprint);
+      setReview(null);
       selectTab('background');
       setSelectedId(id);
     } catch (e) {
@@ -199,7 +206,7 @@ export function BlueprintWorkspace({
         .catch(fail);
   }, []);
   const save = async () => {
-    if (!draft || !detail || tab === 'ai') return;
+    if (!draft || !detail || tab === 'ai' || tab === 'verification' || tab === 'snapshots') return;
     setBusy(true);
     setError('');
     try {
@@ -232,9 +239,10 @@ export function BlueprintWorkspace({
     }
   };
   const back = () => {
-    if (anyDirty && !window.confirm('存在未保存的修改，确定返回列表吗？')) return;
+    if (hasUnsavedChanges && !window.confirm('存在未保存的修改，确定返回列表吗？')) return;
     setDetail(null);
     setDraft(null);
+    setReview(null);
     selectTab('background');
     setSelectedId(null);
     setError('');
@@ -247,6 +255,7 @@ export function BlueprintWorkspace({
       await deleteBlueprint(detail.blueprint.id, detail.blueprint.revision);
       setDetail(null);
       setDraft(null);
+      setReview(null);
       selectTab('background');
       setSelectedId(null);
       await refresh();
@@ -285,6 +294,16 @@ export function BlueprintWorkspace({
       node?.scrollIntoView({ block: 'center' });
       node?.focus();
     }, 0);
+  };
+  const applyDetail = (next: BlueprintDetail) => {
+    setDetail(next);
+    setDraft(next.blueprint);
+    setItems((current) => current.map((item) => (item.id === next.blueprint.id ? next.blueprint : item)));
+    setChoices((current) => {
+      const items = new Map(current.workItems);
+      for (const { id, available, title } of next.sources.workItems) if (available && title) items.set(id, title);
+      return { ...current, workItems: [...items] };
+    });
   };
   return (
     <div className="pb-page">
@@ -377,15 +396,19 @@ export function BlueprintWorkspace({
                     {dirty(s) ? ' •' : ''}
                   </button>
                 ))}
-                <button
-                  type="button"
-                  disabled={busy}
-                  aria-pressed={tab === 'ai'}
-                  className={tab === 'ai' ? 'active' : ''}
-                  onClick={() => selectTab('ai')}
-                >
-                  AI 草稿
-                </button>
+                {extraTabs.map(([key, label]) => (
+                  <button
+                    type="button"
+                    key={key}
+                    disabled={busy}
+                    aria-pressed={tab === key}
+                    className={tab === key ? 'active' : ''}
+                    onClick={() => selectTab(key)}
+                  >
+                    {label}
+                    {key === 'snapshots' && review?.trim() ? ' •' : ''}
+                  </button>
+                ))}
               </nav>
               {tab === 'ai' ? (
                 <BlueprintAiPanel
@@ -393,13 +416,7 @@ export function BlueprintWorkspace({
                   detail={detail}
                   dirty={anyDirty}
                   onBusyChange={setBusy}
-                  onDetailChange={(next) => {
-                    setDetail(next);
-                    setDraft(next.blueprint);
-                    setItems((current) =>
-                      current.map((item) => (item.id === next.blueprint.id ? next.blueprint : item)),
-                    );
-                  }}
+                  onDetailChange={applyDetail}
                   onRefreshDetail={async () => {
                     const next = await getBlueprint(detail.blueprint.id);
                     setDetail(next);
@@ -411,6 +428,24 @@ export function BlueprintWorkspace({
                     else if (receipt.target === 'blueprint') selectTab('concept');
                     else locate(receipt.target, receipt.id);
                   }}
+                />
+              ) : tab === 'verification' ? (
+                <BlueprintVerificationPanel
+                  key={detail.blueprint.id}
+                  detail={detail}
+                  dirty={anyDirty}
+                  onBusyChange={setBusy}
+                  onDetailChange={applyDetail}
+                  onOpenWorkItem={onOpenWorkItem}
+                />
+              ) : tab === 'snapshots' ? (
+                <BlueprintSnapshotsPanel
+                  key={detail.blueprint.id}
+                  blueprint={detail.blueprint}
+                  dirty={anyDirty}
+                  review={review}
+                  onReviewChange={setReview}
+                  onBusyChange={setBusy}
                 />
               ) : (
                 <section className="pb-panel">

@@ -588,6 +588,7 @@ export function App() {
             {page === 'blueprint' && (
               <ProductBlueprintPage
                 key={navigationGeneration}
+                onOpenWorkItem={openWorkItem}
                 onDirtyChange={setBlueprintDirty}
                 onBusyChange={setBlueprintBusy}
                 onOpenRaw={(id) => {

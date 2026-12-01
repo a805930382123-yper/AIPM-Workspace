@@ -4,6 +4,7 @@ import type { BlueprintAiRuns } from '../services/product-blueprints/ai-runs.ts'
 import { exportBlueprint } from '../services/product-blueprints/export.ts';
 import type { ProductBlueprintStore } from '../services/product-blueprints/store.ts';
 import { StorageError } from '../services/storage/files.ts';
+import type { WorkItemStore } from '../services/work-items/store.ts';
 import { localOrigin } from './automation-api.ts';
 
 export function registerProductBlueprintRoutes(
@@ -12,6 +13,7 @@ export function registerProductBlueprintRoutes(
   runs: BlueprintAiRuns,
   adoption: BlueprintAiAdoption,
   canWriteWeek: (req: Request) => boolean,
+  work: WorkItemStore,
 ) {
   app.get('/api/product-blueprints', async (_req, res) => res.json(await store.list()));
   app.post('/api/product-blueprints', async (req, res) => res.status(201).json(await store.create(req.body)));
@@ -28,6 +30,21 @@ export function registerProductBlueprintRoutes(
     await store.delete(req.params.id, req.body?.baseRevision);
     res.json({ deleted: true });
   });
+  const verificationPath = '/api/product-blueprints/:id/verifications';
+  app.use(verificationPath, (req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    if (!localOrigin(req) || !canWriteWeek(req))
+      return next(new StorageError('BLUEPRINT_VERIFICATION_FORBIDDEN', '验证操作令牌已失效，请刷新后重试。', 403));
+    if (req.method === 'POST' && !req.is('application/json'))
+      return next(new StorageError('BLUEPRINT_VERIFICATION_JSON_REQUIRED', '验证操作需要 JSON。', 415));
+    next();
+  });
+  app.post(verificationPath, async (req, res) =>
+    res.json(await store.createVerification(req.params.id, req.body, work)),
+  );
+  app.post(`${verificationPath}/confirm` as const, async (req, res) =>
+    res.json(await store.confirmVerification(req.params.id, req.body, work)),
+  );
   const aiPath = '/api/product-blueprints/:id/ai-runs';
   app.use(aiPath, (req, res, next) => {
     res.set('Cache-Control', 'no-store');

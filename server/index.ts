@@ -61,6 +61,8 @@ import { WorkItemStore } from '../services/work-items/store.ts';
 import { registerWorkItemRoutes } from './work-items-api.ts';
 import { ProductBlueprintStore } from '../services/product-blueprints/store.ts';
 import { registerProductBlueprintRoutes } from './product-blueprints-api.ts';
+import { registerBlueprintSnapshotRoutes } from './blueprint-snapshots-api.ts';
+import { BlueprintSnapshotStore } from '../services/product-blueprints/snapshots.ts';
 import { BlueprintAiAdoption } from '../services/product-blueprints/ai-adoption.ts';
 import { BlueprintAiRuns } from '../services/product-blueprints/ai-runs.ts';
 import { WeeklyPlanStore } from '../services/weekly-plans/store.ts';
@@ -745,7 +747,12 @@ app.delete('/api/wiki/:id', async (req, res, next) => {
 registerHomeRoutes(app, { root, raws: store, wiki: wikiStore, runner, prompts });
 registerWorkItemRoutes(app, workItems, workAnalysis);
 const canWriteWeek = registerWeeklyPlanRoutes(app, weeklyPlans);
-registerProductBlueprintRoutes(app, productBlueprints, blueprintAiRuns, blueprintAiAdoption, canWriteWeek);
+registerProductBlueprintRoutes(app, productBlueprints, blueprintAiRuns, blueprintAiAdoption, canWriteWeek, workItems);
+registerBlueprintSnapshotRoutes(
+  app,
+  new BlueprintSnapshotStore(root, productBlueprints, store, wikiStore),
+  canWriteWeek,
+);
 registerB04Routes(app, {
   root,
   rulesDir,

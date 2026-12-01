@@ -28,7 +28,7 @@ for (const [name, value] of Object.entries({
 const { act } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { PromptLibraryPage } = await import('../app/pages/PromptLibraryPage.tsx');
-const { renderTemplate } = await import('../services/prompt/variables.ts');
+const { extractVariables, renderTemplate } = await import('../services/prompt/variables.ts');
 
 const A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -284,7 +284,7 @@ function stubFetch(): Harness {
     const detail = /^\/api\/prompts\/([0-9a-f-]{36})$/.exec(url);
     if (detail && method === 'GET') {
       const id = detail[1];
-      const send = () => reply({ prompt: id === A ? promptA : promptB, wikiLinks: [] });
+      const send = () => reply({ prompt: items().find((item) => item.id === id), wikiLinks: [] });
       if (harness.hold.has(id))
         return await new Promise<Response>((resolve) => harness.releases.set(id, () => resolve(send())));
       return send();
@@ -340,7 +340,7 @@ function stubFetch(): Harness {
         );
       }
       createSessions.set(requestId, JSON.stringify(input));
-      const saved: Prompt = { ...promptA, ...input, id: requestId };
+      const saved: Prompt = { ...promptA, ...input, id: requestId, variables: extractVariables(input.body) };
       extra.push(saved);
       return reply({ prompt: saved, reused: false }, 201);
     }
@@ -600,6 +600,87 @@ test('B07/B08 UI：Generator 与 Optimizer 入口已开放，Library 新建仍�
     );
     assert.equal(payload.variables, undefined, '变量由服务端提取');
     assert.equal(payload.version, undefined);
+  } finally {
+    await unmount();
+  }
+});
+
+test('PB05-03：浏览和取消产品内置模板只读，两份模板经人工保存创建独立 Prompt', async () => {
+  const harness = stubFetch();
+  const { unmount } = await mount();
+  const button = (label: string) => required(byText(label), label);
+  const preview = () => required(window.document.querySelector('.prompt-template-picker .prompt-body-view'));
+  const editor = () => window.document.querySelector('.prompt-editor');
+  const nameField = () => required(required(editor()).querySelector<HTMLInputElement>('input'));
+  const bodyField = () =>
+    required(required(editor()).querySelector<HTMLTextAreaElement>('.prompt-body-field textarea'));
+  const writes = () => harness.calls.filter((call) => call.method !== 'GET');
+
+  try {
+    await settle();
+    await click(button('产品内置模板'));
+    assert.equal(button('产品内置模板').getAttribute('aria-expanded'), 'true');
+    assert.match(preview().textContent ?? '', /{{待验证假设}}/);
+    await click(button('产品阶段评审'));
+    const reviewBody = preview().textContent ?? '';
+    assert.match(reviewBody, /{{产品构想阶段与版本}}/);
+    assert.equal(editor(), null);
+    await click(button('关闭预览'));
+    assert.equal(button('产品内置模板').getAttribute('aria-expanded'), 'false');
+    assert.deepEqual(listNames().sort(), bothNames());
+    assert.equal(detailTitle(), '模板甲');
+
+    await click(button('产品内置模板'));
+    const hypothesisBody = preview().textContent;
+    await click(button('使用此模板'));
+    assert.equal(nameField().value, '产品假设验证');
+    assert.equal(bodyField().value, hypothesisBody);
+    assert.equal(required(required(editor()).querySelector('select')).value, 'product');
+    await type(bodyField(), '取消时丢弃这段编辑。');
+    await click(button('取消'));
+    assert.equal(editor(), null);
+    assert.deepEqual(listNames().sort(), bothNames());
+    assert.deepEqual(writes(), []);
+
+    await click(button('产品内置模板'));
+    await click(button('使用此模板'));
+    assert.equal(bodyField().value, hypothesisBody, '取消后再次使用仍预填原版正文');
+    const editedName = '门店缺货提醒假设验证';
+    const editedBody = `${hypothesisBody}\n验证期间每周汇总一次。`;
+    await type(nameField(), editedName);
+    await type(bodyField(), editedBody);
+    await submit();
+    await settle(30);
+    assert.equal(detailTitle(), editedName);
+
+    await click(button('产品内置模板'));
+    await click(button('产品阶段评审'));
+    await click(button('使用此模板'));
+    assert.equal(bodyField().value, reviewBody);
+    await submit();
+    await settle(30);
+
+    assert.deepEqual(
+      writes().map(({ method, url }) => [method, url]),
+      [
+        ['POST', '/api/prompts'],
+        ['POST', '/api/prompts'],
+      ],
+    );
+    const [hypothesis, review] = writes().map(({ body }) => body as PromptInput & { requestId: string });
+    assert.notEqual(hypothesis.requestId, review.requestId);
+    assert.deepEqual(
+      [hypothesis, review].map(({ name, body, category }) => ({ name, body, category })),
+      [
+        { name: editedName, body: editedBody, category: 'product' },
+        { name: '产品阶段评审', body: reviewBody, category: 'product' },
+      ],
+    );
+    assert.equal(detailTitle(), '产品阶段评审');
+    assert.deepEqual(listNames().sort(), [...bothNames(), editedName, '产品阶段评审'].sort());
+    await click(button(editedName));
+    assert.equal(detailTitle(), editedName);
+    assert.match(required(window.document.querySelector('.prompt-detail')).textContent ?? '', /验证期间每周汇总一次/);
   } finally {
     await unmount();
   }

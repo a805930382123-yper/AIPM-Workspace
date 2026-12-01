@@ -42,6 +42,21 @@ export type Feature = {
 export type Metric = { id: string; name: string; definition: string; target: string };
 export type Risk = { id: string; text: string };
 export type Milestone = { id: string; title: string; targetWeek: string; featureIds: string[]; deliverable: string };
+export type BlueprintVerificationSource = { kind: 'value' | 'pain'; id: string };
+export type BlueprintVerification = {
+  source: BlueprintVerificationSource;
+  workItemId: string;
+  result?: { painId: string; workItemRevision: number; blueprintRevision: number };
+};
+export type BlueprintVerificationCreate = { source: BlueprintVerificationSource; baseRevision: number };
+export type BlueprintVerificationConfirmation = BlueprintVerificationCreate & {
+  workItemId: string;
+  workItemRevision: number;
+  rawId: string;
+  quote: string;
+  text: string;
+  severity: Pain['severity'];
+};
 export type Blueprint = {
   id: string;
   revision: number;
@@ -61,6 +76,7 @@ export type Blueprint = {
   vision: { northStar: string; targetScope: string; outOfScope: string; metrics: Metric[]; risks: Risk[] };
   milestones: Milestone[];
   aiAdoptions?: BlueprintAiReceipt[];
+  verifications?: BlueprintVerification[];
 };
 export type BlueprintCheck = {
   code: 'C1' | 'C2' | 'C3' | 'C4' | 'C5' | 'C6' | 'C7';

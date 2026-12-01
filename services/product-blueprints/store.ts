@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { assertRawNotMeeting, SourcePolicyError } from '../meeting/source-policy.ts';
@@ -10,7 +10,7 @@ import { isUuid } from '../storage/record-validators.ts';
 import { readJsonRecord, scanJsonRecords, SerialQueue, StorageError, writeJsonAtomic } from '../storage/files.ts';
 import { checksFor } from './checks.ts';
 import type { BlueprintAiReceipt } from './ai-types.ts';
-import type { Blueprint, BlueprintDetail, SourceDisplay } from './types.ts';
+import type { Blueprint, BlueprintDetail, BlueprintVerification, SourceDisplay } from './types.ts';
 
 type AiAdoption = { receipt: BlueprintAiReceipt; apply?: (blueprint: Blueprint) => void };
 
@@ -82,6 +82,11 @@ function invalid(message: string): never {
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) invalid('数据格式不正确。');
   return value as Record<string, unknown>;
+}
+function verificationSource(value: unknown) {
+  const { kind, id } = record(value);
+  if ((kind !== 'value' && kind !== 'pain') || !isUuid(id)) invalid('请选择已保存的假设。');
+  return { kind, id } as const;
 }
 function str(value: unknown, limit: number, field: string): string {
   if (typeof value !== 'string' || value.length > limit) invalid(`${field}必须为不超过 ${limit} 字的文本。`);
@@ -237,6 +242,34 @@ function validStored(value: unknown, id: string): value is Blueprint {
         seen.add(receipt.itemId);
       }
     }
+    if (b.verifications !== undefined) {
+      if (!Array.isArray(b.verifications)) return false;
+      const seen = new Set<string>();
+      for (const value of b.verifications) {
+        const entry = record(value);
+        const source = record(entry.source);
+        if (
+          (source.kind !== 'value' && source.kind !== 'pain') ||
+          !isUuid(source.id) ||
+          seen.has(source.id) ||
+          !isUuid(entry.workItemId)
+        )
+          return false;
+        seen.add(source.id);
+        if (entry.result !== undefined) {
+          const result = record(entry.result);
+          if (
+            !isUuid(result.painId) ||
+            !Number.isSafeInteger(result.workItemRevision) ||
+            Number(result.workItemRevision) < 1 ||
+            !Number.isSafeInteger(result.blueprintRevision) ||
+            Number(result.blueprintRevision) < 2 ||
+            Number(result.blueprintRevision) > b.revision
+          )
+            return false;
+        }
+      }
+    }
     validate(b);
     checkRefs(b, b);
     return true;
@@ -266,9 +299,12 @@ export class ProductBlueprintStore {
     if (!b) throw new StorageError('PRODUCT_BLUEPRINT_NOT_FOUND', '没有找到产品构想。', 404);
     return b;
   }
-  private async save(b: Blueprint) {
+  private assertSize(b: Blueprint) {
     if (Buffer.byteLength(`${JSON.stringify(b, null, 2)}\n`) > 2 * 1024 * 1024)
       throw new StorageError('PRODUCT_BLUEPRINT_TOO_LARGE', '构想超过 2 MiB。', 413);
+  }
+  private async save(b: Blueprint) {
+    this.assertSize(b);
     await writeJsonAtomic(this.file(b.id), b);
   }
   async list() {
@@ -452,11 +488,14 @@ export class ProductBlueprintStore {
       return detail;
     });
   }
-  private async revision(id: string, base: unknown) {
+  private assertRevision(b: Blueprint, base: unknown) {
     if (!Number.isSafeInteger(base) || Number(base) < 1) invalid('请提供有效版本。');
-    const b = await this.current(id);
     if (b.revision !== base)
       throw new StorageError('REVISION_CONFLICT', '构想已有更新，请重新读取。', 409, { currentRevision: b.revision });
+  }
+  private async revision(id: string, base: unknown) {
+    const b = await this.current(id);
+    this.assertRevision(b, base);
     return b;
   }
   async delete(id: string, base: unknown) {
@@ -470,6 +509,113 @@ export class ProductBlueprintStore {
     const source = await this.raw(evidence.rawId);
     if (!b.links.rawIds.includes(evidence.rawId) || !source.raw || !source.raw.body.includes(evidence.quote!))
       invalid('事实引文必须逐字来自已关联且可用的 Raw。');
+  }
+  async createVerification(id: string, input: unknown, work: Pick<WorkItemStore, 'create'>) {
+    const v = record(input);
+    const source = verificationSource(v.source);
+    const { kind, id: sourceId } = source;
+    if (!Number.isSafeInteger(v.baseRevision) || Number(v.baseRevision) < 1) invalid('请提供有效版本。');
+
+    return this.queue.run(async () => {
+      const b = await this.current(id);
+      const existing = b.verifications?.find((entry) => entry.source.kind === kind && entry.source.id === sourceId);
+      if (existing && b.links.workItemIds.includes(existing.workItemId)) return this.detail(b);
+
+      this.assertRevision(b, v.baseRevision);
+      const value =
+        kind === 'value' ? b.values.find((row) => row.id === sourceId && row.confidence === 'assumed') : undefined;
+      const pain = kind === 'pain' ? b.pains.find((row) => row.id === sourceId && row.kind === 'question') : undefined;
+      const question = value?.advantage ?? pain?.text;
+      if (!question?.trim()) invalid('请选择有内容的已保存价值假设或待验证痛点。');
+
+      // A stable ID lets a retry find the same item if linking fails after the item is written.
+      const hash = createHash('sha256').update(`blueprint-verification:${b.id}:${kind}:${sourceId}`).digest('hex');
+      const workItemId = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-8${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+      const verification: BlueprintVerification = existing ?? { source, workItemId };
+      if (!b.links.workItemIds.includes(verification.workItemId)) b.links.workItemIds.push(verification.workItemId);
+      if (!existing) (b.verifications ??= []).push(verification);
+      b.revision++;
+      b.updatedAt = new Date().toISOString();
+      validate(b);
+      this.assertSize(b);
+
+      const raws = await Promise.all(b.links.rawIds.map((rawId) => this.raw(rawId)));
+      const label = kind === 'value' ? '价值假设' : '待验证痛点';
+      const goal = `${label}：${question}${value ? `\n验证方式：${value.validation}` : ''}`;
+      const item = await work.create(
+        { kind: 'product_analysis', title: `验证${label}：${question.trim()}`.slice(0, 200), goal },
+        { id: verification.workItemId, rawIds: raws.flatMap(({ raw }) => (raw ? [raw.id] : [])) },
+      );
+      if (item.kind !== 'product_analysis') invalid('关联事项类型无效。');
+      const detail = await this.detail(b);
+      await this.save(b);
+      return detail;
+    });
+  }
+  async confirmVerification(id: string, input: unknown, work: Pick<WorkItemStore, 'withCurrentRevision'>) {
+    const v = record(input);
+    const source = verificationSource(v.source);
+    const { workItemId, workItemRevision, rawId, severity } = v;
+    if (!isUuid(workItemId) || !Number.isSafeInteger(workItemRevision) || Number(workItemRevision) < 1)
+      invalid('请选择有效的来源事项版本。');
+    if (!isUuid(rawId)) invalid('请选择依据 Raw。');
+    if (severity !== 'high' && severity !== 'medium' && severity !== 'low') invalid('请选择事实痛点严重程度。');
+    const quote = str(v.quote, 500, '引文');
+    const text = str(v.text, 4000, '结论').trim();
+    if (!quote.trim() || !text) invalid('请填写已确认结论和原文引文。');
+
+    return this.queue.run(async () => {
+      const b = await this.current(id);
+      const entry = b.verifications?.find(
+        (row) => row.workItemId === workItemId && row.source.kind === source.kind && row.source.id === source.id,
+      );
+      if (!entry || !b.links.workItemIds.includes(workItemId)) invalid('请选择此构想关联的假设验证事项。');
+      if (!entry.result || v.baseRevision !== entry.result.blueprintRevision - 1)
+        this.assertRevision(b, v.baseRevision);
+
+      return work.withCurrentRevision(workItemId, Number(workItemRevision), async (item) => {
+        if (item.kind !== 'product_analysis' || !item.analysis.confirmedConclusions?.includes(text))
+          invalid('回填内容必须逐字来自该事项已保存的已确认结论。');
+        if (!item.rawIds.includes(rawId)) invalid('事实依据须同时关联构想和该工作事项。');
+        const evidence = { rawId, quote };
+        if (entry.result) {
+          const pain = b.pains.find((row) => row.id === entry.result!.painId);
+          if (
+            entry.result.workItemRevision !== workItemRevision ||
+            pain?.kind !== 'fact' ||
+            pain.text !== text ||
+            pain.severity !== severity ||
+            pain.evidence?.rawId !== rawId ||
+            pain.evidence.quote !== quote
+          )
+            throw new StorageError('VERIFICATION_ALREADY_CONFIRMED', '该假设已有回填记录。', 409);
+          await this.assertFactEvidence(b, evidence);
+          return this.detail(b);
+        }
+
+        const original = source.kind === 'pain' ? b.pains.find((row) => row.id === source.id) : undefined;
+        if (!original && (source.kind === 'pain' || !b.values.some((row) => row.id === source.id)))
+          invalid('原假设已移除，无法回填事实。');
+        const painId = randomUUID();
+        b.pains.push({
+          id: painId,
+          text,
+          kind: 'fact',
+          severity,
+          personaId: original?.personaId,
+          scenarioId: original?.scenarioId,
+          evidence,
+        });
+        b.revision++;
+        entry.result = { painId, workItemRevision: item.revision, blueprintRevision: b.revision };
+        b.updatedAt = new Date().toISOString();
+        validate(b);
+        const detail = await this.detail(b);
+        await this.assertFactEvidence(b, evidence);
+        await this.save(b);
+        return detail;
+      });
+    });
   }
   async update(id: string, input: unknown) {
     const v = record(input);

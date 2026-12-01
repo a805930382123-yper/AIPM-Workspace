@@ -279,20 +279,20 @@ export class WorkItemStore {
     return item;
   }
 
-  async create(value: unknown): Promise<WorkItem> {
+  async create(value: unknown, verification?: { id: string; rawIds: string[] }): Promise<WorkItem> {
     if (!isRecord(value)) invalid('工作事项格式不正确。');
     const { kind = 'customer_issue' } = value;
     if (kind !== 'customer_issue' && kind !== 'product_analysis') invalid('请选择有效的事项类型。');
     const title = requiredText(value.title, 200, kind === 'product_analysis' ? '事项标题' : '问题标题').trim();
     const now = new Date().toISOString();
     const base = {
-      id: randomUUID(),
+      id: verification?.id ?? randomUUID(),
       revision: 1,
       createdAt: now,
       updatedAt: now,
       title,
       status: 'triage' as const,
-      rawIds: [],
+      rawIds: verification?.rawIds ?? [],
       history: [],
       screenshots: [],
     };
@@ -301,7 +301,16 @@ export class WorkItemStore {
       kind === 'product_analysis'
         ? { ...base, kind, analysis: { goal: requiredText(value.goal, TEXT_LIMIT, '分析目标') } }
         : { ...base, kind, feedback: requiredText(value.feedback, TEXT_LIMIT, '客户反馈') };
-    return this.queue.run(() => this.save(item));
+    return this.queue.run(async () => {
+      if (verification) {
+        try {
+          return await this.get(verification.id);
+        } catch (error) {
+          if (!(error instanceof StorageError) || error.status !== 404) throw error;
+        }
+      }
+      return this.save(item);
+    });
   }
 
   private async currentRevision(id: string, baseRevision: unknown) {
@@ -313,6 +322,10 @@ export class WorkItemStore {
       });
     }
     return current;
+  }
+
+  async withCurrentRevision<T>(id: string, revision: number, read: (item: WorkItem) => Promise<T>): Promise<T> {
+    return this.queue.run(async () => read(await this.currentRevision(id, revision)));
   }
 
   async delete(id: string, baseRevision: unknown, isRunning: () => boolean) {
