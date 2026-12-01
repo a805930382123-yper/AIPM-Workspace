@@ -1,0 +1,391 @@
+{
+  "widths": [
+    {
+      "width": 1440,
+      "source": "value",
+      "goal": "价值假设：减少手工录入\n验证方式：计时两次",
+      "stage": "exploring",
+      "revision": 6,
+      "review": "评审原文 1440",
+      "template": "产品假设验证",
+      "overflow": 0,
+      "duplicateFacts": 0
+    },
+    {
+      "width": 390,
+      "source": "pain",
+      "goal": "待验证痛点：是否逐箱核对？",
+      "stage": "exploring",
+      "revision": 6,
+      "review": "评审原文 390",
+      "template": "产品阶段评审",
+      "overflow": 0,
+      "duplicateFacts": 0
+    }
+  ],
+  "backup": [
+    "export",
+    "restore"
+  ],
+  "pageErrors": [],
+  "external": [],
+  "requests": [],
+  "http": [
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/session",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/raw",
+      "status": 201
+    },
+    {
+      "method": "POST",
+      "url": "/api/raw",
+      "status": 201
+    },
+    {
+      "method": "POST",
+      "url": "/api/product-blueprints",
+      "status": 201
+    },
+    {
+      "method": "PUT",
+      "url": "/api/product-blueprints/466c6bbc-727b-417f-8b75-5f9585e32fc5",
+      "status": 200
+    },
+    {
+      "method": "PUT",
+      "url": "/api/product-blueprints/466c6bbc-727b-417f-8b75-5f9585e32fc5",
+      "status": 200
+    },
+    {
+      "method": "PUT",
+      "url": "/api/product-blueprints/466c6bbc-727b-417f-8b75-5f9585e32fc5",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/product-blueprints/466c6bbc-727b-417f-8b75-5f9585e32fc5/verifications",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/work-items",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/product-blueprints/466c6bbc-727b-417f-8b75-5f9585e32fc5",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/product-blueprints/466c6bbc-727b-417f-8b75-5f9585e32fc5/verifications/confirm",
+      "status": 409
+    },
+    {
+      "method": "POST",
+      "url": "/api/product-blueprints/466c6bbc-727b-417f-8b75-5f9585e32fc5/verifications/confirm",
+      "status": 409
+    },
+    {
+      "method": "POST",
+      "url": "/api/product-blueprints/466c6bbc-727b-417f-8b75-5f9585e32fc5/verifications/confirm",
+      "status": 400
+    },
+    {
+      "method": "POST",
+      "url": "/api/product-blueprints/466c6bbc-727b-417f-8b75-5f9585e32fc5/verifications/confirm",
+      "status": 400
+    },
+    {
+      "method": "POST",
+      "url": "/api/product-blueprints/466c6bbc-727b-417f-8b75-5f9585e32fc5/verifications/confirm",
+      "status": 400
+    },
+    {
+      "method": "POST",
+      "url": "/api/product-blueprints/466c6bbc-727b-417f-8b75-5f9585e32fc5/verifications/confirm",
+      "status": 400
+    },
+    {
+      "method": "GET",
+      "url": "/api/product-blueprints/466c6bbc-727b-417f-8b75-5f9585e32fc5",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/product-blueprints/466c6bbc-727b-417f-8b75-5f9585e32fc5/verifications/confirm",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/product-blueprints/466c6bbc-727b-417f-8b75-5f9585e32fc5",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/product-blueprints/466c6bbc-727b-417f-8b75-5f9585e32fc5/snapshots",
+      "status": 200
+    },
+    {
+      "method": "PUT",
+      "url": "/api/product-blueprints/466c6bbc-727b-417f-8b75-5f9585e32fc5",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/prompts",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/prompts",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/prompts",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/prompts",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/prompts",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/product-blueprints",
+      "status": 201
+    },
+    {
+      "method": "PUT",
+      "url": "/api/product-blueprints/eac0f225-2d3a-4466-ac32-48cbd7d889d4",
+      "status": 200
+    },
+    {
+      "method": "PUT",
+      "url": "/api/product-blueprints/eac0f225-2d3a-4466-ac32-48cbd7d889d4",
+      "status": 200
+    },
+    {
+      "method": "PUT",
+      "url": "/api/product-blueprints/eac0f225-2d3a-4466-ac32-48cbd7d889d4",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/product-blueprints/eac0f225-2d3a-4466-ac32-48cbd7d889d4/verifications",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/work-items",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/product-blueprints/eac0f225-2d3a-4466-ac32-48cbd7d889d4",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/product-blueprints/eac0f225-2d3a-4466-ac32-48cbd7d889d4/verifications/confirm",
+      "status": 409
+    },
+    {
+      "method": "POST",
+      "url": "/api/product-blueprints/eac0f225-2d3a-4466-ac32-48cbd7d889d4/verifications/confirm",
+      "status": 409
+    },
+    {
+      "method": "POST",
+      "url": "/api/product-blueprints/eac0f225-2d3a-4466-ac32-48cbd7d889d4/verifications/confirm",
+      "status": 400
+    },
+    {
+      "method": "POST",
+      "url": "/api/product-blueprints/eac0f225-2d3a-4466-ac32-48cbd7d889d4/verifications/confirm",
+      "status": 400
+    },
+    {
+      "method": "POST",
+      "url": "/api/product-blueprints/eac0f225-2d3a-4466-ac32-48cbd7d889d4/verifications/confirm",
+      "status": 400
+    },
+    {
+      "method": "POST",
+      "url": "/api/product-blueprints/eac0f225-2d3a-4466-ac32-48cbd7d889d4/verifications/confirm",
+      "status": 400
+    },
+    {
+      "method": "GET",
+      "url": "/api/product-blueprints/eac0f225-2d3a-4466-ac32-48cbd7d889d4",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/product-blueprints/eac0f225-2d3a-4466-ac32-48cbd7d889d4/verifications/confirm",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/product-blueprints/eac0f225-2d3a-4466-ac32-48cbd7d889d4",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/product-blueprints/eac0f225-2d3a-4466-ac32-48cbd7d889d4/snapshots",
+      "status": 200
+    },
+    {
+      "method": "PUT",
+      "url": "/api/product-blueprints/eac0f225-2d3a-4466-ac32-48cbd7d889d4",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/prompts",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/prompts",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/prompts",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/prompts",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/prompts",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/work-items/c39477eb-4504-894e-a0ad-80d7047f0055",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/prompts/8a369140-6190-4cc5-88d9-cc382b1810dc",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/work-items/1a1563cd-2ab3-8f52-a932-7f25eaebd380",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/prompts/88219ab5-3fb4-4405-ba10-72fb595f74cc",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/product-blueprints/466c6bbc-727b-417f-8b75-5f9585e32fc5",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/product-blueprints/eac0f225-2d3a-4466-ac32-48cbd7d889d4",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/product-blueprints/466c6bbc-727b-417f-8b75-5f9585e32fc5/snapshots/1e84c3bd-72d2-4f5e-8c01-c348268f0b03",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/product-blueprints/eac0f225-2d3a-4466-ac32-48cbd7d889d4/snapshots/3beab86c-6d70-4e33-8c95-5f359c465e93",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/weekly-plans/session",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/prompts/8a369140-6190-4cc5-88d9-cc382b1810dc",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/work-items/c39477eb-4504-894e-a0ad-80d7047f0055",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/work-items/1a1563cd-2ab3-8f52-a932-7f25eaebd380",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/prompts/88219ab5-3fb4-4405-ba10-72fb595f74cc",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/product-blueprints/eac0f225-2d3a-4466-ac32-48cbd7d889d4",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/product-blueprints/466c6bbc-727b-417f-8b75-5f9585e32fc5",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/product-blueprints/466c6bbc-727b-417f-8b75-5f9585e32fc5/snapshots/1e84c3bd-72d2-4f5e-8c01-c348268f0b03",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/product-blueprints/eac0f225-2d3a-4466-ac32-48cbd7d889d4/snapshots/3beab86c-6d70-4e33-8c95-5f359c465e93",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "/api/product-blueprints/466c6bbc-727b-417f-8b75-5f9585e32fc5/snapshots/1e84c3bd-72d2-4f5e-8c01-c348268f0b03",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/product-blueprints/466c6bbc-727b-417f-8b75-5f9585e32fc5/verifications/confirm",
+      "status": 400
+    },
+    {
+      "method": "GET",
+      "url": "/api/product-blueprints/eac0f225-2d3a-4466-ac32-48cbd7d889d4/snapshots/3beab86c-6d70-4e33-8c95-5f359c465e93",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "/api/product-blueprints/eac0f225-2d3a-4466-ac32-48cbd7d889d4/verifications/confirm",
+      "status": 400
+    }
+  ],
+  "browser": "158.0.4370.45",
+  "restore": {
+    "matched": 8,
+    "sha256": "7e00dc2a5cdb224d7e9de5abb5db145a3ce8a0c98ddb465473a9c90c927ddd2f"
+  },
+  "success": true
+}
