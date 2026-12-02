@@ -3,7 +3,7 @@
 <!-- ENG03 inserted:start -->
 ## 当前状态摘要
 
-- **会议多分场纪要三批整体通过（2026-12-02）**。同一会议可保存多份并列纪要，每份独立修订。合并阅读与复制使用已保存的工作副本，逐份或合并登记 Raw 使用导入原文。独立验收覆盖 PRD 8.1–8.6，包括双尺寸 Edge 的 DOCX 操作、重复登记、失败重试与旧版备份恢复。产品提交 `326c367`，独立定向 58/58、本机全量 1,291/1,291，通过三项合成离线回放，真实模型请求 0。[任务卡](handoffs/MEETING-MULTI-20261202-task.md) · [整体验收](reports/MEETING-MULTI-3-review.md) · [产品 CI](https://github.com/a805930382123-yper/AIPM-Workspace/actions/runs/46892739886)。
+- **会议多分场纪要三批 PASS（2026-12-02）**。分场独立修订，合并阅读使用工作副本，Raw 登记使用导入原文。PRD 8.1–8.6、双尺寸 Edge、旧备份恢复及本机全量 1,291/1,291 通过。[整体验收](reports/MEETING-MULTI-3-review.md) · [产品提交 326c367 的 CI](https://github.com/a805930382123-yper/AIPM-Workspace/actions/runs/46892739886)。
 
 - **PB05 假设验证、产品模板与阶段评审整体 PASS（2026-12-01）**。价值假设、待验证痛点均可创建分析事项，已确认结论可凭共同关联 Raw 的逐字引文回填事实。模板库提供两份产品模板，构想详情可保存阶段快照。双尺寸 Edge、新旧备份恢复、独立定向 42/42、全量 1,282/1,282、三项离线评测通过。产品提交 `44e7c0e` 的 Windows Node 22/24 CI 通过，真实模型请求 0。[任务卡](handoffs/PB05-20261201-task.md) · [施工记录](reports/PB05-20261201-builder.md) · [独立验收](reports/PB05-20261201-review.md) · [产品 CI](https://github.com/a805930382123-yper/AIPM-Workspace/actions/runs/46565347884)。
 
