@@ -53,7 +53,7 @@ async function input(el: HTMLTextAreaElement, value: string) {
   });
 }
 
-test('pending import and work edit stay separate; failed save retains text and successful save disables repeat', async () => {
+test('import dialog and work edit stay separate; failed save retains text and successful save disables repeat', async () => {
   let calls = 0,
     resolveRequest: (value: Response) => void = () => {};
   globalThis.fetch = (async (input: unknown) => {
@@ -73,16 +73,16 @@ test('pending import and work edit stay separate; failed save retains text and s
     const paste = document.querySelector('[aria-label="粘贴会议纪要"]') as HTMLTextAreaElement;
     await input(paste, '待导入');
     await click(button('编辑工作副本'));
-    assert.match(document.body.textContent!, /请先保存或清空/);
+    assert.equal(button('编辑工作副本').disabled, true);
     assert.equal(paste.value, '待导入');
-    await click(button('清空待导入内容'));
+    await click(button('关闭'));
+    assert.equal(document.querySelector('[aria-label="粘贴会议纪要"]'), null);
     await click(button('编辑工作副本'));
-    assert.equal(paste.disabled, true);
     const draft = document.querySelector('[aria-label="编辑纪要工作副本"]') as HTMLTextAreaElement;
     await input(draft, '修改后');
-    await click(button('保存会议档案'));
+    await click(button('保存工作副本'));
     assert.equal(draft.disabled, true);
-    assert.equal(button('保存会议档案').disabled, true);
+    assert.equal(button('正在保存…').disabled, true);
     assert.equal(calls, 1);
     await act(async () => {
       resolveRequest({
@@ -94,7 +94,7 @@ test('pending import and work edit stay separate; failed save retains text and s
     });
     assert.equal(draft.value, '修改后');
     assert.match(document.body.textContent!, /工作副本仍保留/);
-    await click(button('保存会议档案'));
+    await click(button('保存工作副本'));
     assert.equal(calls, 2);
     await act(async () => {
       resolveRequest({
@@ -105,7 +105,7 @@ test('pending import and work edit stay separate; failed save retains text and s
       await tick();
     });
     assert.match(document.body.textContent!, /纪要已保存/);
-    assert.equal(button('保存会议档案'), undefined);
+    assert.equal(button('保存工作副本'), undefined);
   } finally {
     await act(async () => root.unmount());
     dom.window.close();

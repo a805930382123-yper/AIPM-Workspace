@@ -505,14 +505,15 @@ test('U4-03 & U4-04: 会议本地纪要默认展开、弹窗焦点与 Escape/遮
     );
     assert.equal(minutesGroup().open, true, 'imports.length > 0 时本地会议纪要应默认展开');
 
-    // 已授权的空会议默认展开导入抽屉。
+    // 已授权的空会议显示添加入口，表单按需打开。
     await click(findButton(meetingContainer, '无纪要会议'));
     await waitFor(
       () => meetingContainer.querySelector('.meeting-detail h2')?.textContent === '无纪要会议',
       '无纪要会议详情加载',
     );
     assert.equal(minutesGroup().open, true, '空会议应展开纪要区');
-    await waitFor(() => !!minutesGroup().querySelector('[aria-label="粘贴会议纪要"]'), '空会议显示导入抽屉');
+    await waitFor(() => !!findButton(minutesGroup(), '＋ 添加第一份会议纪要'), '空会议显示添加入口');
+    assert.equal(minutesGroup().querySelector('[aria-label="粘贴会议纪要"]'), null);
 
     // 再切回含纪要会议 -> 重新默认展开
     await click(findButton(meetingContainer, '含纪要会议'));

@@ -159,7 +159,7 @@ test('merged Raw uses byte-exact originals in saved order and retains every sour
       targetItemId: targets[1].item_id,
       entries: [{ index: 0, source: { text: '第二场新修订' } }],
     });
-    const next = await (await fetch(`${url}/${id}/minutes`)).json();
+    const next = await (await fetch(`${url}/${id}/minutes?view=legacy`)).json();
     assert.equal(next.items[0].current_version.raw_registered, false);
     assert.equal(next.items[0].versions[0].raw_registered, true);
     assert.equal(next.revision, revised.meeting.revision);
@@ -239,4 +239,36 @@ test('combined pending receipt recovers order after rename and reorder, and unap
     const retry = await post(`${url}/${id}/raw-links/${pending.links[0].request_id}/retry`, { confirm: true });
     assert.equal(retry.raw_id, pending.links[0].raw_id);
     assert.equal((await raws.list()).length, 1);
+  }));
+
+test('replacement archives remain available for pending merged receipts and backup restore without visible history', async () =>
+  fixture(async ({ meetings, raws, bridge, base, root, url }) => {
+    const { meeting, targets } = await minutes(meetings);
+    const id = meeting.meeting_id;
+    const request = batch(meeting.revision, targets, { mode: 'merged' });
+    const pending = await meetings.beginRawBatch(id, request);
+    const endpoint = `${url}/${id}/minutes`;
+    const response = await fetch(`${endpoint}/${targets[0].item_id}/content`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ baseRevision: pending.meeting.revision, content: '覆盖后的正文' }),
+    });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert(result.items.every((item: { legacyVersionCount: number }) => item.legacyVersionCount === 1));
+    const resumed = await bridge.retry(id, pending.links[0].request_id, { confirm: true });
+    const raw = (await raws.get(resumed.rawId))!;
+    assert.match(raw.body, /导入第一场/);
+    assert.doesNotMatch(raw.body, /覆盖后的正文/);
+    const archive = path.join(base, 'replacement-backup.json');
+    await exportWorkspace(root, archive);
+    const restoredRoot = path.join(base, 'replacement-restored');
+    await restoreWorkspace(archive, restoredRoot);
+    const restored = await stores(restoredRoot);
+    const restoredMeeting = (await restored.meetings.get(id))!;
+    assert.equal(restoredMeeting.imports.filter((version) => version.is_archived).length, 1);
+    assert.deepEqual(await restored.raws.get(resumed.rawId), raw);
+    const replay = await restored.bridge.retry(id, pending.links[0].request_id, { confirm: true });
+    assert.equal(replay.rawId, resumed.rawId);
+    assert.equal(replay.reused, true);
   }));

@@ -99,10 +99,12 @@ export function validMinute(value: unknown): value is MeetingMinuteVersion {
     'original_sha256',
   ];
   if (x.file_sha256 !== undefined) keys.push('file_sha256');
+  if (x.is_archived !== undefined) keys.push('is_archived');
   if (x.file_base64 !== undefined) keys.push('file_base64', 'file_format');
   if (x.item_id !== undefined || x.version_no !== undefined) keys.push('item_id', 'version_no');
   return (
     exactKeys(x as unknown as Record<string, unknown>, keys) &&
+    (x.is_archived === undefined || typeof x.is_archived === 'boolean') &&
     typeof x.import_id === 'string' &&
     UUID_PATTERN.test(x.import_id) &&
     x.import_id === x.import_id.toLowerCase() &&
@@ -153,7 +155,9 @@ export function validMinute(value: unknown): value is MeetingMinuteVersion {
 }
 export function visibleMeetingVersions(meeting: Meeting): MeetingMinuteVersion[] {
   const deletedIds = new Set(meeting.minute_items?.filter((item) => item.is_deleted).map((item) => item.item_id));
-  return meeting.imports.filter((version) => !version.item_id || !deletedIds.has(version.item_id));
+  return meeting.imports.filter(
+    (version) => !version.is_archived && (!version.item_id || !deletedIds.has(version.item_id)),
+  );
 }
 
 export function rawLinkHasVersion(link: MeetingRawLink, id: string | null): boolean {
@@ -206,7 +210,7 @@ function validMinuteItems(meeting: Meeting): boolean {
     if (!version.item_id || !items.has(version.item_id)) return false;
     const last = lastVersions.get(version.item_id);
     if (last && version.version_no! <= last.version_no!) return false;
-    lastVersions.set(version.item_id, version);
+    if (!version.is_archived) lastVersions.set(version.item_id, version);
   }
   return meeting.minute_items.every((item) => lastVersions.get(item.item_id)?.import_id === item.current_version_id);
 }

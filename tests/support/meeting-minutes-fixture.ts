@@ -19,6 +19,13 @@ export function singleMeetingMinutesView(meeting: Meeting): MeetingMinutesView {
   const items = current
     ? [
         {
+          id: 'original-item',
+          content: current.editable_minutes,
+          originalFilename: current.filename,
+          downloadUrl: current.download_url,
+          sha256: current.sha256,
+          updatedAt: current.created_at,
+          legacyVersionCount: versions.length,
           item_id: 'original-item',
           label: '主纪要',
           sort_order: 10,

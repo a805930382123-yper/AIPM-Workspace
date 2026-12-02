@@ -268,7 +268,7 @@ function minutesRoute(store: MeetingStore) {
   });
 }
 
-function presentMinuteItems(meeting: Meeting, includeContent: boolean) {
+function presentMinuteItems(meeting: Meeting, includeContent: boolean, legacy = false) {
   const record = withMeetingMinuteItems(meeting);
   const links = new Map<string, { raw_id: string; registered_at: string | null; mode: 'merged' | 'separate' }[]>();
   for (const link of record.raw_links) {
@@ -316,7 +316,20 @@ function presentMinuteItems(meeting: Meeting, includeContent: boolean) {
     .sort((a, b) => a.sort_order - b.sort_order)
     .map(({ is_deleted: _deleted, ...item }) => {
       const versions = versionsByItem.get(item.item_id)!;
-      return { ...item, version_count: versions.length, current_version: versions.at(-1)!, versions };
+      const current = versions.find((version) => version.version_id === item.current_version_id)!;
+      return {
+        ...item,
+        id: item.item_id,
+        content: current.editable_minutes,
+        originalFilename: current.filename,
+        downloadUrl: current.download_url,
+        sha256: current.sha256,
+        updatedAt: item.updated_at,
+        legacyVersionCount: versions.length,
+        version_count: versions.length,
+        current_version: current,
+        versions: legacy ? versions : [],
+      };
     });
   return {
     meeting_id: record.meeting_id,
@@ -352,11 +365,26 @@ function registerMinuteItemRoutes(app: Express, store: MeetingStore): void {
       const includeContent = parseBooleanField(req.query.include_content, 'include_content') ?? true;
       const meeting = await store.get(req.params.id);
       if (!meeting) throw new MeetingError('NOT_FOUND', '没有找到这条会议记录。', 404);
-      res.json(presentMinuteItems(meeting, includeContent));
+      res.json(
+        presentMinuteItems(
+          meeting,
+          includeContent,
+          req.query.view === 'legacy' || req.query.include_content !== undefined,
+        ),
+      );
     }),
   );
-  for (const revision of [false, true]) {
-    const endpoint = revision ? `${path}/items/:itemId/versions` : `${path}/items`;
+  for (const kind of ['create', 'legacyCreate', 'revision', 'replace'] as const) {
+    const revision = kind === 'revision' || kind === 'replace';
+    const explicit = kind === 'create' || kind === 'replace';
+    const endpoint =
+      kind === 'create'
+        ? path
+        : kind === 'replace'
+          ? `${path}/:itemId/content`
+          : revision
+            ? `${path}/items/:itemId/versions`
+            : `${path}/items`;
     const importItems = wrap(async (req, res) => {
       let baseRevision: unknown;
       let allowDuplicate = false;
@@ -366,23 +394,32 @@ function registerMinuteItemRoutes(app: Express, store: MeetingStore): void {
         const body = minuteBody(
           req.body,
           revision
-            ? ['baseRevision', 'content_text', 'source_type']
-            : ['baseRevision', 'content_text', 'source_type', 'label'],
+            ? ['baseRevision', 'content_text', 'content', 'source_type']
+            : ['baseRevision', 'content_text', 'content', 'source_type', 'label'],
         );
         if (body.source_type !== undefined && body.source_type !== 'text')
           throw new MeetingError('INVALID_SOURCE_TYPE', 'JSON 纪要的 source_type 必须为 text。');
         baseRevision = body.baseRevision;
-        entries.push({ index: 0, label: minuteLabel(body.label), source: { text: body.content_text } });
+        entries.push({ index: 0, label: minuteLabel(body.label), source: { text: body.content ?? body.content_text } });
       } else {
-        const body = minuteBody(req.body, revision ? ['baseRevision'] : ['baseRevision', 'labels', 'allow_duplicate']);
+        const body = minuteBody(
+          req.body,
+          revision ? ['baseRevision'] : ['baseRevision', 'label', 'labels', 'allow_duplicate'],
+        );
         baseRevision =
           typeof body.baseRevision === 'string' && /^\d+$/.test(body.baseRevision)
             ? Number(body.baseRevision)
             : body.baseRevision;
         allowDuplicate = parseBooleanField(body.allow_duplicate, 'allow_duplicate') ?? false;
-        const files = revision ? (req.file ? [req.file] : []) : ((req.files as Express.Multer.File[]) ?? []);
+        const files = revision
+          ? req.file
+            ? [req.file]
+            : []
+          : explicit
+            ? Object.values((req.files as Record<string, Express.Multer.File[]>) ?? {}).flat()
+            : ((req.files as Express.Multer.File[]) ?? []);
         if (!files.length) throw new MeetingError('MISSING_FILE', '请先选择要导入的纪要文件。');
-        const labels = body.labels;
+        const labels = body.labels ?? (body.label === undefined ? undefined : [body.label]);
         if (labels !== undefined && (!Array.isArray(labels) || labels.length !== files.length))
           throw new MeetingError('INVALID_MINUTE_LABELS', 'labels[] 必须与 files[] 顺序及数量对应，自动标签可留空。');
         const uploadLabels = (labels as unknown[] | undefined)?.map(minuteLabel) ?? [];
@@ -398,10 +435,12 @@ function registerMinuteItemRoutes(app: Express, store: MeetingStore): void {
       const result = await store.addMinuteItems(req.params.id, {
         baseRevision,
         entries,
-        allowDuplicate,
+        allowDuplicate: explicit || allowDuplicate,
+        replace: kind === 'replace',
+        fullFilenameLabel: explicit,
         targetItemId: revision ? req.params.itemId : undefined,
       });
-      const view = presentMinuteItems(result.meeting, true);
+      const view = presentMinuteItems(result.meeting, true, !explicit);
       const created = view.items.filter((item) => result.createdIds.includes(item.item_id));
       const failedFiles = [...failures, ...result.failedFiles].sort((a, b) => a.index - b.index);
       if (!created.length && result.duplicateFiles.length)
@@ -410,7 +449,7 @@ function registerMinuteItemRoutes(app: Express, store: MeetingStore): void {
           duplicate_files: result.duplicateFiles,
           failed_files: failedFiles,
         });
-      res.status(created.length ? 201 : 422).json({
+      res.status(created.length ? (kind === 'replace' ? 200 : 201) : 422).json({
         ...view,
         ...(revision
           ? { item: created[0] }
@@ -421,7 +460,8 @@ function registerMinuteItemRoutes(app: Express, store: MeetingStore): void {
             }),
       });
     });
-    app.post(endpoint, preflight, (req, res, next) => {
+    const register = kind === 'replace' ? app.put.bind(app) : app.post.bind(app);
+    register(endpoint, preflight, (req, res, next) => {
       if (req.is('application/json')) {
         json(req, res, (error) => (error ? next(error) : void importItems(req, res, next)));
         return;
@@ -432,7 +472,18 @@ function registerMinuteItemRoutes(app: Express, store: MeetingStore): void {
         );
         return;
       }
-      const upload = revision ? minutesUpload.single('file') : minuteItemsUpload;
+      const upload = revision
+        ? minutesUpload.single('file')
+        : explicit
+          ? multer({
+              storage: multer.memoryStorage(),
+              limits: { fileSize: 2 * 1024 * 1024, files: 8, fields: 10, fieldSize: 1024 },
+              defParamCharset: 'utf8',
+            }).fields([
+              { name: 'file', maxCount: 1 },
+              { name: 'files[]', maxCount: 8 },
+            ])
+          : minuteItemsUpload;
       upload(req, res, (error) => {
         if (error instanceof multer.MulterError) {
           const tooLarge = error.code === 'LIMIT_FILE_SIZE';
@@ -447,6 +498,27 @@ function registerMinuteItemRoutes(app: Express, store: MeetingStore): void {
         else void importItems(req, res, next);
       });
     });
+  }
+  for (const endpoint of [`${path}/:itemId/versions`, `${path}/items/:itemId/versions`]) {
+    app.get(
+      endpoint,
+      wrap(async (req, res) => {
+        const meeting = await store.get(req.params.id);
+        if (!meeting) throw new MeetingError('NOT_FOUND', '没有找到会议。', 404);
+        const item = presentMinuteItems(meeting, true, true).items.find((entry) => entry.item_id === req.params.itemId);
+        if (!item) throw new MeetingError('NOT_FOUND', '没有找到这份纪要。', 404);
+        res.json({
+          versions: item.versions.map((version) => ({
+            ...version,
+            versionId: version.version_id,
+            versionLabel: `v${version.version_no}`,
+            originalFilename: version.filename,
+            content: version.content_text,
+            createdAt: version.created_at,
+          })),
+        });
+      }),
+    );
   }
   app.patch(
     `${path}/items/:itemId`,
@@ -466,7 +538,7 @@ function registerMinuteItemRoutes(app: Express, store: MeetingStore): void {
         label,
         sortOrder: body.sort_order as number | undefined,
       });
-      res.json(presentMinuteItems(result, true));
+      res.json(presentMinuteItems(result, true, true));
     }),
   );
   app.put(
@@ -485,7 +557,7 @@ function registerMinuteItemRoutes(app: Express, store: MeetingStore): void {
     }),
   );
   app.delete(
-    `${path}/items/:itemId`,
+    [`${path}/items/:itemId`, `${path}/:itemId`],
     json,
     wrap(async (req, res) => {
       const body = minuteBody(req.body, ['baseRevision', 'confirm']);
@@ -494,11 +566,11 @@ function registerMinuteItemRoutes(app: Express, store: MeetingStore): void {
         type: 'delete',
         itemId: req.params.itemId,
       });
-      res.json(presentMinuteItems(result, true));
+      res.json(presentMinuteItems(result, true, true));
     }),
   );
   app.post(
-    `${path}/items/:itemId/split-versions`,
+    [`${path}/items/:itemId/split-versions`, `${path}/:itemId/split-versions`],
     json,
     wrap(async (req, res) => {
       const body = minuteBody(req.body, ['baseRevision', 'version_ids']);
@@ -510,7 +582,7 @@ function registerMinuteItemRoutes(app: Express, store: MeetingStore): void {
         itemId: req.params.itemId,
         versionIds,
       });
-      res.json(presentMinuteItems(result, true));
+      res.json(presentMinuteItems(result, true, true));
     }),
   );
 }
@@ -523,7 +595,12 @@ export function registerMeetingMinutesRoutes(app: Express, store: MeetingStore):
     wrap(async (req, res) => {
       const meeting = await store.get(req.params.id);
       const item =
-        meeting && visibleMeetingVersions(meeting).find((version) => version.import_id === req.params.importId);
+        meeting &&
+        meeting.imports.find(
+          (version) =>
+            version.import_id === req.params.importId &&
+            !meeting.minute_items?.find((entry) => entry.item_id === version.item_id)?.is_deleted,
+        );
       if (!item?.file_base64 || !item.original_filename)
         throw new MeetingError('NOT_FOUND', '该版本没有可下载的原文件。', 404);
       res.setHeader('Content-Type', 'application/octet-stream');

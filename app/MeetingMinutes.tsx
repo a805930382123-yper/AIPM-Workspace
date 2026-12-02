@@ -1,102 +1,160 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   api,
   apiForm,
   ApiError,
+  type ActiveOverlay,
+  type LegacyMinuteVersion,
   type Meeting,
-  type MeetingMinuteDuplicate,
   type MeetingMinuteItem,
   type MeetingMinutesView,
   type MeetingMinuteUpload,
-  type MeetingMinuteUploadFailure,
 } from './api';
 import { MeetingMinuteImport, type ImportFile } from './MeetingMinuteImport';
 import { MergedMinuteReading, MinuteMarkdown } from './MeetingMinuteReading';
+import { changeMinutesState, type MinutesState, type MinutesChange } from './meetingMinutesState';
+import { useDialogFocus } from './components/useDialogFocus';
 import { readQueryParams, updateRouteQuery } from './router/routes';
 import { subscribePopState } from './router/useAppRoute';
 
 type Props = { meeting: Meeting; onRefresh: () => void };
-type Confirmation = 'delete' | 'clear' | 'split';
 const errorText = (error: unknown) => (error instanceof Error ? error.message : '操作失败，请重试。');
-
-function readSelection(meetingId: string) {
+function selection(meetingId: string) {
   const params = readQueryParams();
   return params.get('meeting') === meetingId
-    ? { item: params.get('minuteItem'), merged: params.get('minuteView') === 'merged' }
-    : { item: null, merged: false };
+    ? { id: params.get('minuteItem'), merged: params.get('minuteView') === 'merged' }
+    : { id: null, merged: false };
 }
-
-function fileLabel(filename: string) {
-  const stem = filename.replace(/\.[^.]+$/, '').trim();
-  const session = stem.match(
-    /(?:^|[_\s-])(第[一二三四五六七八九十百\d]+(?:部分|[场段节])|上午场|下午场|晚场|上篇|下篇|补充[版记录]*|Part\s*\d+)$/i,
-  )?.[1];
-  return session && session.length <= 100
-    ? session
-    : Array.from(
-        stem
-          .replace(/^\d{8}[_\s-]*/, '')
-          .replace(/会议纪要/g, '')
-          .replace(/^[_\s-]+|[_\s-]+$/g, ''),
-      )
-        .slice(0, 16)
-        .join('')
-        .trim();
+function MinuteOverlay({
+  title,
+  children,
+  onClose,
+  busy,
+  drawer = false,
+  getReturnFocus,
+}: {
+  title: string;
+  children: ReactNode;
+  onClose: () => void;
+  busy: boolean;
+  drawer?: boolean;
+  getReturnFocus: () => HTMLElement | null;
+}) {
+  const focus = useDialogFocus<HTMLDivElement>(getReturnFocus);
+  return (
+    <div
+      className="meeting-minute-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !busy) onClose();
+      }}
+    >
+      <div
+        ref={focus}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        tabIndex={-1}
+        className={`meeting-minute-dialog${drawer ? ' meeting-minute-history' : ''}`}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && !busy) {
+            event.stopPropagation();
+            onClose();
+          }
+        }}
+      >
+        <header>
+          <h3>{title}</h3>
+          <button className="text-button" disabled={busy} onClick={onClose}>
+            关闭
+          </button>
+        </header>
+        {children}
+      </div>
+    </div>
+  );
 }
 
 export function MeetingMinutes({ meeting, onRefresh }: Props) {
   const endpoint = `/api/meetings/${encodeURIComponent(meeting.meeting_id)}/minutes`;
   const [view, setView] = useState<MeetingMinutesView | null>(null);
-  const [selection, setSelection] = useState(() => readSelection(meeting.meeting_id));
-  const [historyId, setHistoryId] = useState('');
+  const [state, setState] = useState<MinutesState>(() => ({
+    minutes: [],
+    activeMinuteId: selection(meeting.meeting_id).id,
+    activeOverlay: { type: 'none' },
+  }));
+  const [mergedView, setMergedView] = useState(() => selection(meeting.meeting_id).merged);
   const [showOriginal, setShowOriginal] = useState(false);
   const [draft, setDraft] = useState<{ versionId: string; body: string } | null>(null);
-  const [drawer, setDrawer] = useState(false);
-  const [revisionTarget, setRevisionTarget] = useState<string | null>(null);
   const [source, setSource] = useState<'paste' | 'file'>('paste');
   const [paste, setPaste] = useState('');
   const [pasteLabel, setPasteLabel] = useState('');
   const [files, setFiles] = useState<ImportFile[]>([]);
-  const [rename, setRename] = useState<string | null>(null);
-  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const [rename, setRename] = useState('');
+  const [history, setHistory] = useState<LegacyMinuteVersion[] | null>(null);
   const [checkedClear, setCheckedClear] = useState(false);
-  const [splitHintDismissed, setSplitHintDismissed] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [conflict, setConflict] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const section = useRef<HTMLElement>(null);
+  const overlayTrigger = useRef<{ element: HTMLElement; minuteId?: string } | null>(null);
   const alive = useRef(false);
   const lock = useRef(false);
   const serial = useRef(0);
+  const latestRevision = useRef(0);
+  const navigation = useRef(0);
   const fileSequence = useRef(0);
   const fileInput = useRef<HTMLInputElement>(null);
   const drag = useRef<string | null>(null);
-  const navigation = useRef(0);
-  const items = view?.items ?? [];
-  const merged = selection.merged && items.length > 1;
-  const item = items.find((entry) => entry.item_id === selection.item) ?? items[0];
+  const { minutes: items, activeOverlay } = state;
+  const item = items.find((entry) => entry.item_id === state.activeMinuteId) ?? items[0];
+  const target =
+    'targetMinuteId' in activeOverlay
+      ? items.find((entry) => entry.item_id === activeOverlay.targetMinuteId)
+      : undefined;
   const current = item?.current_version;
-  const viewed = item?.versions.find((version) => version.version_id === historyId) ?? current;
+  const merged = mergedView && items.length > 1;
   const editing = !merged && !!draft && draft.versionId === current?.version_id;
   const dirty = editing && draft.body !== current?.editable_minutes;
-  const pendingImport = !!paste.trim() || files.length > 0;
-  const updating = !merged && !!item && item.item_id === revisionTarget;
-  const blockedImport = !!revisionTarget && !updating && pendingImport;
+  const updating = activeOverlay.type === 'replace';
   const mayImport = meeting.capabilities?.canImportMinutes;
-  const drawerOpen = !!view && mayImport && (drawer || !items.length);
   const retainedCount =
     view?.local_minute_version_count ?? meeting.local_minute_version_count ?? meeting.imports.length;
   const activeIndex = items.indexOf(item);
+  const getReturnFocus = useCallback(() => {
+    const saved = overlayTrigger.current;
+    if (saved?.element.isConnected && (!saved.minuteId || saved.element.dataset.minuteId === saved.minuteId))
+      return saved.element;
+    return (
+      section.current?.querySelector<HTMLElement>(
+        '[role="tab"][aria-selected="true"], .meeting-minutes-empty button',
+      ) ?? section.current
+    );
+  }, []);
+  const setOverlay = (overlay: ActiveOverlay) => {
+    if (activeOverlay.type === 'none' && overlay.type !== 'none') {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement) {
+        const element = active.closest('.meeting-minute-more')?.querySelector<HTMLElement>('summary') ?? active;
+        overlayTrigger.current = { element, minuteId: element.dataset.minuteId };
+      }
+    }
+    setState((previous) => ({ ...previous, activeOverlay: overlay }));
+  };
+  const closeOverlay = () => {
+    setOverlay({ type: 'none' });
+    setError('');
+    clearInput();
+  };
 
   useEffect(() => {
     alive.current = true;
     const unsubscribe = subscribePopState(() => {
       navigation.current += 1;
-      setSelection(readSelection(meeting.meeting_id));
-      setHistoryId('');
+      const next = selection(meeting.meeting_id);
+      setState((previous) => ({ ...previous, activeMinuteId: next.id, activeOverlay: { type: 'none' } }));
+      setMergedView(next.merged);
       setShowOriginal(false);
-      setRename(null);
-      setConfirmation(null);
     });
     return () => {
       alive.current = false;
@@ -106,9 +164,17 @@ export function MeetingMinutes({ meeting, onRefresh }: Props) {
   }, [meeting.meeting_id]);
 
   const apply = useCallback((result: MeetingMinutesView) => {
+    if (result.revision < latestRevision.current) return;
+    latestRevision.current = result.revision;
     setView((previous) => (!previous || previous.revision <= result.revision ? result : previous));
+    setState((previous) => ({
+      ...previous,
+      minutes: result.items,
+      activeMinuteId: result.items.some((entry) => entry.item_id === previous.activeMinuteId)
+        ? previous.activeMinuteId
+        : (result.items[0]?.item_id ?? null),
+    }));
   }, []);
-
   const load = useCallback(
     (signal?: AbortSignal) => {
       const token = ++serial.current;
@@ -124,7 +190,6 @@ export function MeetingMinutes({ meeting, onRefresh }: Props) {
     },
     [apply, endpoint],
   );
-
   useEffect(() => {
     const controller = new AbortController();
     void load(controller.signal);
@@ -132,12 +197,10 @@ export function MeetingMinutes({ meeting, onRefresh }: Props) {
   }, [load, meeting.revision]);
 
   function selectView(id: string | null, showMerged = false, push = true) {
-    setSelection({ item: id, merged: showMerged });
-    setHistoryId('');
+    setState((previous) => ({ ...previous, activeMinuteId: id, activeOverlay: { type: 'none' } }));
+    setMergedView(showMerged);
     setShowOriginal(false);
-    setRename(null);
-    setConfirmation(null);
-    if (readQueryParams().get('meeting') === meeting.meeting_id) {
+    if (readQueryParams().get('meeting') === meeting.meeting_id)
       updateRouteQuery(
         (params) => {
           params.delete('minuteItem');
@@ -147,9 +210,7 @@ export function MeetingMinutes({ meeting, onRefresh }: Props) {
         },
         { push },
       );
-    }
   }
-
   async function operate(run: () => Promise<void>, retained = '') {
     if (!view || lock.current) return;
     lock.current = true;
@@ -160,179 +221,132 @@ export function MeetingMinutes({ meeting, onRefresh }: Props) {
     try {
       await run();
     } catch (e) {
-      if (!alive.current) return;
-      setError([errorText(e), retained].filter(Boolean).join(' '));
-      setConflict(e instanceof ApiError && e.code === 'REVISION_CONFLICT');
+      if (alive.current) {
+        setError([errorText(e), retained].filter(Boolean).join(' '));
+        setConflict(e instanceof ApiError && e.code === 'REVISION_CONFLICT');
+      }
     } finally {
       lock.current = false;
       if (alive.current) setBusy(false);
     }
   }
-
   function clearInput() {
     setPaste('');
     setPasteLabel('');
     setFiles([]);
     if (fileInput.current) fileInput.current.value = '';
   }
-
+  function openImport(overlay: ActiveOverlay) {
+    clearInput();
+    setError('');
+    setSource('paste');
+    setOverlay(overlay);
+  }
   function chooseFiles(selected: File[]) {
-    if (!selected.length) return;
     const next = (updating ? selected.slice(0, 1) : selected).map((file) => ({
       id: ++fileSequence.current,
       file,
-      label: fileLabel(file.name),
+      label: file.name
+        .replace(/\.[^.]+$/, '')
+        .trim()
+        .slice(0, 100)
+        .replace(/[\uD800-\uDBFF]$/, ''),
       ...(file.size > 2 * 1024 * 1024 ? { reason: '文件超过 2 MiB，请移除后换一份。' } : {}),
     }));
     setFiles((previous) => (updating ? next : [...previous, ...next]));
     if (fileInput.current) fileInput.current.value = '';
-    setError('');
-    setNotice('');
   }
-
-  function startUpdate() {
-    if (!item) return;
-    if (pendingImport && !updating) {
-      setError('请先保存或清空待导入内容，再更新当前份。');
-      return;
-    }
-    setRevisionTarget(item.item_id);
-    setDrawer(true);
+  function finish(result: MeetingMinutesView, change: MinutesChange) {
+    const next = changeMinutesState(state, change);
+    apply(result);
+    selectView(next.activeMinuteId, false, false);
+    setState({
+      ...next,
+      minutes: result.items.map((entry) =>
+        change.type === 'replaceSuccess' && entry.item_id === change.item.item_id
+          ? { ...entry, label: next.minutes.find((value) => value.item_id === entry.item_id)!.label }
+          : entry,
+      ),
+    });
   }
-
-  async function importMinutes(force = false) {
-    if (!view || blockedImport) return;
-    const target = updating ? `${endpoint}/items/${item.item_id}/versions` : `${endpoint}/items`;
+  async function importMinutes() {
+    if (!view || (updating && !target)) return;
     const started = navigation.current;
+    const path = updating ? `${endpoint}/${target!.item_id}/content` : endpoint;
     await operate(async () => {
-      setDrawer(true);
       if (source === 'paste' || updating) {
         let result: MeetingMinutesView & { item?: MeetingMinuteItem; created_items?: MeetingMinuteItem[] };
-        if (source === 'paste') {
-          result = await api(target, {
-            method: 'POST',
+        if (source === 'paste')
+          result = await api(path, {
+            method: updating ? 'PUT' : 'POST',
             body: JSON.stringify({
               baseRevision: view.revision,
-              source_type: 'text',
-              content_text: paste,
+              content: paste,
               ...(!updating && pasteLabel.trim() ? { label: pasteLabel } : {}),
             }),
           });
-        } else {
-          const body = new FormData();
-          body.append('file', files[0].file);
-          body.append('baseRevision', String(view.revision));
-          result = await apiForm(target, body);
+        else {
+          const form = new FormData();
+          form.append('file', files[0].file);
+          form.append('baseRevision', String(view.revision));
+          result = await apiForm(path, form, undefined, 'PUT');
         }
         if (!alive.current) return;
-        apply(result);
+        const saved = (result.item ?? result.created_items?.[0])!;
         if (navigation.current === started)
-          selectView((result.item ?? result.created_items?.[0])!.item_id, false, false);
+          finish(result, { type: updating ? 'replaceSuccess' : 'addSuccess', item: saved });
+        else apply(result);
         clearInput();
-        setDrawer(false);
-        setRevisionTarget(null);
-        setNotice('纪要已保存。');
+        setOverlay({ type: 'none' });
+        setNotice(updating ? `已替换「${saved.label}」的内容` : `已添加「${saved.label}」`);
         onRefresh();
         return;
       }
-
-      const queued = files.filter((entry) => entry.file.size <= 2 * 1024 * 1024 && !!entry.duplicate === force);
+      const queued = files.filter((entry) => entry.file.size <= 2 * 1024 * 1024);
       let revision = view.revision;
-      let firstCreated: string | undefined;
-      let saved = 0;
+      let lastCreated: MeetingMinuteItem | undefined;
       let remaining = files;
       try {
         for (let offset = 0; offset < queued.length; offset += 8) {
           const batch = queued.slice(offset, offset + 8);
           const form = new FormData();
           form.append('baseRevision', String(revision));
-          if (force) form.append('allow_duplicate', 'true');
           for (const entry of batch) {
             form.append('files[]', entry.file);
             form.append('labels[]', entry.label);
           }
-          let failures: MeetingMinuteUploadFailure[];
-          let duplicates: MeetingMinuteDuplicate[];
-          try {
-            const result = await apiForm<MeetingMinuteUpload>(target, form, 422);
-            if (!alive.current) return;
-            apply(result);
-            revision = result.revision;
-            failures = result.failed_files;
-            duplicates = result.duplicate_files;
-            if (result.created_items.length) {
-              firstCreated ??= result.created_items[0].item_id;
-              saved += result.created_items.length;
-            }
-          } catch (e) {
-            if (!(e instanceof ApiError) || e.code !== 'DUPLICATE_MINUTE_FILE') throw e;
-            ({ failed_files: failures, duplicate_files: duplicates } = e.details as {
-              failed_files: MeetingMinuteUploadFailure[];
-              duplicate_files: MeetingMinuteDuplicate[];
-            });
-          }
-          const rejected = new Map<number, ImportFile>();
-          for (const failed of failures)
-            rejected.set(batch[failed.index].id, { ...batch[failed.index], reason: failed.reason, duplicate: false });
-          for (const duplicate of duplicates)
-            rejected.set(batch[duplicate.index].id, {
-              ...batch[duplicate.index],
-              reason: `与「${duplicate.label}」内容完全一致`,
-              duplicate: true,
-            });
-          const submitted = new Set(batch.map((entry) => entry.id));
-          remaining = remaining.flatMap((entry) => {
-            const rejectedEntry = rejected.get(entry.id);
-            return rejectedEntry ? [rejectedEntry] : submitted.has(entry.id) ? [] : [entry];
-          });
+          const result = await apiForm<MeetingMinuteUpload>(path, form, 422);
           if (!alive.current) return;
+          apply(result);
+          revision = result.revision;
+          lastCreated = result.created_items.at(-1) ?? lastCreated;
+          const failures = new Map(result.failed_files.map((failure) => [batch[failure.index].id, failure.reason]));
+          const submitted = new Set(batch.map((entry) => entry.id));
+          remaining = remaining.flatMap((entry) =>
+            failures.has(entry.id)
+              ? [{ ...entry, reason: failures.get(entry.id) }]
+              : submitted.has(entry.id)
+                ? []
+                : [entry],
+          );
           setFiles(remaining);
         }
       } finally {
-        if (alive.current && firstCreated) {
-          if (navigation.current === started) selectView(firstCreated, false, false);
-          setNotice(`已导入 ${saved} 份纪要。`);
+        if (alive.current && lastCreated) {
+          if (navigation.current === started) {
+            selectView(lastCreated.item_id, false, false);
+            setOverlay({ type: remaining.length ? 'add' : 'none' });
+          }
+          setNotice(`已添加「${lastCreated.label}」`);
           onRefresh();
         }
       }
-      if (!alive.current) return;
       if (!remaining.length) {
-        setDrawer(false);
         clearInput();
-      }
+        setOverlay({ type: 'none' });
+      } else setOverlay({ type: 'add' });
     }, '待导入内容仍保留。');
   }
-
-  async function saveDraft() {
-    if (!draft || !view) return;
-    await operate(async () => {
-      const result = await api<Meeting>(`${endpoint}/${draft.versionId}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ baseRevision: view.revision, editable_minutes: draft.body }),
-      });
-      if (!alive.current) return;
-      const body = result.imports.find((version) => version.import_id === draft.versionId)!.editable_minutes;
-      apply({
-        ...view,
-        revision: result.revision,
-        items: view.items.map((entry) =>
-          entry.current_version_id === draft.versionId
-            ? {
-                ...entry,
-                current_version: { ...entry.current_version, editable_minutes: body },
-                versions: entry.versions.map((version) =>
-                  version.version_id === draft.versionId ? { ...version, editable_minutes: body } : version,
-                ),
-              }
-            : entry,
-        ),
-      });
-      setDraft(null);
-      setNotice('纪要已保存。');
-      onRefresh();
-    }, '工作副本仍保留。');
-  }
-
   async function changeItems(
     path: string,
     method: string,
@@ -347,22 +361,42 @@ export function MeetingMinutes({ meeting, onRefresh }: Props) {
       });
       if (!alive.current) return;
       apply(result);
-      setRename(null);
-      setConfirmation(null);
+      setOverlay({ type: 'none' });
       after?.(result);
       onRefresh();
     });
   }
-
   function reorder(itemId: string, index: number) {
     const ids = items.map((entry) => entry.item_id);
-    const oldIndex = ids.indexOf(itemId);
-    if (oldIndex < 0 || oldIndex === index || index < 0 || index >= ids.length) return;
-    ids.splice(oldIndex, 1);
+    const old = ids.indexOf(itemId);
+    if (old < 0 || old === index || index < 0 || index >= ids.length) return;
+    ids.splice(old, 1);
     ids.splice(index, 0, itemId);
     void changeItems('/reorder', 'PUT', { item_ids: ids });
   }
-
+  async function saveDraft() {
+    if (!draft || !view) return;
+    await operate(async () => {
+      const result = await api<Meeting>(`${endpoint}/${draft.versionId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ baseRevision: view.revision, editable_minutes: draft.body }),
+      });
+      if (!alive.current) return;
+      const body = result.imports.find((version) => version.import_id === draft.versionId)!.editable_minutes;
+      apply({
+        ...view,
+        revision: result.revision,
+        items: items.map((entry) =>
+          entry.current_version_id === draft.versionId
+            ? { ...entry, content: body, current_version: { ...entry.current_version, editable_minutes: body } }
+            : entry,
+        ),
+      });
+      setDraft(null);
+      setNotice('纪要已保存。');
+      onRefresh();
+    }, '工作副本仍保留。');
+  }
   async function clearAll() {
     if (!view || !checkedClear) return;
     await operate(async () => {
@@ -380,13 +414,10 @@ export function MeetingMinutes({ meeting, onRefresh }: Props) {
       });
       selectView(null, false, false);
       setDraft(null);
-      setRevisionTarget(null);
-      setCheckedClear(false);
       setNotice('全部本地纪要已清空。');
       onRefresh();
     });
   }
-
   async function copy(text: string, success: string) {
     try {
       await navigator.clipboard.writeText(text);
@@ -395,154 +426,152 @@ export function MeetingMinutes({ meeting, onRefresh }: Props) {
       if (alive.current) setError('无法访问剪贴板，请检查浏览器权限。');
     }
   }
-
-  const splitHint =
-    item &&
-    !splitHintDismissed.includes(item.item_id) &&
-    new Set(item.versions.map((version) => (version.filename ? fileLabel(version.filename) : '')).filter(Boolean))
-      .size > 1;
-  const drawerDisabled = busy || editing;
+  async function openHistory() {
+    if (!item) return;
+    setHistory(null);
+    setError('');
+    setOverlay({ type: 'legacyHistory', targetMinuteId: item.item_id });
+    try {
+      const result = await api<{ versions: LegacyMinuteVersion[] }>(`${endpoint}/${item.item_id}/versions`);
+      if (alive.current) setHistory(result.versions);
+    } catch (e) {
+      if (alive.current) setError(errorText(e));
+    }
+  }
 
   return (
-    <section className="meeting-minutes">
+    <section ref={section} className="meeting-minutes" tabIndex={-1}>
       <header className="meeting-minute-header">
-        <h3>{view ? `本地会议纪要 · ${view.item_count} 份` : '本地会议纪要'}</h3>
-        <div className="meeting-minute-header-actions">
-          {mayImport && !!items.length && (
-            <button
-              type="button"
-              className="primary-button"
-              disabled={drawerDisabled}
-              aria-expanded={drawerOpen}
-              aria-controls="meeting-minute-import"
-              onClick={() => {
-                setRevisionTarget(null);
-                setDrawer(!drawer);
-              }}
-            >
-              ＋ 添加纪要
-            </button>
-          )}
-          {retainedCount > 0 && (
-            <details className="meeting-minute-more">
-              <summary aria-label="纪要更多操作">⋯ 更多</summary>
-              <div>
-                {item && !merged && items.length > 1 && (
-                  <>
-                    <button
-                      disabled={busy || editing || activeIndex <= 0}
-                      onClick={() => reorder(item.item_id, activeIndex - 1)}
-                    >
-                      上移当前分场
-                    </button>
-                    <button
-                      disabled={busy || editing || activeIndex >= items.length - 1}
-                      onClick={() => reorder(item.item_id, activeIndex + 1)}
-                    >
-                      下移当前分场
-                    </button>
-                  </>
-                )}
-                <button
-                  className="danger-button"
-                  disabled={!view || busy || editing}
-                  onClick={() => {
-                    setCheckedClear(false);
-                    setConfirmation('clear');
-                  }}
-                >
-                  清空全部本地纪要
-                </button>
-              </div>
-            </details>
-          )}
-        </div>
+        <h3>{view ? `本地会议纪要 · ${items.length} 份` : '本地会议纪要'}</h3>
+        {retainedCount > 0 && (
+          <details className="meeting-minute-more">
+            <summary aria-label="纪要更多操作">⋯ 更多</summary>
+            <div>
+              {item && !merged && items.length > 1 && (
+                <>
+                  <button
+                    disabled={busy || editing || activeIndex <= 0}
+                    onClick={() => reorder(item.item_id, activeIndex - 1)}
+                  >
+                    上移当前分场
+                  </button>
+                  <button
+                    disabled={busy || editing || activeIndex >= items.length - 1}
+                    onClick={() => reorder(item.item_id, activeIndex + 1)}
+                  >
+                    下移当前分场
+                  </button>
+                </>
+              )}
+              <button
+                className="danger-button"
+                disabled={!view || busy || editing}
+                onClick={() => {
+                  setCheckedClear(false);
+                  setOverlay({ type: 'clear' });
+                }}
+              >
+                清空全部本地纪要
+              </button>
+            </div>
+          </details>
+        )}
       </header>
-      {error && (
+      {error && activeOverlay.type === 'none' && (
         <div className="meeting-error" role="alert">
-          <span>{error}</span>
+          {error}
           {(conflict || !view) && (
-            <button
-              className="text-button"
-              disabled={busy}
-              onClick={() => {
-                setError('');
-                void load();
-              }}
-            >
+            <button disabled={busy} onClick={() => void load()}>
               重载最新版
             </button>
           )}
         </div>
       )}
-      {!view && !error && (
-        <p className="meeting-minutes-empty" role="status">
-          正在读取本地纪要…
-        </p>
-      )}
+      {!view && !error && <p role="status">正在读取本地纪要…</p>}
       {view && !items.length && (
-        <p className="meeting-minutes-empty">
-          {mayImport
-            ? '没有可见分场。上传文件或粘贴纪要。'
-            : meeting.capabilities?.importReason || '当前策略不允许保存本地纪要。'}
-        </p>
+        <div className="meeting-minutes-empty">
+          <p>{mayImport ? '上传文件或粘贴文本，添加第一份会议纪要。' : meeting.capabilities?.importReason}</p>
+          {mayImport && (
+            <button className="primary-button" onClick={() => openImport({ type: 'add' })}>
+              ＋ 添加第一份会议纪要
+            </button>
+          )}
+        </div>
       )}
       {!!items.length && (
-        <nav className="meeting-minute-pills" aria-label="会议纪要分场">
-          {items.map((entry, index) => (
-            <button
-              key={entry.item_id}
-              type="button"
-              className="meeting-minute-pill"
-              title={[
-                entry.label,
-                entry.current_version.filename,
-                new Date(entry.current_version.created_at).toLocaleString('zh-CN'),
-              ]
-                .filter(Boolean)
-                .join('\n')}
-              aria-pressed={!merged && item?.item_id === entry.item_id}
-              draggable={!busy && !editing && items.length > 1}
-              disabled={busy || editing}
-              onDragStart={(event) => {
-                drag.current = entry.item_id;
-                event.dataTransfer.setData('text/plain', entry.item_id);
-              }}
-              onDragEnd={() => {
-                drag.current = null;
-              }}
-              onDragOver={(event) => {
-                if (drag.current) event.preventDefault();
-              }}
-              onDrop={(event) => {
-                event.preventDefault();
-                if (drag.current) reorder(drag.current, index);
-                drag.current = null;
-              }}
-              onClick={() => {
-                if (merged || item?.item_id !== entry.item_id || !selection.item) selectView(entry.item_id);
-              }}
-              onDoubleClick={() => {
-                if (!busy && !editing) setRename(entry.label);
-              }}
-            >
-              {entry.label}
-            </button>
-          ))}
+        <div className="meeting-minute-navigation">
+          <nav className="meeting-minute-pills" aria-label="会议纪要分场" role="tablist">
+            {items.map((entry, index) => (
+              <button
+                key={entry.item_id}
+                type="button"
+                role="tab"
+                aria-selected={!merged && item?.item_id === entry.item_id}
+                aria-pressed={!merged && item?.item_id === entry.item_id}
+                className="meeting-minute-pill"
+                title={entry.label}
+                disabled={busy || editing}
+                draggable={!busy && !editing && items.length > 1}
+                onDragStart={(event) => {
+                  drag.current = entry.item_id;
+                  event.dataTransfer.setData('text/plain', entry.item_id);
+                }}
+                onDragEnd={() => {
+                  drag.current = null;
+                }}
+                onDragOver={(event) => {
+                  if (drag.current) event.preventDefault();
+                }}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  if (drag.current) reorder(drag.current, index);
+                  drag.current = null;
+                }}
+                onClick={() => selectView(entry.item_id)}
+                onKeyDown={(event) => {
+                  if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
+                    event.preventDefault();
+                    const next =
+                      event.key === 'Home'
+                        ? 0
+                        : event.key === 'End'
+                          ? items.length - 1
+                          : (index + (event.key === 'ArrowRight' ? 1 : -1) + items.length) % items.length;
+                    selectView(items[next].item_id);
+                    event.currentTarget.parentElement
+                      ?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+                      [next]?.focus();
+                  }
+                }}
+                onDoubleClick={() => {
+                  setRename(entry.label);
+                  setOverlay({ type: 'rename', targetMinuteId: entry.item_id });
+                }}
+              >
+                {entry.label}
+              </button>
+            ))}
+            {mayImport && (
+              <button
+                className="secondary-button meeting-minute-add"
+                disabled={busy || editing}
+                onClick={() => openImport({ type: 'add' })}
+              >
+                ＋ 添加纪要
+              </button>
+            )}
+          </nav>
           {items.length > 1 && (
             <button
-              type="button"
-              className="meeting-minute-pill meeting-minute-merge"
+              className="text-button"
               aria-pressed={merged}
               disabled={busy || editing}
-              onClick={() => {
-                if (!merged) selectView(null, true);
-              }}
+              onClick={() => selectView(null, true)}
             >
               合并预览
             </button>
           )}
-        </nav>
+        </div>
       )}
       {merged && (
         <MergedMinuteReading
@@ -551,114 +580,74 @@ export function MeetingMinutes({ meeting, onRefresh }: Props) {
           onSelect={selectView}
         />
       )}
-      {!merged && item && viewed && (
-        <div className="meeting-minute-version">
+      {!merged && item && current && (
+        <div className="meeting-minute-version" role="tabpanel" aria-label={item.label}>
           <div className="meeting-minute-meta">
-            <span>{viewed.filename ?? '粘贴纪要'}</span>
-            <button
-              className="meeting-minute-hash text-button"
-              title={viewed.sha256}
-              aria-label="复制 SHA-256"
-              onClick={() => void copy(viewed.sha256, '已复制 SHA-256。')}
-            >
-              <code>SHA-256 {viewed.sha256.slice(0, 8)}</code>
-              <span aria-hidden="true"> ⧉</span>
-            </button>
-            {viewed.download_url && (
-              <a href={viewed.download_url} download>
+            <span>{current.filename ?? '粘贴纪要'}</span>
+            {current.download_url && (
+              <a href={current.download_url} download>
                 下载原文件
               </a>
             )}
-            <span className={`meeting-minute-raw-status${viewed.raw_registered ? ' registered' : ''}`}>
-              {viewed.raw_registered ? '已登记 Raw' : '未登记 Raw'}
+            <span className={`meeting-minute-raw-status${current.raw_registered ? ' registered' : ''}`}>
+              {current.raw_registered ? '已登记 Raw' : '未登记 Raw'}
             </span>
-            {item.version_count > 1 && (
-              <label className="field meeting-version-picker">
-                <span className="sr-only">版本</span>
-                <select
-                  aria-label="查看纪要版本"
-                  disabled={busy || editing}
-                  value={viewed.version_id}
-                  onChange={(e) => {
-                    if (e.target.value === 'split') setConfirmation('split');
-                    else {
-                      setHistoryId(e.target.value);
-                      setShowOriginal(false);
-                    }
-                  }}
-                >
-                  {item.versions.map((version) => (
-                    <option key={version.version_id} value={version.version_id}>
-                      v{version.version_no} {version.version_id === item.current_version_id ? '（当前）' : '（只读）'}
-                    </option>
-                  ))}
-                  <option value="split">拆分历史版本为独立纪要</option>
-                </select>
-              </label>
-            )}
-          </div>
-          {rename !== null ? (
-            <form
-              className="meeting-minute-rename"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (rename.trim()) void changeItems(`/${item.item_id}`, 'PATCH', { label: rename });
-              }}
-            >
-              <input
-                aria-label="分场标签"
-                autoFocus
-                maxLength={100}
-                value={rename}
-                disabled={busy}
-                onChange={(event) => setRename(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Escape') {
-                    event.preventDefault();
-                    setRename(null);
-                  }
-                }}
-              />
-              <button className="secondary-button" type="submit" disabled={busy || !rename.trim()}>
-                保存名称
-              </button>
-              <button className="text-button" type="button" disabled={busy} onClick={() => setRename(null)}>
-                取消重命名
-              </button>
-            </form>
-          ) : (
-            <div className="meeting-minute-item-actions">
-              <button className="text-button" disabled={busy || editing} onClick={() => setRename(item.label)}>
-                重命名
-              </button>
-              {mayImport && (
-                <button className="text-button" disabled={busy || editing} onClick={startUpdate}>
-                  更新当前份
-                </button>
-              )}
-              <button
-                className="text-button danger-button"
-                disabled={busy || editing}
-                onClick={() => setConfirmation('delete')}
-              >
-                删除此份
-              </button>
-            </div>
-          )}
-          {!editing && splitHint && item.version_count > 1 && !confirmation && (
-            <div className="meeting-minute-split-hint">
-              <span>历史版本的文件名不同。如果它们属于不同分场，可以分别保留。</span>
-              <button className="text-button" disabled={busy} onClick={() => setConfirmation('split')}>
-                拆分历史版本
-              </button>
+            <span className="meeting-minute-digest">
               <button
                 className="text-button"
-                onClick={() => setSplitHintDismissed([...splitHintDismissed, item.item_id])}
+                aria-label="复制 SHA-256"
+                aria-describedby="minute-sha-tooltip"
+                onClick={() => void copy(current.sha256, '已复制 SHA-256。')}
               >
-                关闭提示
+                ⓘ
               </button>
-            </div>
-          )}
+              <span id="minute-sha-tooltip" role="tooltip">
+                SHA-256 {current.sha256}（点击图标复制）
+              </span>
+            </span>
+            <details className="meeting-minute-more meeting-minute-item-more">
+              <summary data-minute-id={item.item_id} aria-label="此份纪要更多操作">
+                ⋯
+              </summary>
+              <div
+                onClick={(event) => {
+                  const details = event.currentTarget.closest('details');
+                  if (details) details.open = false;
+                }}
+              >
+                <button
+                  disabled={busy || editing}
+                  onClick={() => {
+                    setRename(item.label);
+                    setOverlay({ type: 'rename', targetMinuteId: item.item_id });
+                  }}
+                >
+                  重命名
+                </button>
+                {mayImport && (
+                  <button
+                    disabled={busy || editing}
+                    onClick={() => openImport({ type: 'replace', targetMinuteId: item.item_id })}
+                  >
+                    替换这份内容
+                  </button>
+                )}
+                {item.legacyVersionCount > 1 && (
+                  <button disabled={busy || editing} onClick={() => void openHistory()}>
+                    查看历史版本（{item.legacyVersionCount}）
+                  </button>
+                )}
+                <hr />
+                <button
+                  className="danger-button"
+                  disabled={busy || editing}
+                  onClick={() => setOverlay({ type: 'delete', targetMinuteId: item.item_id })}
+                >
+                  删除此份
+                </button>
+              </div>
+            </details>
+          </div>
           {editing ? (
             <>
               <label className="field">
@@ -667,7 +656,7 @@ export function MeetingMinutes({ meeting, onRefresh }: Props) {
                   aria-label="编辑纪要工作副本"
                   value={draft.body}
                   disabled={busy}
-                  onChange={(e) => setDraft({ ...draft, body: e.target.value })}
+                  onChange={(event) => setDraft({ ...draft, body: event.target.value })}
                 />
               </label>
               <div className="meeting-minute-actions">
@@ -683,30 +672,22 @@ export function MeetingMinutes({ meeting, onRefresh }: Props) {
             <>
               {showOriginal ? (
                 <pre className="meeting-minute-source-text" aria-label="纪要原始文本">
-                  {viewed.content_text}
+                  {current.content_text}
                 </pre>
               ) : (
                 <div className="meeting-minute-reader">
-                  <MinuteMarkdown text={viewed.editable_minutes} />
+                  <MinuteMarkdown text={current.editable_minutes} />
                 </div>
               )}
               <div className="meeting-minute-actions">
                 <button className="text-button" disabled={busy} onClick={() => setShowOriginal(!showOriginal)}>
                   {showOriginal ? '阅读工作副本' : '查看原文'}
                 </button>
-                {viewed.version_id === current?.version_id && mayImport && (
+                {mayImport && (
                   <button
                     className="secondary-button"
-                    disabled={busy}
-                    onClick={() => {
-                      if (pendingImport) {
-                        setError('请先保存或清空待导入的纪要，再编辑工作副本。');
-                        return;
-                      }
-                      setError('');
-                      setNotice('');
-                      setDraft({ versionId: viewed.version_id, body: viewed.editable_minutes });
-                    }}
+                    disabled={busy || activeOverlay.type !== 'none'}
+                    onClick={() => setDraft({ versionId: current.version_id, body: current.editable_minutes })}
                   >
                     编辑工作副本
                   </button>
@@ -716,87 +697,170 @@ export function MeetingMinutes({ meeting, onRefresh }: Props) {
           )}
         </div>
       )}
-      {confirmation && (
-        <div className="meeting-confirm meeting-minute-confirm">
-          <b>
-            {confirmation === 'clear'
-              ? `清空全部 ${retainedCount} 个本地纪要版本？`
-              : confirmation === 'split'
-                ? `拆分「${item?.label}」的历史版本？`
-                : `删除「${item?.label}」（共 ${item?.version_count} 个版本）？`}
-          </b>
-          {confirmation === 'clear' ? (
-            <label className="meeting-check">
-              <input
-                type="checkbox"
-                disabled={busy}
-                checked={checkedClear}
-                onChange={(event) => setCheckedClear(event.target.checked)}
-              />
-              我确认清空原件、工作副本和已删除的分场。飞书资料和已登记的本机 Raw 会保留。
-            </label>
-          ) : (
-            <span>
-              {confirmation === 'split'
-                ? '最早版本留在此份，其他版本分别成为独立分场。'
-                : item?.versions.some((version) => version.raw_registered)
-                  ? '只删除此份分场。已登记的本机 Raw 会保留。'
-                  : '同一会议的其他分场会保留。'}
-            </span>
+      {activeOverlay.type !== 'none' && (
+        <MinuteOverlay
+          key={activeOverlay.type + ('targetMinuteId' in activeOverlay ? activeOverlay.targetMinuteId : '')}
+          title={
+            activeOverlay.type === 'add'
+              ? '添加会议纪要'
+              : activeOverlay.type === 'replace'
+                ? '替换这份内容'
+                : activeOverlay.type === 'rename'
+                  ? '重命名纪要'
+                  : activeOverlay.type === 'legacyHistory'
+                    ? `「${target?.label}」的历史版本`
+                    : activeOverlay.type === 'clear'
+                      ? '清空全部本地纪要'
+                      : '删除此份纪要'
+          }
+          busy={busy}
+          onClose={closeOverlay}
+          getReturnFocus={getReturnFocus}
+          drawer={activeOverlay.type === 'legacyHistory'}
+        >
+          {error && (
+            <div role="alert" className="meeting-error">
+              {error}
+              {conflict && (
+                <button disabled={busy} onClick={() => void load()}>
+                  重载最新版
+                </button>
+              )}
+            </div>
           )}
-          <div>
-            <button
-              className={confirmation === 'split' ? 'primary-button' : 'primary-button danger-fill'}
-              disabled={busy || (confirmation === 'clear' && !checkedClear)}
-              onClick={() => {
-                if (confirmation === 'clear') void clearAll();
-                else if (confirmation === 'split')
-                  void changeItems(`/${item.item_id}/split-versions`, 'POST', {}, () => {
-                    setHistoryId('');
-                    setNotice('历史版本已拆分。');
-                  });
-                else if (item)
-                  void changeItems(`/${item.item_id}`, 'DELETE', { confirm: true }, (result) => {
-                    const next = result.items[Math.max(0, activeIndex - 1)];
-                    selectView(next?.item_id ?? null, false, false);
-                    if (revisionTarget === item.item_id) setRevisionTarget(null);
-                    setNotice('分场已删除。');
-                  });
+          {(activeOverlay.type === 'add' || activeOverlay.type === 'replace') && (
+            <MeetingMinuteImport
+              itemLabel={target?.label}
+              updating={updating}
+              drawerDisabled={busy}
+              source={source}
+              paste={paste}
+              pasteLabel={pasteLabel}
+              files={files}
+              fileInput={fileInput}
+              setSource={setSource}
+              setPaste={setPaste}
+              setPasteLabel={setPasteLabel}
+              setFiles={setFiles}
+              chooseFiles={chooseFiles}
+              onSubmit={() => void importMinutes()}
+              onClear={clearInput}
+            />
+          )}
+          {activeOverlay.type === 'rename' && target && (
+            <form
+              className="meeting-minute-rename"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (rename.trim()) void changeItems(`/${target.item_id}`, 'PATCH', { label: rename });
               }}
             >
-              {confirmation === 'clear' ? '确认清空全部' : confirmation === 'split' ? '确认拆分' : '确认删除此份'}
-            </button>
-            <button className="secondary-button" disabled={busy} onClick={() => setConfirmation(null)}>
-              取消
-            </button>
-          </div>
-        </div>
-      )}
-      {drawerOpen && (
-        <MeetingMinuteImport
-          itemLabel={item?.label}
-          updating={updating}
-          merged={merged}
-          blockedImport={blockedImport}
-          drawerDisabled={drawerDisabled}
-          source={source}
-          paste={paste}
-          pasteLabel={pasteLabel}
-          files={files}
-          fileInput={fileInput}
-          onChooseNew={() => setRevisionTarget(null)}
-          onChooseUpdate={() => setRevisionTarget(item.item_id)}
-          setSource={setSource}
-          setPaste={setPaste}
-          setPasteLabel={setPasteLabel}
-          setFiles={setFiles}
-          chooseFiles={chooseFiles}
-          onSubmit={(force) => void importMinutes(force)}
-          onClear={() => {
-            clearInput();
-            setError('');
-          }}
-        />
+              <label className="field">
+                标签名称
+                <input
+                  aria-label="分场标签"
+                  autoFocus
+                  maxLength={100}
+                  value={rename}
+                  disabled={busy}
+                  onChange={(event) => setRename(event.target.value)}
+                />
+              </label>
+              <button className="primary-button" type="submit" disabled={busy || !rename.trim()}>
+                保存名称
+              </button>
+              <button className="text-button" type="button" disabled={busy} onClick={closeOverlay}>
+                取消
+              </button>
+            </form>
+          )}
+          {activeOverlay.type === 'delete' && target && (
+            <>
+              <p>确认删除「{target.label}」？删除后将无法恢复。</p>
+              <p>同一会议的其他纪要与已登记的本机 Raw 会保留。</p>
+              <div className="meeting-minute-actions">
+                <button
+                  className="primary-button danger-fill"
+                  disabled={busy}
+                  onClick={() =>
+                    void changeItems(`/${target.item_id}`, 'DELETE', { confirm: true }, (result) =>
+                      finish(result, { type: 'deleteSuccess', id: target.item_id }),
+                    )
+                  }
+                >
+                  确认删除
+                </button>
+                <button className="secondary-button" disabled={busy} onClick={closeOverlay}>
+                  取消
+                </button>
+              </div>
+            </>
+          )}
+          {activeOverlay.type === 'clear' && (
+            <>
+              <p>清空全部 {retainedCount} 个本地纪要版本？</p>
+              <label className="meeting-check">
+                <input
+                  type="checkbox"
+                  disabled={busy}
+                  checked={checkedClear}
+                  onChange={(event) => setCheckedClear(event.target.checked)}
+                />
+                我确认清空原件、工作副本和已删除的分场。飞书资料和已登记的本机 Raw 会保留。
+              </label>
+              <div className="meeting-minute-actions">
+                <button
+                  className="primary-button danger-fill"
+                  disabled={busy || !checkedClear}
+                  onClick={() => void clearAll()}
+                >
+                  确认清空全部
+                </button>
+                <button className="secondary-button" disabled={busy} onClick={closeOverlay}>
+                  取消
+                </button>
+              </div>
+            </>
+          )}
+          {activeOverlay.type === 'legacyHistory' && target && (
+            <>
+              {history === null ? (
+                <p role="status">正在读取历史版本…</p>
+              ) : (
+                <>
+                  <p>历史版本只读。拆分后每个版本会成为独立纪要。</p>
+                  <button
+                    className="primary-button"
+                    disabled={busy}
+                    onClick={() =>
+                      void changeItems(`/${target.item_id}/split-versions`, 'POST', {}, (result) => {
+                        selectView(
+                          result.items.some((entry) => entry.item_id === item?.item_id)
+                            ? item.item_id
+                            : (result.items[0]?.item_id ?? null),
+                          false,
+                          false,
+                        );
+                        setNotice('历史版本已拆分。');
+                      })
+                    }
+                  >
+                    拆分为独立纪要
+                  </button>
+                  {history.map((version) => (
+                    <section className="meeting-minute-history-entry" key={version.versionId}>
+                      <h4>
+                        {version.versionLabel} · {version.originalFilename ?? '粘贴纪要'}
+                      </h4>
+                      <time>{new Date(version.createdAt).toLocaleString('zh-CN')}</time>
+                      <MinuteMarkdown text={version.content} />
+                    </section>
+                  ))}
+                </>
+              )}
+            </>
+          )}
+        </MinuteOverlay>
       )}
       <div className="meeting-minute-save">
         <span role="status">{busy ? '处理中…' : editing && dirty ? '工作副本尚未保存' : notice}</span>

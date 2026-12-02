@@ -100,7 +100,27 @@ export type MeetingMinuteItemVersion = {
   editable_minutes: string;
 };
 
+export type LegacyMinuteVersion = {
+  versionId: string;
+  versionLabel: string;
+  originalFilename: string | null;
+  content: string;
+  createdAt: string;
+};
+export type ActiveOverlay =
+  | { type: 'none' }
+  | { type: 'add' }
+  | { type: 'replace' | 'rename' | 'delete' | 'legacyHistory'; targetMinuteId: string }
+  | { type: 'clear' };
+
 export type MeetingMinuteItem = {
+  id: string;
+  content: string;
+  originalFilename: string | null;
+  downloadUrl: string | null;
+  sha256: string;
+  updatedAt: string;
+  legacyVersionCount: number;
   item_id: string;
   label: string;
   sort_order: number;

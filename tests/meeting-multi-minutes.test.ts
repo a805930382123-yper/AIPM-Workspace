@@ -224,7 +224,7 @@ test('startup migration backs up exact legacy JSON, preserves version and Raw ID
       (await readdir(root)).filter((name) => name.startsWith('backup_before_multi_minutes_')),
       backupNames,
     );
-    const view = await (await fetch(minutes)).json();
+    const view = await (await fetch(`${minutes}?view=legacy`)).json();
     assert.equal(view.items.length, 1);
     assert.equal(view.items[0].label, '第二场');
     const previous = view.items[0].versions;
@@ -334,4 +334,108 @@ test('only soft-deleted minutes still require clearing before storage authorizat
     const revoked = await store.updatePolicy(meeting.meeting_id, { ...policy, baseRevision: cleared.revision });
     assert.equal(revoked.local_storage_authorized, false);
     assert.equal(revoked.imports.length, 0);
+  }));
+
+test('explicit minutes endpoints isolate creation, replacement and lazy legacy snapshots (BE1–BE5)', async () =>
+  fixture(async (_root, store, url) => {
+    const meeting = await localMeeting(store);
+    const endpoint = `${url}/${meeting.meeting_id}/minutes`;
+    const add = async (revision: number) => {
+      const form = new FormData();
+      form.append('baseRevision', String(revision));
+      form.append('file', new Blob(['原件正文']), '20261202觅决周会纪要_第二场.txt');
+      const response = await fetch(endpoint, { method: 'POST', body: form });
+      assert.equal(response.status, 201);
+      return response.json();
+    };
+    const first = await add(meeting.revision);
+    const second = await add(first.revision);
+    assert.equal(second.items.length, 2);
+    const [a, b] = second.items;
+    assert.notEqual(a.id, b.id);
+    assert.equal(a.label, '20261202觅决周会纪要_第二场');
+    assert(second.items.every((item: { legacyVersionCount: number }) => item.legacyVersionCount === 1));
+    const pending = await store.beginRawRegistration(meeting.meeting_id, {
+      baseRevision: second.revision,
+      requestId: randomUUID(),
+      import_id: b.current_version.version_id,
+      confirm: true,
+    });
+    const form = new FormData();
+    form.append('baseRevision', String(pending.meeting.revision));
+    form.append('file', new Blob(['替换正文']), '新文件.txt');
+    const response = await fetch(`${endpoint}/${b.id}/content`, { method: 'PUT', body: form });
+    assert.equal(response.status, 200);
+    const replacement = await response.json();
+    assert.deepEqual(replacement.items[0], a);
+    assert.equal(replacement.items[1].label, b.label);
+    assert.equal(replacement.items[1].content, '替换正文');
+    assert.equal(replacement.items[1].originalFilename, '新文件.txt');
+    assert.notEqual(replacement.items[1].sha256, b.sha256);
+    assert.equal(replacement.items[1].legacyVersionCount, 1);
+    assert.equal(await (await fetch(new URL(b.downloadUrl, endpoint))).text(), '原件正文');
+    const retry = await store.beginRawRegistration(meeting.meeting_id, {
+      baseRevision: second.revision,
+      requestId: pending.link.request_id,
+      import_id: b.current_version.version_id,
+      confirm: true,
+    });
+    assert.equal(retry.imported.imported_minutes, '原件正文');
+    const renamed = await (
+      await fetch(`${endpoint}/items/${b.id}`, json('PATCH', { baseRevision: replacement.revision, label: '下半场' }))
+    ).json();
+    assert.equal(renamed.items[1].label, '下半场');
+    assert.equal(renamed.items[1].content, '替换正文');
+    const list = await (await fetch(endpoint)).json();
+    assert.deepEqual(list.items[1].versions, []);
+    const snapshots = await (await fetch(`${endpoint}/${b.id}/versions`)).json();
+    assert.equal(snapshots.versions.length, 1);
+    assert.equal(snapshots.versions[0].content, '替换正文');
+    const old = await store.importMinutes(meeting.meeting_id, {
+      baseRevision: renamed.revision,
+      requestId: randomUUID(),
+      text: '存量 v2',
+      confirmReimport: true,
+    });
+    const legacy = await (await fetch(endpoint)).json();
+    const target = legacy.items.find((item: { id: string }) => item.id === b.id);
+    assert.equal(target.legacyVersionCount, 2);
+    assert.equal(target.content, '存量 v2');
+    assert.equal((await (await fetch(`${endpoint}/${b.id}/versions`)).json()).versions.length, 2);
+    const split = await (
+      await fetch(`${endpoint}/items/${b.id}/split-versions`, json('POST', { baseRevision: old.meeting.revision }))
+    ).json();
+    assert.equal(split.items.length, 3);
+    assert(split.items.every((item: { legacyVersionCount: number }) => item.legacyVersionCount === 1));
+  }));
+
+test('long filename defaults and splitting preserve readable storage and Unicode labels', async () =>
+  fixture(async (_root, store, url) => {
+    const meeting = await localMeeting(store);
+    const endpoint = `${url}/${meeting.meeting_id}/minutes`;
+    const filename = '会'.repeat(99) + '😀' + '纪'.repeat(20) + '.txt';
+    const form = new FormData();
+    form.append('baseRevision', String(meeting.revision));
+    form.append('file', new Blob(['长文件名正文']), filename);
+    const created = await fetch(endpoint, { method: 'POST', body: form });
+    assert.equal(created.status, 201);
+    const added = await created.json();
+    assert.equal(added.items[0].label, '会'.repeat(99));
+    assert.equal(added.items[0].originalFilename, filename);
+    assert.equal((await store.get(meeting.meeting_id))!.minute_items![0].label, '会'.repeat(99));
+    const old = await store.importMinutes(meeting.meeting_id, {
+      baseRevision: added.revision,
+      requestId: randomUUID(),
+      text: '旧版追加',
+      original_filename: '字'.repeat(120) + '.txt',
+      confirmReimport: true,
+    });
+    const split = await fetch(
+      `${endpoint}/${added.items[0].id}/split-versions`,
+      json('POST', { baseRevision: old.meeting.revision }),
+    );
+    assert.equal(split.status, 200);
+    assert.equal((await store.get(meeting.meeting_id))!.minute_items!.length, 2);
+    const result = await (await fetch(endpoint)).json();
+    assert(result.items.every((item: { label: string }) => item.label.length <= 100));
   }));

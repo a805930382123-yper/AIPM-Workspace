@@ -30,6 +30,7 @@ export type MeetingMinuteVersion = {
   file_format?: 'markdown' | 'txt' | 'docx' | 'pdf';
   item_id?: string;
   version_no?: number;
+  is_archived?: boolean;
 };
 export type MeetingMinuteItem = {
   item_id: string;

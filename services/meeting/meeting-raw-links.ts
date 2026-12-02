@@ -259,7 +259,11 @@ export async function beginMeetingRawBatch(paths: MeetingStorePaths, id: unknown
 }
 
 function receiptVersion(current: Meeting, link: MeetingRawLink): MeetingMinuteVersion {
-  const versions = new Map(visibleMeetingVersions(current).map((version) => [version.import_id, version]));
+  const versions = new Map(
+    current.imports
+      .filter((version) => !current.minute_items?.find((item) => item.item_id === version.item_id)?.is_deleted)
+      .map((version) => [version.import_id, version]),
+  );
   const first = versions.get(link.import_id);
   if (!first) {
     if (current.imports.some((version) => version.import_id === link.import_id))

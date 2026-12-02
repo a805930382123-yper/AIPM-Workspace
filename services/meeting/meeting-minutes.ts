@@ -261,6 +261,8 @@ export async function addMeetingMinuteItems(
     entries: MinuteItemInput[];
     allowDuplicate?: boolean;
     targetItemId?: unknown;
+    replace?: boolean;
+    fullFilenameLabel?: boolean;
   },
 ) {
   const current = await getMinutesMeeting(paths, id);
@@ -319,7 +321,15 @@ export async function addMeetingMinuteItems(
       continue;
     }
     while (labels.has(`纪要 ${ordinal}`)) ordinal += 1;
-    const resolvedLabel = label ?? inferLabel(version.original_filename) ?? `纪要 ${ordinal}`;
+    const resolvedLabel =
+      label ??
+      (options.fullFilenameLabel
+        ? version.original_filename
+            ?.replace(/\.[^.]+$/, '')
+            .trim()
+            .slice(0, 100)
+            .replace(/[\uD800-\uDBFF]$/, '') || '未命名纪要'
+        : (inferLabel(version.original_filename) ?? `纪要 ${ordinal}`));
     labels.add(resolvedLabel);
     sort += 10;
     const item = makeItem(version, resolvedLabel, sort);
@@ -337,7 +347,14 @@ export async function addMeetingMinuteItems(
     minute_items: target
       ? current.minute_items.map((entry) => (entry === target ? created[0]! : entry))
       : [...current.minute_items, ...created],
-    imports: [...current.imports, ...versions],
+    imports: [
+      ...current.imports.map((version) =>
+        options.replace && version.import_id === target?.current_version_id
+          ? { ...version, is_archived: true }
+          : version,
+      ),
+      ...versions,
+    ],
     active_import_id: versions.at(-1)!.import_id,
     raw_source_id: null,
     minute_requests: [
@@ -402,7 +419,7 @@ export async function changeMeetingMinuteItems(
         active.splice(newIndex < 0 ? active.length : newIndex, 0, updated!);
       }
     } else {
-      const versions = current.imports.filter((version) => version.item_id === item.item_id);
+      const versions = visibleMeetingVersions(current).filter((version) => version.item_id === item.item_id);
       const first = versions[0]!;
       const requested = new Set(change.versionIds);
       if (change.versionIds?.some((versionId) => !versions.some((version) => version.import_id === versionId)))
@@ -412,13 +429,24 @@ export async function changeMeetingMinuteItems(
       const moved = new Map(
         selected.map((version, offset) => [
           version.import_id,
-          makeItem(version, inferLabel(version.original_filename) ?? `纪要 ${index + offset + 2}`, 0),
+          makeItem(
+            version,
+            version.original_filename
+              ?.replace(/\.[^.]+$/, '')
+              .slice(0, 100)
+              .replace(/[\uD800-\uDBFF]$/, '') || `纪要 ${index + offset + 2}`,
+            0,
+          ),
         ]),
       );
       const retainedCurrent = versions.filter((version) => !moved.has(version.import_id)).at(-1)!;
       active[index] = {
         ...item,
-        label: inferLabel(first.original_filename) ?? '主纪要',
+        label:
+          first.original_filename
+            ?.replace(/\.[^.]+$/, '')
+            .slice(0, 100)
+            .replace(/[\uD800-\uDBFF]$/, '') || '未命名纪要',
         current_version_id: retainedCurrent.import_id,
         updated_at: now,
       };

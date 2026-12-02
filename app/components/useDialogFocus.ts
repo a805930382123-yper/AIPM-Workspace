@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 
 /** Keep focus inside an existing dialog without changing how it closes. */
-export function useDialogFocus<T extends HTMLElement>() {
+export function useDialogFocus<T extends HTMLElement>(getReturnFocus?: () => HTMLElement | null) {
   const ref = useRef<T>(null);
   useEffect(() => {
     const dialog = ref.current;
@@ -38,8 +38,10 @@ export function useDialogFocus<T extends HTMLElement>() {
     dialog.addEventListener('keydown', onKeyDown);
     return () => {
       dialog.removeEventListener('keydown', onKeyDown);
-      if (ownerWindow && trigger instanceof ownerWindow.HTMLElement && trigger.isConnected) trigger.focus();
+      const returnTarget = getReturnFocus ? getReturnFocus() : trigger;
+      if (ownerWindow && returnTarget instanceof ownerWindow.HTMLElement && returnTarget.isConnected)
+        returnTarget.focus();
     };
-  }, []);
+  }, [getReturnFocus]);
   return ref;
 }

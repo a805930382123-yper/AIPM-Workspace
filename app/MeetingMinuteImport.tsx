@@ -1,42 +1,34 @@
 import { Fragment, type Ref } from 'react';
 
-export type ImportFile = { id: number; file: File; label: string; reason?: string; duplicate?: boolean };
+export type ImportFile = { id: number; file: File; label: string; reason?: string };
 
 type Props = {
   itemLabel?: string;
   updating: boolean;
-  merged: boolean;
-  blockedImport: boolean;
   drawerDisabled: boolean;
   source: 'paste' | 'file';
   paste: string;
   pasteLabel: string;
   files: ImportFile[];
   fileInput: Ref<HTMLInputElement>;
-  onChooseNew: () => void;
-  onChooseUpdate: () => void;
   setSource: (source: 'paste' | 'file') => void;
   setPaste: (text: string) => void;
   setPasteLabel: (label: string) => void;
   setFiles: (files: ImportFile[]) => void;
   chooseFiles: (files: File[]) => void;
-  onSubmit: (force?: boolean) => void;
+  onSubmit: () => void;
   onClear: () => void;
 };
 
 export function MeetingMinuteImport({
   itemLabel,
   updating,
-  merged,
-  blockedImport,
   drawerDisabled,
   source,
   paste,
   pasteLabel,
   files,
   fileInput,
-  onChooseNew,
-  onChooseUpdate,
   setSource,
   setPaste,
   setPasteLabel,
@@ -46,41 +38,10 @@ export function MeetingMinuteImport({
   onClear,
 }: Props) {
   const pendingImport = !!paste.trim() || files.length > 0;
-  const hasDuplicates = files.some((entry) => entry.duplicate);
-  const canSubmit =
-    !blockedImport &&
-    (source === 'paste'
-      ? !!paste.trim()
-      : files.some((entry) => !entry.duplicate && entry.file.size <= 2 * 1024 * 1024));
+  const canSubmit = source === 'paste' ? !!paste.trim() : files.some((entry) => entry.file.size <= 2 * 1024 * 1024);
   return (
     <div id="meeting-minute-import" className="meeting-minute-import">
-      <h4>{updating ? `更新「${itemLabel}」` : '添加会议纪要'}</h4>
-      {!!itemLabel && (
-        <div className="meeting-minute-mode">
-          <label className="meeting-check">
-            <input
-              type="radio"
-              name="minute-import-mode"
-              checked={!updating && !blockedImport}
-              disabled={drawerDisabled}
-              onChange={onChooseNew}
-            />
-            作为新的一份添加
-          </label>
-          <label className="meeting-check">
-            <input
-              type="radio"
-              name="minute-import-mode"
-              checked={updating}
-              disabled={drawerDisabled || merged || files.length > 1 || hasDuplicates}
-              onChange={onChooseUpdate}
-            />
-            {merged ? '更新当前份（请先选择分场）' : `更新当前份「${itemLabel}」`}
-          </label>
-        </div>
-      )}
-      {blockedImport && <p>待更新的内容仍在。返回原分场继续更新，或选择作为新的一份添加。</p>}
-      {updating && <p>将新内容设为当前版本，原版本保留在历史中。</p>}
+      {updating && <p>将替换「{itemLabel}」的正文与原文件，不会新建独立标签。</p>}
       <div className="meeting-import-tabs">
         <button
           type="button"
@@ -103,7 +64,7 @@ export function MeetingMinuteImport({
         <Fragment key="paste">
           {!updating && (
             <label className="field">
-              分场标签（可选）
+              标签名称（可选）
               <input
                 value={pasteLabel}
                 maxLength={100}
@@ -192,26 +153,8 @@ export function MeetingMinuteImport({
           disabled={drawerDisabled || !canSubmit}
           onClick={() => onSubmit()}
         >
-          {updating ? '确认更新' : '确认导入'}
+          {updating ? '确认替换' : '添加纪要'}
         </button>
-        {hasDuplicates && (
-          <>
-            <button
-              className="secondary-button"
-              disabled={drawerDisabled || blockedImport}
-              onClick={() => onSubmit(true)}
-            >
-              仍添加重复文件
-            </button>
-            <button
-              className="text-button"
-              disabled={drawerDisabled}
-              onClick={() => setFiles(files.filter((entry) => !entry.duplicate))}
-            >
-              取消重复文件
-            </button>
-          </>
-        )}
         {pendingImport && (
           <button className="text-button" type="button" disabled={drawerDisabled} onClick={onClear}>
             清空待导入内容

@@ -80,8 +80,13 @@ export async function api<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 /** Multipart upload: the browser sets its own Content-Type with the boundary. */
-export async function apiForm<T>(url: string, form: FormData, acceptedStatus?: number): Promise<T> {
-  return readResponse<T>(await fetch(url, { method: 'POST', body: form }), acceptedStatus);
+export async function apiForm<T>(
+  url: string,
+  form: FormData,
+  acceptedStatus?: number,
+  method: 'POST' | 'PUT' = 'POST',
+): Promise<T> {
+  return readResponse<T>(await fetch(url, { method, body: form }), acceptedStatus);
 }
 
 /** Reads plain-text payloads (e.g. markdown exports), delegating error handling to `readResponse`. */
