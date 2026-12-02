@@ -71,9 +71,51 @@ export type MeetingSummary = {
 
 export type Meeting = MeetingSummary & {
   imports: MeetingMinuteVersion[];
+  local_minute_version_count?: number;
   active_import_id: string | null;
   raw_links: MeetingRawLink[];
   raw_source_id: string | null;
   capabilities: MeetingCapabilities;
   reused?: boolean;
+};
+
+export type MeetingMinuteItemVersion = {
+  version_id: string;
+  version_no: number;
+  source_type: 'file' | 'text';
+  filename: string | null;
+  sha256: string;
+  download_url: string | null;
+  raw_registered: boolean;
+  raw_record_id: string | null;
+  raw_registered_at: string | null;
+  created_at: string;
+  content_text: string;
+  editable_minutes: string;
+};
+
+export type MeetingMinuteItem = {
+  item_id: string;
+  label: string;
+  sort_order: number;
+  current_version_id: string;
+  version_count: number;
+  current_version: MeetingMinuteItemVersion;
+  versions: MeetingMinuteItemVersion[];
+};
+
+export type MeetingMinutesView = {
+  meeting_id: string;
+  revision: number;
+  item_count: number;
+  local_minute_version_count: number;
+  items: MeetingMinuteItem[];
+};
+
+export type MeetingMinuteUploadFailure = { index: number; filename: string; code: string; reason: string };
+export type MeetingMinuteDuplicate = { index: number; filename: string; label: string };
+export type MeetingMinuteUpload = MeetingMinutesView & {
+  created_items: MeetingMinuteItem[];
+  failed_files: MeetingMinuteUploadFailure[];
+  duplicate_files: MeetingMinuteDuplicate[];
 };

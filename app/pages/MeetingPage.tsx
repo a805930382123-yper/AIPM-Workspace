@@ -111,6 +111,7 @@ export function MeetingPage({
       setFilters(f);
       const id = readQueryParams().get('meeting');
       setSelectedId(id);
+      setDetail((current) => (current?.meeting_id === id ? current : null));
       void load(id);
     });
     return () => {
@@ -437,12 +438,8 @@ export function MeetingPage({
                 </div>
                 <p>链接仅在点击后由新标签页打开；本页面不会预览或抓取来源内容。</p>
               </details>
-              <details
-                className="meeting-group"
-                key={`minutes-group:${detail.meeting_id}:${detail.imports.length > 0 ? 'has' : 'empty'}`}
-                open={detail.imports.length > 0}
-              >
-                <summary>本地会议纪要 · {detail.imports.length} 个版本</summary>
+              <details className="meeting-group" key={`minutes-group:${detail.meeting_id}`} open>
+                <summary>本地会议纪要</summary>
                 <MeetingMinutes
                   key={detail.meeting_id}
                   meeting={detail}
@@ -463,11 +460,12 @@ export function MeetingPage({
                 <div className="meeting-confirm" role="alertdialog" aria-label="确认删除会议">
                   <b>确认删除“{detail.title}”？</b>
                   <span>
-                    将删除会议档案及 {detail.imports.length} 个本地纪要版本（原件与工作副本）；飞书资料不受影响。关联
-                    Raw 共 {detail.raw_links.filter((link) => link.status !== 'raw_deleted').length}{' '}
-                    条，删除会议不会删除 Raw 或解除其本机处理限制。
+                    将删除会议档案及 {detail.local_minute_version_count ?? detail.imports.length}{' '}
+                    个本地纪要版本（原件与工作副本）；飞书资料不受影响。关联 Raw 共{' '}
+                    {detail.raw_links.filter((link) => link.status !== 'raw_deleted').length} 条，删除会议不会删除 Raw
+                    或解除其本机处理限制。
                   </span>
-                  {detail.imports.length > 0 && (
+                  {(detail.local_minute_version_count ?? detail.imports.length) > 0 && (
                     <label className="meeting-check">
                       <input
                         type="checkbox"
@@ -503,7 +501,7 @@ export function MeetingPage({
                       className="primary-button danger-fill"
                       disabled={
                         busy ||
-                        (detail.imports.length > 0 && !deleteLocalConfirm) ||
+                        ((detail.local_minute_version_count ?? detail.imports.length) > 0 && !deleteLocalConfirm) ||
                         (detail.raw_links.some((link) => link.status !== 'raw_deleted') && !deleteRawConfirm)
                       }
                       onClick={() =>

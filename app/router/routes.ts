@@ -7,7 +7,18 @@ export type AppRouteDefinition = {
   ownedQueryKeys: readonly string[];
 };
 
-export const MEETING_QUERY_KEYS = ['meeting', 'mq', 'mt', 'mg', 'mc', 'mp', 'ml', 'mo'] as const;
+export const MEETING_QUERY_KEYS = [
+  'meeting',
+  'mq',
+  'mt',
+  'mg',
+  'mc',
+  'mp',
+  'ml',
+  'mo',
+  'minuteItem',
+  'minuteView',
+] as const;
 
 export const APP_ROUTES: Record<AppPage, AppRouteDefinition> = {
   news: { page: 'news', title: '每日资讯', ownedQueryKeys: [] },
@@ -78,6 +89,7 @@ export function parseLocation(
   const query = new URLSearchParams(locationLike?.search ?? '');
   if (query.get('blueprintTab') === 'weekly' || (query.get('blueprintSection') === 'ai' && query.has('blueprint')))
     return 'blueprint';
+  if (query.get('meeting') && (query.get('minuteItem') || query.get('minuteView') === 'merged')) return 'meeting';
   if (historyState && typeof historyState === 'object') {
     const candidate = (historyState as { appPage?: unknown }).appPage;
     if (isAppPage(candidate)) return candidate;

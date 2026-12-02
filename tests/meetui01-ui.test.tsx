@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { JSDOM } from 'jsdom';
+import { singleMeetingMinutesView } from './support/meeting-minutes-fixture';
 
 const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/', pretendToBeVisual: true });
 const { window } = dom;
@@ -55,7 +56,8 @@ async function input(el: HTMLTextAreaElement, value: string) {
 test('pending import and work edit stay separate; failed save retains text and successful save disables repeat', async () => {
   let calls = 0,
     resolveRequest: (value: Response) => void = () => {};
-  globalThis.fetch = (async () => {
+  globalThis.fetch = (async (input: unknown) => {
+    if (String(input).endsWith('/minutes')) return new Response(JSON.stringify(singleMeetingMinutesView(meeting)));
     calls++;
     return await new Promise((resolve) => {
       resolveRequest = resolve;
@@ -67,6 +69,7 @@ test('pending import and work edit stay separate; failed save retains text and s
       root.render(<MeetingMinutes meeting={meeting} onRefresh={() => {}} />);
       await tick();
     });
+    await click(button('＋ 添加纪要'));
     const paste = document.querySelector('[aria-label="粘贴会议纪要"]') as HTMLTextAreaElement;
     await input(paste, '待导入');
     await click(button('编辑工作副本'));
@@ -102,7 +105,7 @@ test('pending import and work edit stay separate; failed save retains text and s
       await tick();
     });
     assert.match(document.body.textContent!, /纪要已保存/);
-    assert.equal(button('保存会议档案').disabled, true);
+    assert.equal(button('保存会议档案'), undefined);
   } finally {
     await act(async () => root.unmount());
     dom.window.close();

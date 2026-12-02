@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { JSDOM } from 'jsdom';
+import { singleMeetingMinutesView } from './support/meeting-minutes-fixture';
 import type { Audit, Meeting, MeetingCatalog, Prompt, Wiki } from '../app/api.ts';
 import type { WeeklyPlanView } from '../services/weekly-plans/types.ts';
 
@@ -472,7 +473,9 @@ test('U4-03 & U4-04: 会议本地纪要默认展开、弹窗焦点与 Escape/遮
     if (url === '/api/meetings' && method === 'GET')
       return jsonResponse({ items: [toSummary(mHas), toSummary(mEmpty)] });
     if (url === `/api/meetings/${mEmptyId}`) return jsonResponse(mEmpty);
+    if (url === `/api/meetings/${mEmptyId}/minutes`) return jsonResponse(singleMeetingMinutesView(mEmpty));
     if (url === `/api/meetings/${mHasId}`) return jsonResponse(mHas);
+    if (url === `/api/meetings/${mHasId}/minutes`) return jsonResponse(singleMeetingMinutesView(mHas));
     if (url === `/api/meetings/${mHasId}/minutes/imp-1` && method === 'PATCH') return patchGate.promise;
     if (url === '/api/meeting-catalog/types' && method === 'POST') return deferred<Response>().promise;
     return jsonResponse({ error: { message: `Unexpected ${method} ${url}` } }, 404);
@@ -502,13 +505,14 @@ test('U4-03 & U4-04: 会议本地纪要默认展开、弹窗焦点与 Escape/遮
     );
     assert.equal(minutesGroup().open, true, 'imports.length > 0 时本地会议纪要应默认展开');
 
-    // 切换到无本地纪要版本的会议 -> 默认折叠
+    // 已授权的空会议默认展开导入抽屉。
     await click(findButton(meetingContainer, '无纪要会议'));
     await waitFor(
       () => meetingContainer.querySelector('.meeting-detail h2')?.textContent === '无纪要会议',
       '无纪要会议详情加载',
     );
-    assert.equal(minutesGroup().open, false, 'imports.length === 0 时本地会议纪要默认折叠');
+    assert.equal(minutesGroup().open, true, '空会议应展开纪要区');
+    await waitFor(() => !!minutesGroup().querySelector('[aria-label="粘贴会议纪要"]'), '空会议显示导入抽屉');
 
     // 再切回含纪要会议 -> 重新默认展开
     await click(findButton(meetingContainer, '含纪要会议'));
@@ -590,6 +594,7 @@ test('U4-03 & U4-04: 会议本地纪要默认展开、弹窗焦点与 Escape/遮
     if (url === '/api/meetings' && method === 'GET')
       return jsonResponse({ items: [toSummary(mHas), toSummary(mEmpty)] });
     if (url === `/api/meetings/${mHasId}`) return jsonResponse(mHas);
+    if (url === `/api/meetings/${mHasId}/minutes`) return jsonResponse(singleMeetingMinutesView(mHas));
     if (url === `/api/meetings/${mHasId}/minutes/imp-1` && method === 'PATCH') return patchGate.promise;
     return jsonResponse({ error: { message: `Unexpected ${method} ${url}` } }, 404);
   }) as typeof fetch;
@@ -664,6 +669,7 @@ test('U4-03 & U4-04: 会议本地纪要默认展开、弹窗焦点与 Escape/遮
   const calls: Array<{ url: string; body: unknown }> = [];
   let refreshed = 0;
   globalThis.fetch = (async (input: unknown, init: RequestInit = {}) => {
+    if (String(input) === `/api/meetings/${mHasId}/minutes`) return jsonResponse(singleMeetingMinutesView(mHas));
     calls.push({ url: String(input), body: init.body ? JSON.parse(String(init.body)) : null });
     return jsonResponse({ ...mHas, revision: 2 });
   }) as typeof fetch;
@@ -770,6 +776,7 @@ test('U4-03 & U4-04: 会议本地纪要默认展开、弹窗焦点与 Escape/遮
     if (url === '/api/meeting-catalog') return jsonResponse(catalog);
     if (url === '/api/meetings') return jsonResponse({ items: [toSummary(mHas)] });
     if (url === `/api/meetings/${mHasId}`) return jsonResponse(mHas);
+    if (url === `/api/meetings/${mHasId}/minutes`) return jsonResponse(singleMeetingMinutesView(mHas));
     return jsonResponse({ items: [] });
   }) as typeof fetch;
 

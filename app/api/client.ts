@@ -43,7 +43,7 @@ export type RecoveryScan = {
   items: Array<{ id: string; kind: string; reason: string }>;
 };
 
-async function readResponse<T>(response: Response): Promise<T> {
+async function readResponse<T>(response: Response, acceptedStatus?: number): Promise<T> {
   const text = await response.text();
   let data: unknown;
   if (text) {
@@ -53,7 +53,7 @@ async function readResponse<T>(response: Response): Promise<T> {
       data = undefined;
     }
   }
-  if (!response.ok) {
+  if (!response.ok && response.status !== acceptedStatus) {
     const error = (data as { error?: { code?: string; message?: string; details?: unknown } } | undefined)?.error;
     const details = error?.details as { category?: unknown } | undefined;
     if (
@@ -80,8 +80,8 @@ export async function api<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 /** Multipart upload: the browser sets its own Content-Type with the boundary. */
-export async function apiForm<T>(url: string, form: FormData): Promise<T> {
-  return readResponse<T>(await fetch(url, { method: 'POST', body: form }));
+export async function apiForm<T>(url: string, form: FormData, acceptedStatus?: number): Promise<T> {
+  return readResponse<T>(await fetch(url, { method: 'POST', body: form }), acceptedStatus);
 }
 
 /** Reads plain-text payloads (e.g. markdown exports), delegating error handling to `readResponse`. */

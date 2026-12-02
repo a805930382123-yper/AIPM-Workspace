@@ -46,6 +46,10 @@ export function readMeetingFilters(): MeetingFilters {
 export function saveMeetingFilters(f: MeetingFilters, meetingId?: string | null, push = false): void {
   updateRouteQuery(
     (p) => {
+      if (p.get('meeting') !== (meetingId || null)) {
+        p.delete('minuteItem');
+        p.delete('minuteView');
+      }
       for (const [key, value] of Object.entries({
         mq: f.q,
         mt: f.type,

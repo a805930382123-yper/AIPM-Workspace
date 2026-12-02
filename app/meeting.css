@@ -375,7 +375,7 @@
   line-height: 1.6;
 }
 .meeting-version-picker {
-  min-width: min(235px, 48%);
+  min-width: 0;
   font-size: 12px;
 }
 .meeting-version-picker select {
@@ -390,14 +390,14 @@
 }
 .meeting-minute-meta {
   display: flex;
-  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 9px;
   color: #8793a1;
   font-size: 12px;
 }
 .meeting-minute-meta code {
-  max-width: 65%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -502,21 +502,6 @@
   border-color: #8da5bd;
   background: #eff4f9;
   color: #345a7c;
-}
-.meeting-minute-import > .primary-button {
-  justify-self: end;
-}
-.meeting-minute-clear {
-  display: grid;
-  gap: 9px;
-  margin-top: 13px;
-  padding-top: 12px;
-  border-top: 1px solid #edf0f4;
-}
-.meeting-minute-clear .danger-button {
-  justify-self: end;
-  color: #954b42;
-  border-color: #d9b2ad;
 }
 .meeting-confirm .meeting-check {
   padding: 4px 0;
@@ -856,24 +841,6 @@
   padding-bottom: 12px;
 }
 
-.meeting-minute-clear .danger-button {
-  color: #8b3029;
-  background: #fff;
-  border-color: #b96760;
-  opacity: 1;
-}
-.meeting-minute-clear .danger-button:hover:not(:disabled) {
-  color: #fff;
-  background: #8b3029;
-  border-color: #8b3029;
-}
-.meeting-minute-clear .danger-button:disabled {
-  color: #70443f;
-  background: #f3e9e8;
-  border-color: #d4b8b5;
-  opacity: 1;
-  cursor: not-allowed;
-}
 .meeting-minute-save {
   display: flex;
   align-items: center;
@@ -890,6 +857,214 @@
 }
 .meeting-minute-save .primary-button:disabled {
   cursor: not-allowed;
+}
+.meeting-minute-save:has(> span:empty):not(:has(> button)) {
+  display: none;
+}
+.meeting-minute-header,
+.meeting-minute-header-actions,
+.meeting-minute-mode,
+.meeting-minute-rename,
+.meeting-minute-item-actions,
+.meeting-minute-split-hint,
+.meeting-minute-toc,
+.meeting-minute-merged-section > header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.meeting-minutes > .meeting-minute-header {
+  align-items: center;
+}
+.meeting-minute-header-actions .primary-button {
+  min-height: 33px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+.meeting-minute-more {
+  position: relative;
+}
+.meeting-minute-more > summary {
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--ink);
+  background: var(--surface);
+  font-size: 12px;
+  cursor: pointer;
+  list-style: none;
+}
+.meeting-minute-more > div {
+  position: absolute;
+  z-index: 2;
+  inset-inline-end: 0;
+  top: calc(100% + 5px);
+  display: grid;
+  min-width: max-content;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  box-shadow: 0 4px 15px #17203316;
+}
+.meeting-minute-more button {
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  text-align: start;
+  cursor: pointer;
+}
+.meeting-minute-more button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.meeting-minute-more button:hover:not(:disabled) {
+  background: var(--canvas);
+}
+.meeting-minutes .danger-button {
+  color: #982c26;
+}
+.meeting-minute-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 3px 2px 7px;
+  margin-top: 10px;
+}
+.meeting-minute-pill {
+  flex: 0 0 auto;
+  max-width: 160px;
+  min-height: 34px;
+  padding: 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.meeting-minute-pill[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: #4531bb;
+  border-color: #baadfa;
+  font-weight: 600;
+}
+.meeting-minute-merge {
+  margin-inline-start: 5px;
+}
+.meeting-minutes :is(button, summary, input, select, textarea):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.meeting-minute-meta > span:first-child,
+.meeting-minute-upload-list li {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.meeting-minute-hash span {
+  margin-inline-start: 3px;
+}
+.meeting-minute-raw-status {
+  color: var(--muted);
+  font-size: 12px;
+}
+.meeting-minute-raw-status.registered {
+  color: #286247;
+}
+.meeting-minute-split-hint {
+  margin-top: 10px;
+  padding: 7px 9px;
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-size: 12px;
+}
+.meeting-minute-rename {
+  margin: 8px 0;
+}
+.meeting-minute-rename input {
+  min-width: 0;
+  flex: 1 1 145px;
+}
+.meeting-minute-toc {
+  padding: 0 0 8px;
+}
+.meeting-minute-merged-section {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  scroll-margin-top: 12px;
+}
+.meeting-minute-merged-section > header {
+  justify-content: space-between;
+}
+.meeting-minute-merged-section h4 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.meeting-minute-merged-section .meeting-minute-reader {
+  max-height: none;
+}
+.meeting-minute-mode {
+  column-gap: 16px;
+}
+.meeting-minute-import > p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.meeting-minute-drop {
+  padding: 11px;
+  border: 1px dashed #baadfa;
+  border-radius: 6px;
+}
+.meeting-minute-drop input {
+  width: 100%;
+  min-width: 0;
+}
+.meeting-minute-upload-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.meeting-minute-upload-list li {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.meeting-minute-upload-list li > div:only-of-type {
+  min-width: 0;
+}
+.meeting-minute-upload-list li p {
+  margin: 4px 0 0;
+  color: #982c26;
+}
+.meeting-minute-upload-list input {
+  width: 100%;
+  min-width: 0;
+}
+@media (max-width: 560px) {
+  .meeting-page .meeting-group:has(.meeting-minutes) {
+    padding-inline: 10px;
+  }
+  .meeting-minute-upload-list li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .meeting-minute-upload-list li > .field {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
 }
 .meeting-save-notice {
   padding: 10px 12px;
