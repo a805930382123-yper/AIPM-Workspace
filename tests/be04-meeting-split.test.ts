@@ -70,6 +70,8 @@ test('BE04 facade exports only MeetingStore and retains the exact public method 
       'updatePolicy',
       'importMinutes',
       'updateEditableMinutes',
+      'addMinuteItems',
+      'changeMinuteItems',
       'clearMinutes',
       'beginRawRegistration',
       'settleRawRegistration',

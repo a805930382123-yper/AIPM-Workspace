@@ -9,6 +9,7 @@ import {
   type MeetingCatalogEntry,
   type MeetingRawLink,
   type MeetingSummary,
+  type MeetingMinuteItem,
   type MeetingMinuteVersion,
   type MinuteRequest,
 } from './types.ts';
@@ -97,12 +98,20 @@ export function validMinute(value: unknown): value is MeetingMinuteVersion {
   ];
   if (x.file_sha256 !== undefined) keys.push('file_sha256');
   if (x.file_base64 !== undefined) keys.push('file_base64', 'file_format');
+  if (x.item_id !== undefined || x.version_no !== undefined) keys.push('item_id', 'version_no');
   return (
     exactKeys(x as unknown as Record<string, unknown>, keys) &&
     typeof x.import_id === 'string' &&
     UUID_PATTERN.test(x.import_id) &&
     x.import_id === x.import_id.toLowerCase() &&
     validTimestamp(x.imported_at) &&
+    (x.item_id === undefined
+      ? x.version_no === undefined
+      : typeof x.item_id === 'string' &&
+        UUID_PATTERN.test(x.item_id) &&
+        x.item_id === x.item_id.toLowerCase() &&
+        Number.isSafeInteger(x.version_no) &&
+        x.version_no! >= 1) &&
     typeof x.imported_minutes === 'string' &&
     x.imported_minutes.length > 0 &&
     x.imported_minutes.length <= MAX_MINUTE_CHARS &&
@@ -139,6 +148,57 @@ export function validMinute(value: unknown): value is MeetingMinuteVersion {
         createHash('sha256').update(Buffer.from(x.file_base64, 'base64')).digest('hex') === x.file_sha256 &&
         ['markdown', 'txt', 'docx', 'pdf'].includes(x.file_format!)))
   );
+}
+export function visibleMeetingVersions(meeting: Meeting): MeetingMinuteVersion[] {
+  const deletedIds = new Set(meeting.minute_items?.filter((item) => item.is_deleted).map((item) => item.item_id));
+  return meeting.imports.filter((version) => !version.item_id || !deletedIds.has(version.item_id));
+}
+
+function validMinuteItems(meeting: Meeting): boolean {
+  if (meeting.minute_items === undefined) return meeting.imports.every((version) => version.item_id === undefined);
+  if (!Array.isArray(meeting.minute_items) || meeting.minute_items.length > meeting.imports.length) return false;
+  const items = new Map<string, MeetingMinuteItem>();
+  const lastVersions = new Map<string, MeetingMinuteVersion>();
+  const activeOrder = new Set<number>();
+  for (const item of meeting.minute_items) {
+    if (
+      !item ||
+      typeof item !== 'object' ||
+      Array.isArray(item) ||
+      !exactKeys(item as unknown as Record<string, unknown>, [
+        'item_id',
+        'label',
+        'sort_order',
+        'current_version_id',
+        'is_deleted',
+        'created_at',
+        'updated_at',
+      ]) ||
+      typeof item.item_id !== 'string' ||
+      !UUID_PATTERN.test(item.item_id) ||
+      item.item_id !== item.item_id.toLowerCase() ||
+      items.has(item.item_id) ||
+      !validStoredText(item.label, 100) ||
+      !validUnicodeText(item.label) ||
+      !Number.isSafeInteger(item.sort_order) ||
+      item.sort_order < 1 ||
+      typeof item.is_deleted !== 'boolean' ||
+      !validTimestamp(item.created_at) ||
+      !validTimestamp(item.updated_at) ||
+      item.created_at > item.updated_at ||
+      (!item.is_deleted && activeOrder.has(item.sort_order))
+    )
+      return false;
+    if (!item.is_deleted) activeOrder.add(item.sort_order);
+    items.set(item.item_id, item);
+  }
+  for (const version of meeting.imports) {
+    if (!version.item_id || !items.has(version.item_id)) return false;
+    const last = lastVersions.get(version.item_id);
+    if (last && version.version_no! <= last.version_no!) return false;
+    lastVersions.set(version.item_id, version);
+  }
+  return meeting.minute_items.every((item) => lastVersions.get(item.item_id)?.import_id === item.current_version_id);
 }
 export function validMinuteRequest(value: unknown): value is MinuteRequest {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -295,8 +355,9 @@ export function validMeeting(value: unknown, id: string): value is Meeting {
     'creation',
   ];
   const currentKeys = [...oldKeys, 'minute_requests'];
+  if (x.minute_items !== undefined) currentKeys.push('minute_items');
   if (!(
-    exactKeys(x as unknown as Record<string, unknown>, oldKeys) ||
+    (x.minute_items === undefined && exactKeys(x as unknown as Record<string, unknown>, oldKeys)) ||
     exactKeys(x as unknown as Record<string, unknown>, currentKeys)
   ))
     return false;
@@ -309,7 +370,8 @@ export function validMeeting(value: unknown, id: string): value is Meeting {
     return false;
   if (!Array.isArray(x.tags) || !CONFIDENTIALITY.includes(x.confidentiality) || !STORAGE_MODES.includes(x.storage_mode))
     return false;
-  if (!Array.isArray(x.imports) || x.imports.length > 1000 || !x.imports.every(validMinute)) return false;
+  if (!Array.isArray(x.imports) || x.imports.length > 1000 || !x.imports.every(validMinute) || !validMinuteItems(x))
+    return false;
   const dateValid =
     typeof x.meeting_date === 'string' &&
     /^\d{4}-\d{2}-\d{2}$/.test(x.meeting_date) &&
@@ -386,13 +448,8 @@ export function validMeeting(value: unknown, id: string): value is Meeting {
     x.external_ai_authorized === false &&
     typeof x.raw_transfer_authorized === 'boolean' &&
     policyConsistent &&
-    Array.isArray(x.imports) &&
-    x.imports.length <= 1000 &&
-    x.imports.every(validMinute) &&
     new Set(x.imports.map((item) => item.import_id)).size === x.imports.length &&
-    (x.imports.length === 0
-      ? x.active_import_id === null
-      : typeof x.active_import_id === 'string' && x.imports.at(-1)?.import_id === x.active_import_id) &&
+    x.active_import_id === (visibleMeetingVersions(x).at(-1)?.import_id ?? null) &&
     (x.minute_requests === undefined ||
       (Array.isArray(x.minute_requests) &&
         x.minute_requests.length <= 10000 &&

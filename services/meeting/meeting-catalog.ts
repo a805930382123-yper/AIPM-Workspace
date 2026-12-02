@@ -1,12 +1,51 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, readdir } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { readJsonFile, writeJsonAtomic } from '../storage/files.ts';
+import { readJsonFile, writeFileAtomic, writeJsonAtomic } from '../storage/files.ts';
 import { MeetingError } from './errors.ts';
 import { requireUuid, UUID_PATTERN } from './policy.ts';
 import { DEFAULT_MEETING_TYPES, type Meeting, type MeetingCatalog } from './types.ts';
 import { catalogName, cleanClone, MAX_MEETING_JSON_BYTES, validCatalog, validMeeting } from './meeting-validators.ts';
 export type MeetingStorePaths = { root: string; base: string; records: string; catalogFile: string };
+const minuteBackupPrefix = 'backup_before_multi_minutes_';
+const minuteBackupMarker = '.aipm-meeting-minutes-migration.json';
+
+export async function backupMeetingMinutesMigration(paths: MeetingStorePaths, records: Meeting[]): Promise<void> {
+  const name = `${minuteBackupPrefix}${Date.now()}-${randomUUID()}`;
+  const backup = path.join(paths.root, name);
+  await mkdir(backup);
+  await writeJsonAtomic(path.join(backup, minuteBackupMarker), { schema_version: 1, name });
+  const backups = path.join(backup, 'records');
+  await mkdir(backups);
+  await copyFile(paths.catalogFile, path.join(backup, 'catalog.json'));
+  for (const record of records) {
+    const name = `${record.meeting_id}.json`;
+    await copyFile(path.join(paths.records, name), path.join(backups, name));
+  }
+}
+
+export async function clearMeetingMinutesMigrationBackups(paths: MeetingStorePaths, id: string): Promise<void> {
+  for (const entry of await readdir(paths.root, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !entry.name.startsWith(minuteBackupPrefix)) continue;
+    const suffix = entry.name.slice(minuteBackupPrefix.length);
+    if (!/^\d{13}-/.test(suffix) || !UUID_PATTERN.test(suffix.slice(14))) continue;
+    const backup = path.join(paths.root, entry.name);
+    const markerFile = path.join(backup, minuteBackupMarker);
+    const info = await lstat(markerFile).catch((error) =>
+      (error as NodeJS.ErrnoException).code === 'ENOENT' ? undefined : Promise.reject(error),
+    );
+    if (!info?.isFile() || info.size > 1024) continue;
+    const marker = await readJsonFile<{ schema_version?: number; name?: string }>(markerFile);
+    if (marker?.schema_version !== 1 || marker.name !== entry.name) continue;
+    const records = path.join(backup, 'records');
+    const directory = await lstat(records).catch((error) =>
+      (error as NodeJS.ErrnoException).code === 'ENOENT' ? undefined : Promise.reject(error),
+    );
+    if (!directory) continue;
+    if (!directory.isDirectory()) throw new MeetingError('MEETING_PATH_INVALID', '会议迁移备份的记录目录无效。', 409);
+    await rm(path.join(records, `${id}.json`), { force: true });
+  }
+}
 
 export async function ensureMeetingDirectory(paths: MeetingStorePaths, dir: string, create: boolean): Promise<void> {
   let info = await lstat(dir).catch((error) =>
@@ -209,7 +248,9 @@ export async function readAllMeetingRecords(paths: MeetingStorePaths): Promise<M
 }
 
 export async function saveMeetingRecord(paths: MeetingStorePaths, record: Meeting): Promise<void> {
-  if (Buffer.byteLength(`${JSON.stringify(record, null, 2)}\n`, 'utf8') > MAX_MEETING_JSON_BYTES)
+  let serialized = `${JSON.stringify(record, null, 2)}\n`;
+  if (Buffer.byteLength(serialized, 'utf8') > MAX_MEETING_JSON_BYTES) serialized = JSON.stringify(record);
+  if (Buffer.byteLength(serialized, 'utf8') > MAX_MEETING_JSON_BYTES)
     throw new MeetingError(
       'MEETING_JSON_TOO_LARGE',
       '会议历史版本已达到单条记录上限，请先删除部分本地纪要版本。',
@@ -223,7 +264,7 @@ export async function saveMeetingRecord(paths: MeetingStorePaths, record: Meetin
   if (existing?.isSymbolicLink() || (existing && !existing.isFile()))
     throw new MeetingError('CORRUPT_MEETING', '会议记录路径无效，拒绝覆盖。', 409, { meeting_id: record.meeting_id });
   try {
-    await writeJsonAtomic(file, record);
+    await writeFileAtomic(file, serialized);
   } catch {
     throw new MeetingError('MEETING_WRITE_FAILED', '会议记录保存失败，原有内容保持不变。', 500, {
       meeting_id: record.meeting_id,

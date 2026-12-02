@@ -14,10 +14,18 @@ import {
   saveMeetingRecord,
   validateCatalogSelection,
   mutateMeetingCatalog,
+  clearMeetingMinutesMigrationBackups,
   type MeetingStorePaths,
 } from './meeting-catalog.ts';
 import { changeMeetingPolicy } from './meeting-policy.ts';
-import { importMeetingMinutes, updateEditableMeetingMinutes, clearMeetingMinutes } from './meeting-minutes.ts';
+import {
+  addMeetingMinuteItems,
+  changeMeetingMinuteItems,
+  importMeetingMinutes,
+  updateEditableMeetingMinutes,
+  clearMeetingMinutes,
+  migrateMeetingMinutes,
+} from './meeting-minutes.ts';
 import {
   beginMeetingRawRegistration,
   settleMeetingRawRegistration,
@@ -41,6 +49,7 @@ export class MeetingStore {
   async initialize(): Promise<void> {
     await this.serialized(async () => {
       await readOrInitMeetingCatalog(this.paths);
+      await migrateMeetingMinutes(this.paths);
     });
   }
   async getCatalog(): Promise<MeetingCatalog> {
@@ -146,6 +155,12 @@ export class MeetingStore {
   async updateEditableMinutes(id: unknown, importIdValue: unknown, value: unknown): Promise<Meeting> {
     return this.serialized(() => updateEditableMeetingMinutes(this.paths, id, importIdValue, value));
   }
+  async addMinuteItems(id: unknown, options: Parameters<typeof addMeetingMinuteItems>[2]) {
+    return this.serialized(() => addMeetingMinuteItems(this.paths, id, options));
+  }
+  async changeMinuteItems(id: unknown, revision: unknown, change: Parameters<typeof changeMeetingMinuteItems>[3]) {
+    return this.serialized(() => changeMeetingMinuteItems(this.paths, id, revision, change));
+  }
   async clearMinutes(id: unknown, value: unknown): Promise<Meeting> {
     return this.serialized(() => clearMeetingMinutes(this.paths, id, value));
   }
@@ -217,6 +232,7 @@ export class MeetingStore {
         });
       const file = path.join(this.paths.records, `${current.meeting_id}.json`);
       try {
+        await clearMeetingMinutesMigrationBackups(this.paths, current.meeting_id);
         await unlink(file);
       } catch {
         throw new MeetingError('MEETING_DELETE_FAILED', '会议记录删除失败。', 500, { meeting_id: current.meeting_id });

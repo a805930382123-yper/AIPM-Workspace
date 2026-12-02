@@ -28,6 +28,17 @@ export type MeetingMinuteVersion = {
   file_sha256?: string;
   file_base64?: string;
   file_format?: 'markdown' | 'txt' | 'docx' | 'pdf';
+  item_id?: string;
+  version_no?: number;
+};
+export type MeetingMinuteItem = {
+  item_id: string;
+  label: string;
+  sort_order: number;
+  current_version_id: string;
+  is_deleted: boolean;
+  created_at: string;
+  updated_at: string;
 };
 export type MinuteRequest = { requestId: string; inputSha256: string; importId: string; deleted: boolean };
 export type MeetingRawLinkError = { code: string; at: string };
@@ -69,6 +80,7 @@ export type Meeting = {
   raw_transfer_authorized: boolean;
   policy_updated_at: string;
   imports: MeetingMinuteVersion[];
+  minute_items?: MeetingMinuteItem[];
   active_import_id: string | null;
   minute_requests: MinuteRequest[];
   raw_links: MeetingRawLink[];
@@ -77,7 +89,7 @@ export type Meeting = {
 };
 export type MeetingSummary = Omit<
   Meeting,
-  'imports' | 'active_import_id' | 'minute_requests' | 'raw_links' | 'raw_source_id' | 'creation'
+  'imports' | 'minute_items' | 'active_import_id' | 'minute_requests' | 'raw_links' | 'raw_source_id' | 'creation'
 >;
 
 export const DEFAULT_MEETING_TYPES = [

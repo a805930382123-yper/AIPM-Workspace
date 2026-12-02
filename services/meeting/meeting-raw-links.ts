@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { cleanClone, exactKeys, linkFingerprint } from './meeting-validators.ts';
+import { cleanClone, exactKeys, linkFingerprint, visibleMeetingVersions } from './meeting-validators.ts';
 import {
   readMeetingRecord,
   readAllMeetingRecords,
@@ -57,6 +57,8 @@ export async function beginMeetingRawRegistration(
     const imported = current.imports.find((item) => item.import_id === prior.import_id);
     if (!imported || imported.original_sha256 !== prior.original_sha256)
       throw new MeetingError('CORRUPT_MEETING', 'Raw登记请求引用的纪要版本无效。', 409);
+    if (current.minute_items?.find((item) => item.item_id === imported.item_id)?.is_deleted)
+      throw new MeetingError('NOT_FOUND', '没有找到选定的纪要原件版本。', 404);
     return { meeting: cleanClone(current), link: cleanClone(prior), imported: cleanClone(imported), reused: true };
   }
   if (baseRevision !== current.revision)
@@ -68,7 +70,7 @@ export async function beginMeetingRawRegistration(
     (current.confidentiality === 'Public' || current.confidentiality === 'Internal') &&
     current.raw_transfer_authorized;
   if (!allowed) throw new MeetingError('RAW_NOT_AUTHORIZED', '当前会议策略不允许登记Raw。', 403);
-  const imported = current.imports.find((item) => item.import_id === importId);
+  const imported = visibleMeetingVersions(current).find((item) => item.import_id === importId);
   if (!imported) throw new MeetingError('NOT_FOUND', '没有找到选定的纪要原件版本。', 404);
   if (current.raw_links.some((item) => item.import_id === importId && ['pending', 'linked'].includes(item.status)))
     throw new MeetingError('RAW_IMPORT_ALREADY_REGISTERED', '该纪要原件已有登记请求或有效Raw。', 409);
@@ -113,6 +115,14 @@ export async function settleMeetingRawRegistration(
   const index = current.raw_links.findIndex((item) => item.request_id === request);
   if (index < 0) throw new MeetingError('NOT_FOUND', '没有找到Raw登记请求。', 404);
   const link = current.raw_links[index]!;
+  if (
+    current.minute_items?.some(
+      (item) =>
+        item.is_deleted &&
+        current.imports.some((version) => version.item_id === item.item_id && version.import_id === link.import_id),
+    )
+  )
+    throw new MeetingError('NOT_FOUND', '没有找到选定的纪要原件版本。', 404);
   if (link.status === 'linked') {
     const imported = current.imports.find((item) => item.import_id === link.import_id);
     if (!imported) throw new MeetingError('CORRUPT_MEETING', '已关联Raw的纪要原件版本缺失。', 409);
