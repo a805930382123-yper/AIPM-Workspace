@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { MeetingError } from './errors.ts';
 import { UUID_PATTERN } from './policy.ts';
+import { validMeetingRawSources } from './source-policy.ts';
 import {
   CONFIDENTIALITY,
   STORAGE_MODES,
@@ -8,6 +9,7 @@ import {
   type MeetingCatalog,
   type MeetingCatalogEntry,
   type MeetingRawLink,
+  type MeetingRawBatch,
   type MeetingSummary,
   type MeetingMinuteItem,
   type MeetingMinuteVersion,
@@ -154,6 +156,14 @@ export function visibleMeetingVersions(meeting: Meeting): MeetingMinuteVersion[]
   return meeting.imports.filter((version) => !version.item_id || !deletedIds.has(version.item_id));
 }
 
+export function rawLinkHasVersion(link: MeetingRawLink, id: string | null): boolean {
+  return link.import_id === id || (link.sources?.some((source) => source.version_id === id) ?? false);
+}
+
+export function meetingRawSourceId(links: MeetingRawLink[], id: string | null): string | null {
+  return links.find((link) => link.status === 'linked' && rawLinkHasVersion(link, id))?.raw_id ?? null;
+}
+
 function validMinuteItems(meeting: Meeting): boolean {
   if (meeting.minute_items === undefined) return meeting.imports.every((version) => version.item_id === undefined);
   if (!Array.isArray(meeting.minute_items) || meeting.minute_items.length > meeting.imports.length) return false;
@@ -231,6 +241,10 @@ export function validRawLink(value: unknown): value is MeetingRawLink {
     'source_name',
     'tags',
   ];
+  if (x.sources !== undefined) {
+    if (!validMeetingRawSources(x.sources) || x.sources[0].version_id !== x.import_id) return false;
+    baseKeys.push('sources');
+  }
   if (x.request_fingerprint_version !== undefined && x.request_fingerprint_version !== 2) return false;
   const withFingerprintVersion = (keys: string[]) =>
     x.request_fingerprint_version === 2 ? [...keys, 'request_fingerprint_version'] : keys;
@@ -283,6 +297,33 @@ export function validRawLink(value: unknown): value is MeetingRawLink {
     x.tags.every((tag) => typeof tag === 'string' && UUID_PATTERN.test(tag)) &&
     new Set(x.tags).size === x.tags.length
   );
+}
+
+function validRawBatches(value: unknown, links: MeetingRawLink[]): boolean {
+  if (value === undefined) return true;
+  if (!Array.isArray(value) || value.length > 1000) return false;
+  const keys = new Set<string>();
+  const known = new Set(links.map((link) => link.request_id));
+  return value.every((value: unknown) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    const batch = value as MeetingRawBatch;
+    if (
+      !exactKeys(batch as unknown as Record<string, unknown>, ['request_id', 'fingerprint', 'link_ids']) ||
+      typeof batch.request_id !== 'string' ||
+      !UUID_PATTERN.test(batch.request_id) ||
+      batch.request_id !== batch.request_id.toLowerCase() ||
+      keys.has(batch.request_id) ||
+      typeof batch.fingerprint !== 'string' ||
+      !/^[0-9a-f]{64}$/.test(batch.fingerprint) ||
+      !Array.isArray(batch.link_ids) ||
+      batch.link_ids.length < 1 ||
+      batch.link_ids.length > 1000 ||
+      !batch.link_ids.every((id) => known.has(id))
+    )
+      return false;
+    keys.add(batch.request_id);
+    return true;
+  });
 }
 export function isEntry(value: unknown): value is MeetingCatalogEntry {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -356,6 +397,7 @@ export function validMeeting(value: unknown, id: string): value is Meeting {
   ];
   const currentKeys = [...oldKeys, 'minute_requests'];
   if (x.minute_items !== undefined) currentKeys.push('minute_items');
+  if (x.raw_batch_requests !== undefined) currentKeys.push('raw_batch_requests');
   if (!(
     (x.minute_items === undefined && exactKeys(x as unknown as Record<string, unknown>, oldKeys)) ||
     exactKeys(x as unknown as Record<string, unknown>, currentKeys)
@@ -478,8 +520,8 @@ export function validMeeting(value: unknown, id: string): value is Meeting {
     new Set(x.raw_links.map((item) => item.request_id)).size === x.raw_links.length &&
     new Set(x.raw_links.filter((item) => item.status === 'linked').map((item) => item.raw_id)).size ===
       x.raw_links.filter((item) => item.status === 'linked').length &&
-    x.raw_source_id ===
-      (x.raw_links.find((item) => item.status === 'linked' && item.import_id === x.active_import_id)?.raw_id ?? null) &&
+    validRawBatches(x.raw_batch_requests, x.raw_links) &&
+    x.raw_source_id === meetingRawSourceId(x.raw_links, x.active_import_id) &&
     Buffer.byteLength(JSON.stringify(value), 'utf8') <= MAX_MEETING_JSON_BYTES &&
     typeof x.creation.requestId === 'string' &&
     UUID_PATTERN.test(x.creation.requestId) &&

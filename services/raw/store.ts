@@ -7,6 +7,7 @@ import { identifyWebImages, webImageRelativePath, type RawWebImage } from './web
 import type { MediaArtifact, MediaArtifactResult } from './media-artifact.ts';
 import { buildRawContentForAI, inspectRawMedia, type RawMediaSource } from './media-context.ts';
 import { readJsonFile, SerialQueue, writeFileAtomic, writeJsonAtomic } from '../storage/files.ts';
+import type { MeetingRawSource } from '../meeting/types.ts';
 
 export const SOURCE_TYPES = ['wechat', 'article', 'report', 'company', 'customer', 'meeting', 'note', 'other'] as const;
 export type SourceType = (typeof SOURCE_TYPES)[number];
@@ -56,6 +57,7 @@ export type RawMeetingOrigin = {
   original_sha256: string;
   registered_confidentiality: 'Public' | 'Internal' | 'Sensitive' | 'Restricted';
   processing_policy: 'meeting_local_only';
+  sources?: MeetingRawSource[];
 };
 export type RawRecord = Omit<RawInput, 'webImageArtifacts'> & {
   id: string;

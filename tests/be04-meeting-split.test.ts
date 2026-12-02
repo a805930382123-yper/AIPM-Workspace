@@ -74,6 +74,7 @@ test('BE04 facade exports only MeetingStore and retains the exact public method 
       'changeMinuteItems',
       'clearMinutes',
       'beginRawRegistration',
+      'beginRawBatch',
       'settleRawRegistration',
       'unlinkRaw',
       'markRawDeleted',
@@ -114,7 +115,7 @@ test('BE04 LF bounded modules obey every allowed DAG edge and external dependenc
       './types.ts',
       '../raw/store.ts',
     ],
-    'meeting-validators.ts': ['node:crypto', './errors.ts', './policy.ts', './types.ts'],
+    'meeting-validators.ts': ['node:crypto', './errors.ts', './policy.ts', './types.ts', './source-policy.ts'],
     'meeting-catalog.ts': [
       'node:crypto',
       'node:fs/promises',
@@ -126,7 +127,14 @@ test('BE04 LF bounded modules obey every allowed DAG edge and external dependenc
     ],
     'meeting-policy.ts': ['./errors.ts', './policy.ts', './types.ts'],
     'meeting-minutes.ts': ['node:crypto', './errors.ts', './policy.ts', './types.ts'],
-    'meeting-raw-links.ts': ['node:crypto', './errors.ts', './policy.ts', './types.ts', '../raw/store.ts'],
+    'meeting-raw-links.ts': [
+      'node:crypto',
+      './errors.ts',
+      './policy.ts',
+      './types.ts',
+      './minute-heading.ts',
+      '../raw/store.ts',
+    ],
   };
   const graph = new Map<string, string[]>();
   for (const file of files) {

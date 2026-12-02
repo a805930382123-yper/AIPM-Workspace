@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { JSDOM } from 'jsdom';
 import type { Meeting, MeetingRawLink } from '../app/api';
+import { singleMeetingMinutesView } from './support/meeting-minutes-fixture';
 
 const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
   url: 'http://localhost/',
@@ -112,6 +113,7 @@ test('Raw link UI retries failed request unchanged, confirms explicitly, and rel
   (globalThis as { fetch?: unknown }).fetch = async (input: unknown, init: RequestInit = {}) => {
     const url = String(input);
     calls.push({ input: url, init });
+    if (url.endsWith('/minutes?include_content=false')) return reply(singleMeetingMinutesView(meeting));
     if (url === `/api/meetings/${meetingId}/raw-links` && init.method === 'POST') {
       if (calls.filter((item) => item.input === url && item.init.method === 'POST').length === 1) {
         return reply({ error: { code: 'REVISION_CONFLICT', message: 'conflict' } }, 409);
@@ -167,7 +169,10 @@ test('late Raw response from a previous meeting cannot refresh the current meeti
   const selectableMeeting = { ...meeting, raw_links: [], raw_source_id: null };
   const otherMeeting = { ...selectableMeeting, meeting_id: otherMeetingId, revision: meeting.revision + 1 };
   let resolvePost: ((response: Response) => void) | undefined;
-  (globalThis as { fetch?: unknown }).fetch = async (_input: unknown, init: RequestInit = {}) => {
+  (globalThis as { fetch?: unknown }).fetch = async (input: unknown, init: RequestInit = {}) => {
+    const url = String(input);
+    if (url.endsWith('/minutes?include_content=false'))
+      return reply(singleMeetingMinutesView(url.includes(otherMeetingId) ? otherMeeting : selectableMeeting));
     if (init.method === 'POST')
       return await new Promise<Response>((resolve) => {
         resolvePost = resolve;
@@ -192,7 +197,7 @@ test('late Raw response from a previous meeting cannot refresh the current meeti
       (item.closest('label')?.textContent ?? '').includes('登记为本机 Raw'),
     ) as HTMLInputElement;
     await click(confirm);
-    await click(button('登记 Raw')!);
+    await click(button('登记所选 1 份到本机 Raw')!);
     assert.ok(resolvePost, 'the first meeting request should be held');
     await act(async () => {
       root.render(
@@ -207,12 +212,56 @@ test('late Raw response from a previous meeting cannot refresh the current meeti
     });
     await act(async () => {
       resolvePost!(
-        reply({ ...selectableMeeting, revision: selectableMeeting.revision + 1, raw_id: rawId, reused: false }),
+        reply({
+          meeting: { ...selectableMeeting, revision: selectableMeeting.revision + 1 },
+          mode: 'separate',
+          results: [
+            { item_id: 'original-item', version_id: failedImportId, status: 'registered', raw_record_id: rawId },
+          ],
+        }),
       );
       await tick();
     });
     assert.equal(refreshes, 0, 'old meeting response must not invoke the new page refresh callback');
     assert.match(window.document.body.textContent ?? '', /暂无Raw登记记录/);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+test('Raw defaults to unchecked for registered versions and sends the revision of the selected minutes', async () => {
+  const latestMeeting = { ...meeting, revision: meeting.revision + 1 };
+  const registeredMeeting = { ...meeting, imports: [version] };
+  const submitted: Array<Record<string, unknown>> = [];
+  (globalThis as { fetch?: unknown }).fetch = async (input: unknown, init: RequestInit = {}) => {
+    const url = String(input);
+    if (url.endsWith('/minutes?include_content=false')) return reply(singleMeetingMinutesView(registeredMeeting));
+    assert.equal(url, `/api/meetings/${meetingId}/raw/register`);
+    submitted.push(JSON.parse(String(init.body)));
+    return reply({ error: { code: 'REVISION_CONFLICT', message: '请重新确认登记。' } }, 409);
+  };
+  const root = createRoot(window.document.getElementById('root')!);
+  try {
+    await act(async () => {
+      root.render(<MeetingRawLinks meeting={latestMeeting} onRefresh={() => undefined} />);
+      await tick();
+    });
+    const selection = window.document.querySelector<HTMLInputElement>('.meeting-raw-targets input');
+    assert.ok(selection);
+    assert.equal(selection.checked, false);
+    await click(selection);
+    assert.match(window.document.body.textContent ?? '', /已登记且内容相同的版本默认跳过/);
+    const confirm = [...window.document.querySelectorAll<HTMLInputElement>('.meeting-check input')].find((item) =>
+      (item.closest('label')?.textContent ?? '').includes('登记为本机 Raw'),
+    );
+    assert.ok(confirm);
+    await click(confirm);
+    await click(button('登记所选 1 份到本机 Raw')!);
+    assert.equal(submitted.length, 1);
+    assert.equal(submitted[0].baseRevision, registeredMeeting.revision);
+    assert.equal(submitted[0].force_reregister, false);
+    assert.equal(selection.checked, true);
+    assert.ok(button('重载最新版'));
   } finally {
     await act(async () => root.unmount());
   }

@@ -570,8 +570,24 @@ export function RawDetail({
           {item.origin && (
             <>
               <Meta label="Meeting ID" value={item.origin.meeting_id} mono />
-              <Meta label="来源版本" value={item.origin.import_id} mono />
-              <Meta label="原件 SHA-256" value={item.origin.original_sha256} mono />
+              {item.origin.sources ? (
+                <>
+                  <Meta label="合并 SHA-256" value={item.origin.original_sha256} mono />
+                  {item.origin.sources.map((source) => (
+                    <Meta
+                      key={source.version_id}
+                      label={`来源分场「${source.label}」`}
+                      value={`${source.filename ?? '粘贴纪要'} · ${source.version_id} · SHA-256 ${source.sha256}`}
+                      mono
+                    />
+                  ))}
+                </>
+              ) : (
+                <>
+                  <Meta label="来源版本" value={item.origin.import_id} mono />
+                  <Meta label="原件 SHA-256" value={item.origin.original_sha256} mono />
+                </>
+              )}
               <Meta label="处理策略" value={item.origin.processing_policy} mono />
             </>
           )}

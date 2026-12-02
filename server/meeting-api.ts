@@ -22,7 +22,13 @@ function exposeLegacyVersion({
 
 function expose(meeting: Meeting | undefined, includeRequests = true) {
   if (!meeting) return undefined;
-  const { creation: _creation, minute_items: _items, minute_requests, ...publicRecord } = meeting;
+  const {
+    creation: _creation,
+    minute_items: _items,
+    raw_batch_requests: _batches,
+    minute_requests,
+    ...publicRecord
+  } = meeting;
   const visible = visibleMeetingVersions(meeting);
   const hiddenIds = new Set(
     meeting.imports.filter((version) => !visible.includes(version)).map((version) => version.import_id),
@@ -111,6 +117,20 @@ export function registerMeetingRoutes(app: Express, store: MeetingStore, bridge?
     }),
   );
   if (bridge) {
+    app.post(
+      '/api/meetings/:id/raw/register',
+      wrap(async (req, res) => {
+        const { meeting, mode, results } = await bridge.registerBatch(req.params.id, req.body);
+        res.json({ meeting: expose(meeting, false), mode, results });
+      }),
+    );
+    app.post(
+      '/api/meetings/:id/raw-links/:requestId/retry',
+      wrap(async (req, res) => {
+        const result = await bridge.retry(req.params.id, req.params.requestId, req.body);
+        res.json({ ...expose(result.meeting, false), raw_id: result.rawId, reused: result.reused });
+      }),
+    );
     app.post(
       '/api/meetings/:id/raw-links',
       wrap(async (req, res) => {
@@ -250,12 +270,24 @@ function minutesRoute(store: MeetingStore) {
 
 function presentMinuteItems(meeting: Meeting, includeContent: boolean) {
   const record = withMeetingMinuteItems(meeting);
-  const links = new Map(
-    record.raw_links.filter((link) => link.status === 'linked').map((link) => [link.import_id, link]),
-  );
+  const links = new Map<string, { raw_id: string; registered_at: string | null; mode: 'merged' | 'separate' }[]>();
+  for (const link of record.raw_links) {
+    if (link.status !== 'linked') continue;
+    const modes = {
+      raw_id: link.raw_id,
+      registered_at: link.registered_at ?? null,
+      mode: link.sources ? ('merged' as const) : ('separate' as const),
+    };
+    for (const id of link.sources?.map((source) => source.version_id) ?? [link.import_id]) {
+      const matches = links.get(id) ?? [];
+      matches.push(modes);
+      links.set(id, matches);
+    }
+  }
   const versionsByItem = new Map<string, ReturnType<typeof presentVersion>[]>();
   function presentVersion(version: MeetingMinuteVersion) {
-    const raw = links.get(version.import_id);
+    const registrations = links.get(version.import_id) ?? [];
+    const raw = registrations[0];
     return {
       version_id: version.import_id,
       version_no: version.version_no!,
@@ -269,6 +301,7 @@ function presentMinuteItems(meeting: Meeting, includeContent: boolean) {
       raw_registered: !!raw,
       raw_record_id: raw?.raw_id ?? null,
       raw_registered_at: raw?.registered_at ?? null,
+      raw_registrations: registrations,
       created_at: version.imported_at,
       ...(includeContent ? { content_text: version.imported_minutes, editable_minutes: version.editable_minutes } : {}),
     };

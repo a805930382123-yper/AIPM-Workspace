@@ -28,6 +28,7 @@ import {
 } from './meeting-minutes.ts';
 import {
   beginMeetingRawRegistration,
+  beginMeetingRawBatch,
   settleMeetingRawRegistration,
   unlinkMeetingRaw,
   markMeetingRawDeleted,
@@ -169,6 +170,9 @@ export class MeetingStore {
     value: unknown,
   ): Promise<{ meeting: Meeting; link: MeetingRawLink; imported: MeetingMinuteVersion; reused: boolean }> {
     return this.serialized(() => beginMeetingRawRegistration(this.paths, id, value));
+  }
+  async beginRawBatch(id: unknown, value: unknown) {
+    return this.serialized(() => beginMeetingRawBatch(this.paths, id, value));
   }
   async settleRawRegistration(
     id: unknown,

@@ -42,6 +42,14 @@ export type MeetingMinuteItem = {
 };
 export type MinuteRequest = { requestId: string; inputSha256: string; importId: string; deleted: boolean };
 export type MeetingRawLinkError = { code: string; at: string };
+export type MeetingRawTarget = { item_id: string; version_id: string };
+export type MeetingRawSource = MeetingRawTarget & {
+  label: string;
+  filename: string | null;
+  sha256: string;
+  original_sha256: string;
+};
+export type MeetingRawBatch = { request_id: string; fingerprint: string; link_ids: string[] };
 export type MeetingRawLink = {
   request_id: string;
   import_id: string;
@@ -51,6 +59,7 @@ export type MeetingRawLink = {
   status: 'pending' | 'linked' | 'failed' | 'unlinked' | 'raw_deleted';
   request_fingerprint: string;
   request_fingerprint_version?: 2;
+  sources?: MeetingRawSource[];
   raw_title: string;
   source_name: string;
   tags: string[];
@@ -84,12 +93,20 @@ export type Meeting = {
   active_import_id: string | null;
   minute_requests: MinuteRequest[];
   raw_links: MeetingRawLink[];
+  raw_batch_requests?: MeetingRawBatch[];
   raw_source_id: string | null;
   creation: { requestId: string; inputSha256: string };
 };
 export type MeetingSummary = Omit<
   Meeting,
-  'imports' | 'minute_items' | 'active_import_id' | 'minute_requests' | 'raw_links' | 'raw_source_id' | 'creation'
+  | 'imports'
+  | 'minute_items'
+  | 'active_import_id'
+  | 'minute_requests'
+  | 'raw_links'
+  | 'raw_batch_requests'
+  | 'raw_source_id'
+  | 'creation'
 >;
 
 export const DEFAULT_MEETING_TYPES = [

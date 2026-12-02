@@ -5,6 +5,7 @@ import {
   hasControlChar,
   MAX_MINUTE_BYTES,
   MAX_MINUTE_CHARS,
+  meetingRawSourceId,
   minuteDigest,
   validUnicodeText,
   visibleMeetingVersions,
@@ -438,8 +439,7 @@ export async function changeMeetingMinuteItems(
   const next = { ...current, minute_items, imports, revision: current.revision + 1, updated_at: now };
   const activeId = visibleMeetingVersions(next).at(-1)?.import_id ?? null;
   next.active_import_id = activeId;
-  next.raw_source_id =
-    current.raw_links.find((link) => link.status === 'linked' && link.import_id === activeId)?.raw_id ?? null;
+  next.raw_source_id = meetingRawSourceId(current.raw_links, activeId);
   await saveMeetingRecord(paths, next);
   return next;
 }

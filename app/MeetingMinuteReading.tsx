@@ -1,5 +1,6 @@
 import ReactMarkdown from 'react-markdown';
 import type { MeetingMinuteItem } from './api';
+import { mergeMinuteSections, minuteSectionTitle } from '../services/meeting/minute-heading';
 
 function safeMarkdownHref(value?: string) {
   if (!value || /[\u0000-\u001f\u007f]/.test(value)) return undefined;
@@ -36,11 +37,6 @@ export function MinuteMarkdown({ text }: { text: string }) {
   );
 }
 
-function sectionTitle(item: MeetingMinuteItem, index: number) {
-  const filename = item.current_version.filename;
-  return `${String(index + 1).padStart(2, '0')} / ${item.label}${filename ? ` · ${filename}` : ''}`;
-}
-
 export function MergedMinuteReading({
   items,
   onCopy,
@@ -58,9 +54,13 @@ export function MergedMinuteReading({
           className="secondary-button"
           onClick={() =>
             void onCopy(
-              items
-                .map((entry, index) => `## ${sectionTitle(entry, index)}\n\n${entry.current_version.editable_minutes}`)
-                .join('\n\n'),
+              mergeMinuteSections(
+                items.map((entry) => ({
+                  label: entry.label,
+                  filename: entry.current_version.filename,
+                  text: entry.current_version.editable_minutes,
+                })),
+              ),
             )
           }
         >
@@ -85,7 +85,7 @@ export function MergedMinuteReading({
       {items.map((entry, index) => (
         <section className="meeting-minute-merged-section" id={`minute-section-${entry.item_id}`} key={entry.item_id}>
           <header>
-            <h4>{sectionTitle(entry, index)}</h4>
+            <h4>{minuteSectionTitle(entry.label, entry.current_version.filename, index)}</h4>
             <button className="text-button" onClick={() => onSelect(entry.item_id)}>
               单独查看此份
             </button>

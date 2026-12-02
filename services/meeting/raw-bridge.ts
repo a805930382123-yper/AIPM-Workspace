@@ -1,82 +1,102 @@
 import { randomUUID } from 'node:crypto';
-import type { Meeting, MeetingMinuteVersion, MeetingRawLink } from './types.ts';
+import type { Meeting, MeetingRawLink, MeetingRawTarget } from './types.ts';
 import { MeetingStore } from './store.ts';
 import { MeetingError } from './errors.ts';
-import type { MeetingRawRegistration, RawStore } from '../raw/store.ts';
+import { capabilities, requireUuid } from './policy.ts';
+import { digest, exactKeys } from './meeting-validators.ts';
+import type { RawMeetingOrigin, RawRecord, RawStore } from '../raw/store.ts';
 
-/** Owns the two-file pending -> Raw -> linked handoff. The UI never supplies a Raw ID. */
+type RawBatchResult = MeetingRawTarget & {
+  request_id: string;
+  status: 'registered' | 'skipped_duplicate' | 'failed';
+  raw_record_id?: string;
+  code?: string;
+  message?: string;
+};
+
+/** Owns the pending -> fixed-ID Raw -> linked handoff for both registration entry points. */
 export class MeetingRawBridge {
   constructor(
     private readonly meetings: MeetingStore,
     private readonly raws: RawStore,
   ) {}
 
-  async register(
-    meetingId: unknown,
-    value: unknown,
-  ): Promise<{ meeting: Meeting; link: MeetingRawLink; rawId: string; reused: boolean }> {
+  async register(meetingId: unknown, value: unknown) {
     const begun = await this.meetings.beginRawRegistration(meetingId, value);
     if (begun.link.status === 'linked') {
-      let raw: Awaited<ReturnType<RawStore['get']>>;
-      try {
-        raw = await this.raws.get(begun.link.raw_id);
-      } catch {
-        throw new MeetingError('RAW_LINK_INTEGRITY_ERROR', '已关联 Raw 缺失或损坏，未复用该登记结果。', 409);
-      }
-      const origin = raw?.origin;
-      const valid = Boolean(
-        raw &&
-        origin &&
-        raw.id === begun.link.raw_id &&
-        raw.sourceType === 'meeting' &&
-        raw.title === begun.link.raw_title &&
-        raw.sourceName === begun.link.source_name &&
-        JSON.stringify(raw.tags ?? []) === JSON.stringify(begun.link.tags) &&
-        raw.body === begun.imported.imported_minutes &&
-        raw.bodySha256 === begun.link.original_sha256 &&
-        origin.kind === 'meeting' &&
-        origin.meeting_id === begun.meeting.meeting_id &&
-        origin.import_id === begun.link.import_id &&
-        origin.original_sha256 === begun.link.original_sha256 &&
-        origin.registered_confidentiality === begun.meeting.confidentiality &&
-        origin.processing_policy === 'meeting_local_only',
-      );
-      if (!valid)
-        throw new MeetingError('RAW_LINK_INTEGRITY_ERROR', '已关联 Raw 与会议来源记录不一致，未复用该登记结果。', 409);
+      await this.readLinked(begun.meeting, begun.link);
       return { meeting: begun.meeting, link: begun.link, rawId: begun.link.raw_id, reused: true };
     }
-    const settled = await this.meetings.settleRawRegistration(
-      meetingId,
-      begun.link.request_id,
-      async ({ meeting, link, imported }) => {
-        const allowedNow =
-          meeting.storage_mode === 'local_archive' &&
-          (meeting.confidentiality === 'Public' || meeting.confidentiality === 'Internal') &&
-          meeting.raw_transfer_authorized;
-        if (!allowedNow)
-          throw new MeetingError('RAW_REGISTRATION_NOT_AUTHORIZED', 'Raw登记发起后策略已变化，已停止补写。', 403);
-        const existing = await this.raws.get(link.raw_id);
-        const input = this.registrationInput(meeting, link, imported);
-        if (existing) {
-          const result = await this.raws.createMeetingRegistration({ ...input, id: link.raw_id });
-          return { record: result.record, created: result.created };
+    return this.finish(meetingId, begun.link.request_id);
+  }
+
+  async registerBatch(meetingId: unknown, value: unknown) {
+    const { meeting, mode, targets, links } = await this.meetings.beginRawBatch(meetingId, value);
+    const outcomes = new Map<string, Omit<RawBatchResult, 'item_id' | 'version_id'>>();
+    const results: RawBatchResult[] = [];
+    for (const [index, target] of targets.entries()) {
+      const link = links[mode === 'merged' ? 0 : index];
+      let outcome = outcomes.get(link.request_id);
+      if (!outcome) {
+        try {
+          if (link.status === 'linked') {
+            await this.readLinked(meeting, link);
+            outcome = {
+              request_id: link.request_id,
+              status: 'skipped_duplicate',
+              raw_record_id: link.raw_id,
+              message: '该版本已有相同登记。',
+            };
+          } else {
+            const result = await this.finish(meetingId, link.request_id);
+            outcome = { request_id: link.request_id, status: 'registered', raw_record_id: result.rawId };
+          }
+        } catch (error) {
+          outcome = {
+            request_id: link.request_id,
+            status: 'failed',
+            code: (error as { code?: string })?.code ?? 'RAW_REGISTRATION_FAILED',
+            message: error instanceof MeetingError ? error.message : '本机 Raw 保存失败，可以使用同一请求重试。',
+          };
         }
-        return await this.raws.createMeetingRegistration({ ...input, id: link.raw_id });
-      },
-    );
-    return { meeting: settled.meeting, link: settled.link, rawId: settled.raw.id, reused: !settled.created };
+        outcomes.set(link.request_id, outcome);
+      }
+      results.push({ ...target, ...outcome });
+    }
+    const latest = await this.meetings.get(meetingId);
+    if (!latest) throw new MeetingError('NOT_FOUND', '没有找到这条会议记录。', 404);
+    return { meeting: latest, mode, results };
+  }
+
+  async retry(meetingId: unknown, requestValue: unknown, value: unknown) {
+    const requestId = requireUuid(requestValue, 'request_id');
+    if (
+      !value ||
+      typeof value !== 'object' ||
+      !exactKeys(value as Record<string, unknown>, ['confirm']) ||
+      (value as { confirm?: unknown }).confirm !== true
+    )
+      throw new MeetingError('CONFIRMATION_REQUIRED', '重新登记 Raw 前必须明确确认。', 403);
+    const meeting = await this.meetings.get(meetingId);
+    const link = meeting?.raw_links.find((entry) => entry.request_id === requestId);
+    if (!meeting || !link) throw new MeetingError('NOT_FOUND', '没有找到 Raw 登记请求。', 404);
+    if (!capabilities(meeting).canRegisterRaw)
+      throw new MeetingError('RAW_NOT_AUTHORIZED', '当前会议策略不允许恢复该 Raw 登记。', 403);
+    if (link.status === 'linked') {
+      await this.readLinked(meeting, link);
+      return { meeting, link, rawId: link.raw_id, reused: true };
+    }
+    return this.finish(meetingId, requestId);
   }
 
   async unlink(meetingId: unknown, rawId: unknown, value: unknown): Promise<Meeting> {
-    return await this.meetings.unlinkRaw(meetingId, rawId, value);
+    return this.meetings.unlinkRaw(meetingId, rawId, value);
   }
 
-  /** Used by the existing Raw deletion route after all Wiki/task protections have passed. */
   async deleteRaw(rawId: unknown): Promise<void> {
     await this.meetings.markRawDeleted(rawId);
   }
 
-  /** Startup recovery only resumes a durable pending request; failed requests remain explicit retries. */
   async reconcile(): Promise<{ resumed: string[]; deleted: string[]; failed: string[] }> {
     const resumed: string[] = [];
     const deleted: string[] = [];
@@ -90,23 +110,7 @@ export class MeetingRawBridge {
         }
         if (link.status !== 'pending') continue;
         try {
-          const settled = await this.meetings.settleRawRegistration(
-            meeting.meeting_id,
-            link.request_id,
-            async ({ meeting: current, link: pending, imported }) => {
-              const allowedNow =
-                current.storage_mode === 'local_archive' &&
-                (current.confidentiality === 'Public' || current.confidentiality === 'Internal') &&
-                current.raw_transfer_authorized;
-              if (!allowedNow)
-                throw new MeetingError('RAW_REGISTRATION_NOT_AUTHORIZED', 'Raw登记发起后策略已变化，已停止补写。', 403);
-              const existing = await this.raws.get(pending.raw_id);
-              const input = this.registrationInput(current, pending, imported);
-              if (existing) return await this.raws.createMeetingRegistration({ ...input, id: pending.raw_id });
-              return await this.raws.createMeetingRegistration({ ...input, id: pending.raw_id });
-            },
-          );
-          resumed.push(settled.raw.id);
+          resumed.push((await this.finish(meeting.meeting_id, link.request_id)).rawId);
         } catch {
           failed.push(link.raw_id);
         }
@@ -115,26 +119,57 @@ export class MeetingRawBridge {
     return { resumed, deleted, failed };
   }
 
-  private registrationInput(
-    meeting: Meeting,
-    link: MeetingRawLink,
-    imported: MeetingMinuteVersion,
-  ): MeetingRawRegistration {
-    return {
-      title: link.raw_title,
-      sourceName: link.source_name,
-      tags: [...link.tags],
-      id: link.raw_id,
-      body: imported.imported_minutes,
-      importedAt: link.created_at,
-      origin: {
-        kind: 'meeting',
-        meeting_id: meeting.meeting_id,
-        import_id: imported.import_id,
-        original_sha256: imported.original_sha256,
-        registered_confidentiality: meeting.confidentiality,
-        processing_policy: 'meeting_local_only',
+  private async finish(meetingId: unknown, requestId: string) {
+    const settled = await this.meetings.settleRawRegistration(
+      meetingId,
+      requestId,
+      async ({ meeting, link, imported }) => {
+        if (!capabilities(meeting).canRegisterRaw)
+          throw new MeetingError('RAW_REGISTRATION_NOT_AUTHORIZED', 'Raw 登记发起后策略已变化，已停止补写。', 403);
+        if (link.status === 'linked') return { record: await this.readLinked(meeting, link), created: false };
+        return this.raws.createMeetingRegistration({
+          title: link.raw_title,
+          sourceName: link.source_name,
+          tags: [...link.tags],
+          id: link.raw_id,
+          body: imported.imported_minutes,
+          importedAt: link.created_at,
+          origin: this.origin(meeting, link),
+        });
       },
+    );
+    return { meeting: settled.meeting, link: settled.link, rawId: settled.raw.id, reused: !settled.created };
+  }
+
+  private async readLinked(meeting: Meeting, link: MeetingRawLink): Promise<RawRecord> {
+    const raw = await this.raws.get(link.raw_id).catch(() => undefined);
+    if (
+      !raw ||
+      raw.id !== link.raw_id ||
+      raw.sourceType !== 'meeting' ||
+      raw.title !== link.raw_title ||
+      raw.sourceName !== link.source_name ||
+      digest(raw.tags ?? []) !== digest(link.tags) ||
+      raw.bodySha256 !== link.original_sha256 ||
+      digest(raw.origin) !== digest(this.origin(meeting, link))
+    )
+      throw new MeetingError(
+        'RAW_LINK_INTEGRITY_ERROR',
+        '已关联 Raw 缺失或与会议来源记录不一致，未复用该登记结果。',
+        409,
+      );
+    return raw;
+  }
+
+  private origin(meeting: Meeting, link: MeetingRawLink): RawMeetingOrigin {
+    return {
+      kind: 'meeting',
+      meeting_id: meeting.meeting_id,
+      import_id: link.import_id,
+      original_sha256: link.original_sha256,
+      registered_confidentiality: meeting.confidentiality,
+      processing_policy: 'meeting_local_only',
+      ...(link.sources ? { sources: link.sources } : {}),
     };
   }
 }

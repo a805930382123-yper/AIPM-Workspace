@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { JSDOM } from 'jsdom';
 import type { Meeting, MeetingRawLink } from '../app/api';
+import { singleMeetingMinutesView } from './support/meeting-minutes-fixture';
 
 const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
   url: 'http://localhost/',
@@ -97,9 +98,14 @@ async function click(target: HTMLElement) {
 test('successful Meeting Raw registration refreshes the shared Raw cache and linked Raw can be opened by ID', async () => {
   let refreshCount = 0;
   const opened: string[] = [];
-  (globalThis as { fetch?: unknown }).fetch = async (_input: unknown, init: RequestInit = {}) => {
+  (globalThis as { fetch?: unknown }).fetch = async (input: unknown, init: RequestInit = {}) => {
+    if (String(input).endsWith('/minutes?include_content=false')) return reply(singleMeetingMinutesView(meeting));
     assert.equal(init.method, 'POST');
-    return reply({ ...meeting, revision: 8, raw_links: [linked], raw_source_id: rawId, raw_id: rawId, reused: false });
+    return reply({
+      meeting: { ...meeting, revision: 8, raw_links: [linked], raw_source_id: rawId },
+      mode: 'separate',
+      results: [{ item_id: 'original-item', version_id: importId, status: 'registered', raw_record_id: rawId }],
+    });
   };
   const root = createRoot(window.document.getElementById('root')!);
   try {
@@ -123,7 +129,7 @@ test('successful Meeting Raw registration refreshes the shared Raw cache and lin
       confirm.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
       await tick();
     });
-    await click(button('登记 Raw')!);
+    await click(button('登记所选 1 份到本机 Raw')!);
     await act(async () => {
       await tick();
       await tick();
@@ -153,8 +159,10 @@ test('successful Meeting Raw registration refreshes the shared Raw cache and lin
 
 test('failed Meeting Raw registration does not refresh the shared Raw cache', async () => {
   let refreshCount = 0;
-  (globalThis as { fetch?: unknown }).fetch = async () =>
-    reply({ error: { code: 'STORAGE_ERROR', message: 'write failed' } }, 500);
+  (globalThis as { fetch?: unknown }).fetch = async (input: unknown) =>
+    String(input).endsWith('/minutes?include_content=false')
+      ? reply(singleMeetingMinutesView(meeting))
+      : reply({ error: { code: 'STORAGE_ERROR', message: 'write failed' } }, 500);
   const root = createRoot(window.document.getElementById('root')!);
   try {
     await act(async () => {
@@ -176,7 +184,7 @@ test('failed Meeting Raw registration does not refresh the shared Raw cache', as
       confirm.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
       await tick();
     });
-    await click(button('登记 Raw')!);
+    await click(button('登记所选 1 份到本机 Raw')!);
     await act(async () => {
       await tick();
       await tick();

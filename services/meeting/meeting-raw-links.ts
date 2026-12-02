@@ -1,5 +1,13 @@
-import { randomUUID } from 'node:crypto';
-import { cleanClone, exactKeys, linkFingerprint, visibleMeetingVersions } from './meeting-validators.ts';
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  cleanClone,
+  digest,
+  exactKeys,
+  linkFingerprint,
+  meetingRawSourceId,
+  rawLinkHasVersion,
+  visibleMeetingVersions,
+} from './meeting-validators.ts';
 import {
   readMeetingRecord,
   readAllMeetingRecords,
@@ -7,8 +15,9 @@ import {
   type MeetingStorePaths,
 } from './meeting-catalog.ts';
 import { MeetingError } from './errors.ts';
-import { requireUuid } from './policy.ts';
-import type { Meeting, MeetingRawLink, MeetingMinuteVersion } from './types.ts';
+import { capabilities, requireUuid } from './policy.ts';
+import { mergeMinuteSections } from './minute-heading.ts';
+import type { Meeting, MeetingRawLink, MeetingMinuteVersion, MeetingRawSource, MeetingRawTarget } from './types.ts';
 import type { RawRecord } from '../raw/store.ts';
 
 export async function beginMeetingRawRegistration(
@@ -72,7 +81,9 @@ export async function beginMeetingRawRegistration(
   if (!allowed) throw new MeetingError('RAW_NOT_AUTHORIZED', '当前会议策略不允许登记Raw。', 403);
   const imported = visibleMeetingVersions(current).find((item) => item.import_id === importId);
   if (!imported) throw new MeetingError('NOT_FOUND', '没有找到选定的纪要原件版本。', 404);
-  if (current.raw_links.some((item) => item.import_id === importId && ['pending', 'linked'].includes(item.status)))
+  if (
+    current.raw_links.some((item) => rawLinkHasVersion(item, importId) && ['pending', 'linked'].includes(item.status))
+  )
     throw new MeetingError('RAW_IMPORT_ALREADY_REGISTERED', '该纪要原件已有登记请求或有效Raw。', 409);
   const now = new Date().toISOString();
   const link: MeetingRawLink = {
@@ -98,6 +109,182 @@ export async function beginMeetingRawRegistration(
   return { meeting: cleanClone(next), link: cleanClone(link), imported: cleanClone(imported), reused: false };
 }
 
+export async function beginMeetingRawBatch(paths: MeetingStorePaths, id: unknown, value: unknown) {
+  const body = value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  const allowed = ['baseRevision', 'requestId', 'confirm', 'mode', 'targets', 'force_reregister'];
+  if (Object.keys(body).some((key) => !allowed.includes(key)))
+    throw new MeetingError('INVALID_BODY', 'Raw 批量登记请求包含未知字段。');
+  if (body.confirm !== true) throw new MeetingError('CONFIRMATION_REQUIRED', '登记 Raw 前必须明确确认。', 403);
+  const requestId = requireUuid(body.requestId, 'requestId');
+  const mode = body.mode ?? 'separate';
+  if (mode !== 'separate' && mode !== 'merged') throw new MeetingError('INVALID_RAW_MODE', '请选择登记方式。');
+  const force = body.force_reregister ?? false;
+  if (typeof force !== 'boolean') throw new MeetingError('INVALID_BODY', 'force_reregister 必须为布尔值。');
+  if (!Array.isArray(body.targets) || body.targets.length < (mode === 'merged' ? 2 : 1) || body.targets.length > 1000)
+    throw new MeetingError('INVALID_RAW_TARGETS', '请选择要登记的分场，合并时至少选择两份。');
+  const targets: MeetingRawTarget[] = body.targets.map((entry: unknown) => {
+    if (
+      !entry ||
+      typeof entry !== 'object' ||
+      Array.isArray(entry) ||
+      !exactKeys(entry as Record<string, unknown>, ['item_id', 'version_id'])
+    )
+      throw new MeetingError('INVALID_RAW_TARGETS', '每个登记目标必须包含分场和纪要版本 ID。');
+    const target = entry as MeetingRawTarget;
+    return {
+      item_id: requireUuid(target.item_id, 'item_id'),
+      version_id: requireUuid(target.version_id, 'version_id'),
+    };
+  });
+  if (
+    new Set(targets.map((target) => target.item_id)).size !== targets.length ||
+    new Set(targets.map((target) => target.version_id)).size !== targets.length
+  )
+    throw new MeetingError('INVALID_RAW_TARGETS', '每份分场只能选择一个版本。');
+  targets.sort((a, b) => a.item_id.localeCompare(b.item_id));
+  if (!Number.isSafeInteger(body.baseRevision) || (body.baseRevision as number) < 1)
+    throw new MeetingError('INVALID_REVISION', 'baseRevision 必须是大于 0 的整数。');
+  const current = await readMeetingRecord(paths, id);
+  if (!current) throw new MeetingError('NOT_FOUND', '没有找到这条会议记录。', 404);
+  if (!capabilities(current).canRegisterRaw)
+    throw new MeetingError('RAW_NOT_AUTHORIZED', '当前会议策略不允许登记 Raw。', 403);
+  const fingerprint = digest({ mode, targets, force });
+  const previous = current.raw_batch_requests?.find((entry) => entry.request_id === requestId);
+  if (previous) {
+    if (previous.fingerprint !== fingerprint)
+      throw new MeetingError('IDEMPOTENCY_CONFLICT', 'requestId 已用于不同的 Raw 登记请求。', 409);
+    return {
+      meeting: current,
+      mode,
+      targets,
+      links: previous.link_ids.map((linkId) => current.raw_links.find((link) => link.request_id === linkId)!),
+    };
+  }
+  if (body.baseRevision !== current.revision)
+    throw new MeetingError('REVISION_CONFLICT', '会议记录已有更新，请刷新后重新确认登记。', 409, {
+      currentRevision: current.revision,
+    });
+
+  const versions = new Map(visibleMeetingVersions(current).map((version) => [version.import_id, version]));
+  const items = new Map(current.minute_items?.filter((item) => !item.is_deleted).map((item) => [item.item_id, item]));
+  const ordered = targets.map((target) => {
+    const item = items.get(target.item_id);
+    const version = versions.get(target.version_id);
+    if (!item || !version || version.item_id !== item.item_id)
+      throw new MeetingError('INVALID_RAW_TARGET', '所选纪要版本不存在或不属于该分场。', 404, target);
+    return { item, version, target };
+  });
+  const batches = current.raw_batch_requests ?? [];
+  if (batches.length >= 1000) throw new MeetingError('RAW_REGISTRATION_LIMIT', 'Raw 批量登记请求已达上限。', 413);
+  const now = new Date().toISOString();
+  const newLinks: MeetingRawLink[] = [];
+  const reserve = (importId: string, sha: string, sources?: MeetingRawSource[]): MeetingRawLink => {
+    const matches = current.raw_links.filter((link) => {
+      if (!['pending', 'failed', 'linked'].includes(link.status)) return false;
+      if (sources)
+        return (
+          link.original_sha256 === sha &&
+          link.sources?.length === sources.length &&
+          link.sources.every((source, index) => source.version_id === sources[index].version_id)
+        );
+      if (link.sources)
+        return (
+          !force &&
+          link.status === 'linked' &&
+          link.sources.some((source) => source.version_id === importId && source.original_sha256 === sha)
+        );
+      return link.import_id === importId && link.original_sha256 === sha;
+    });
+    const duplicate = !force && matches.find((link) => link.status === 'linked');
+    const unfinished = matches.find((link) => link.status === 'pending' || link.status === 'failed');
+    if (duplicate || unfinished) return duplicate || unfinished!;
+    const link: MeetingRawLink = {
+      request_id: randomUUID(),
+      import_id: importId,
+      raw_id: randomUUID(),
+      original_sha256: sha,
+      created_at: now,
+      status: 'pending',
+      request_fingerprint: sources
+        ? fingerprint
+        : linkFingerprint({
+            baseRevision: current.revision,
+            import_id: importId,
+            confirm: true,
+          }),
+      request_fingerprint_version: 2,
+      raw_title: sources ? `${current.title.slice(0, 195)} 合并纪要` : `${current.title.slice(0, 195)} 原始纪要`,
+      source_name: current.title,
+      tags: [...current.tags],
+      ...(sources ? { sources } : {}),
+    };
+    newLinks.push(link);
+    return link;
+  };
+
+  let links: MeetingRawLink[];
+  if (mode === 'merged') {
+    ordered.sort((a, b) => a.item.sort_order - b.item.sort_order);
+    const sources = ordered.map(({ item, version, target }) => ({
+      ...target,
+      label: item.label,
+      filename: version.original_filename,
+      sha256: version.file_sha256 ?? version.original_sha256,
+      original_sha256: version.original_sha256,
+    }));
+    const merged = mergeMinuteSections(
+      sources.map((source, index) => ({
+        ...source,
+        text: ordered[index].version.imported_minutes,
+      })),
+    );
+    links = [reserve(sources[0].version_id, createHash('sha256').update(merged, 'utf8').digest('hex'), sources)];
+  } else {
+    links = ordered.map(({ version }) => reserve(version.import_id, version.original_sha256));
+  }
+  if (current.raw_links.length + newLinks.length > 1000)
+    throw new MeetingError('RAW_REGISTRATION_LIMIT', '会议 Raw 登记记录已达上限。', 413);
+  const next: Meeting = {
+    ...current,
+    raw_links: [...current.raw_links, ...newLinks],
+    raw_batch_requests: [
+      ...batches,
+      { request_id: requestId, fingerprint, link_ids: links.map((link) => link.request_id) },
+    ],
+    revision: current.revision + 1,
+    updated_at: now,
+  };
+  await saveMeetingRecord(paths, next);
+  return { meeting: next, mode, targets, links };
+}
+
+function receiptVersion(current: Meeting, link: MeetingRawLink): MeetingMinuteVersion {
+  const versions = new Map(visibleMeetingVersions(current).map((version) => [version.import_id, version]));
+  const first = versions.get(link.import_id);
+  if (!first) {
+    if (current.imports.some((version) => version.import_id === link.import_id))
+      throw new MeetingError('NOT_FOUND', '没有找到选定的纪要原件版本。', 404);
+    throw new MeetingError('CORRUPT_MEETING', 'Raw 登记请求引用的纪要版本缺失。', 409);
+  }
+  if (!link.sources) return first;
+  const text = mergeMinuteSections(
+    link.sources.map((source) => {
+      const version = versions.get(source.version_id);
+      if (!version) throw new MeetingError('NOT_FOUND', '合并登记有来源分场已删除。', 404);
+      if (
+        version.original_sha256 !== source.original_sha256 ||
+        (version.file_sha256 ?? version.original_sha256) !== source.sha256 ||
+        version.original_filename !== source.filename
+      )
+        throw new MeetingError('CORRUPT_MEETING', '合并登记来源与纪要原件摘要不一致。', 409);
+      return { ...source, text: version.imported_minutes };
+    }),
+  );
+  const sha = createHash('sha256').update(text, 'utf8').digest('hex');
+  if (sha !== link.original_sha256) throw new MeetingError('CORRUPT_MEETING', '合并登记正文摘要不一致。', 409);
+  return { ...first, original_filename: null, imported_minutes: text, original_sha256: sha };
+}
+
 export async function settleMeetingRawRegistration(
   paths: MeetingStorePaths,
   id: unknown,
@@ -115,24 +302,15 @@ export async function settleMeetingRawRegistration(
   const index = current.raw_links.findIndex((item) => item.request_id === request);
   if (index < 0) throw new MeetingError('NOT_FOUND', '没有找到Raw登记请求。', 404);
   const link = current.raw_links[index]!;
-  if (
-    current.minute_items?.some(
-      (item) =>
-        item.is_deleted &&
-        current.imports.some((version) => version.item_id === item.item_id && version.import_id === link.import_id),
-    )
-  )
-    throw new MeetingError('NOT_FOUND', '没有找到选定的纪要原件版本。', 404);
   if (link.status === 'linked') {
-    const imported = current.imports.find((item) => item.import_id === link.import_id);
-    if (!imported) throw new MeetingError('CORRUPT_MEETING', '已关联Raw的纪要原件版本缺失。', 409);
+    const imported = receiptVersion(current, link);
     const result = await writeRaw({ meeting: current, link, imported });
     return { meeting: cleanClone(current), link: cleanClone(link), raw: result.record, created: result.created };
   }
   if (link.status !== 'pending' && link.status !== 'failed')
     throw new MeetingError('RAW_LINK_NOT_ACTIVE', '该Raw登记请求已结束。', 409, { status: link.status });
-  const imported = current.imports.find((item) => item.import_id === link.import_id);
-  if (!imported || imported.original_sha256 !== link.original_sha256)
+  const imported = receiptVersion(current, link);
+  if (imported.original_sha256 !== link.original_sha256)
     throw new MeetingError('CORRUPT_MEETING', 'Raw登记请求与纪要原件摘要不一致。', 409);
   let created: boolean;
   let raw: RawRecord;
@@ -157,7 +335,8 @@ export async function settleMeetingRawRegistration(
     raw.origin?.meeting_id !== current.meeting_id ||
     raw.origin?.import_id !== imported.import_id ||
     raw.body !== imported.imported_minutes ||
-    raw.bodySha256 !== imported.original_sha256
+    raw.bodySha256 !== imported.original_sha256 ||
+    (link.sources && digest(raw.origin?.sources) !== digest(link.sources))
   )
     throw new MeetingError('RAW_INTEGRITY_ERROR', 'Raw写入后校验失败，登记未标记完成。', 409);
   const now = new Date().toISOString();
@@ -167,7 +346,7 @@ export async function settleMeetingRawRegistration(
   const next: Meeting = {
     ...current,
     raw_links: links,
-    raw_source_id: link.import_id === current.active_import_id ? link.raw_id : current.raw_source_id,
+    raw_source_id: meetingRawSourceId(links, current.active_import_id),
     revision: current.revision + 1,
     updated_at: now,
   };
@@ -201,8 +380,7 @@ export async function unlinkMeetingRaw(
   const next: Meeting = {
     ...current,
     raw_links: links,
-    raw_source_id:
-      links.find((item) => item.status === 'linked' && item.import_id === current.active_import_id)?.raw_id ?? null,
+    raw_source_id: meetingRawSourceId(links, current.active_import_id),
     revision: current.revision + 1,
     updated_at: now,
   };
@@ -227,8 +405,7 @@ export async function markMeetingRawDeleted(paths: MeetingStorePaths, rawIdValue
     const next: Meeting = {
       ...current,
       raw_links: links,
-      raw_source_id:
-        links.find((item) => item.status === 'linked' && item.import_id === current.active_import_id)?.raw_id ?? null,
+      raw_source_id: meetingRawSourceId(links, current.active_import_id),
       revision: current.revision + 1,
       updated_at: new Date().toISOString(),
     };

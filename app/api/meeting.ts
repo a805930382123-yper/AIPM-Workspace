@@ -1,4 +1,8 @@
+import type { MeetingRawSource, MeetingRawTarget } from '../../services/meeting/types';
+
+export type { MeetingRawSource, MeetingRawTarget } from '../../services/meeting/types';
 export type MeetingConfidentiality = 'Public' | 'Internal' | 'Sensitive' | 'Restricted';
+export type MeetingRawMode = 'separate' | 'merged';
 
 export type MeetingCatalogEntry = { id: string; name: string; active: boolean };
 
@@ -38,6 +42,7 @@ export type MeetingRawLink = {
   created_at: string;
   status: 'pending' | 'linked' | 'failed' | 'unlinked' | 'raw_deleted';
   request_fingerprint: string;
+  sources?: MeetingRawSource[];
   raw_title: string;
   source_name: string;
   tags: string[];
@@ -89,6 +94,7 @@ export type MeetingMinuteItemVersion = {
   raw_registered: boolean;
   raw_record_id: string | null;
   raw_registered_at: string | null;
+  raw_registrations?: { raw_id: string; registered_at: string | null; mode: MeetingRawMode }[];
   created_at: string;
   content_text: string;
   editable_minutes: string;
@@ -118,4 +124,16 @@ export type MeetingMinuteUpload = MeetingMinutesView & {
   created_items: MeetingMinuteItem[];
   failed_files: MeetingMinuteUploadFailure[];
   duplicate_files: MeetingMinuteDuplicate[];
+};
+
+export type MeetingRawBatchResult = {
+  meeting: Meeting;
+  mode: MeetingRawMode;
+  results: (MeetingRawTarget & {
+    request_id: string;
+    status: 'registered' | 'skipped_duplicate' | 'failed';
+    raw_record_id?: string;
+    code?: string;
+    message?: string;
+  })[];
 };

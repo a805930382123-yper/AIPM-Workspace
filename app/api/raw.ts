@@ -1,7 +1,7 @@
 import type { RawInput } from '../../services/raw/store';
 import type { MediaArtifact } from '../../services/raw/media-artifact';
 import { api } from './client';
-import type { MeetingConfidentiality } from './meeting';
+import type { MeetingConfidentiality, MeetingRawSource } from './meeting';
 import type { WikiType } from './wiki';
 
 export type SourceType = 'wechat' | 'article' | 'report' | 'company' | 'customer' | 'meeting' | 'note' | 'other';
@@ -13,6 +13,7 @@ export type MeetingRawOrigin = {
   original_sha256: string;
   registered_confidentiality: MeetingConfidentiality;
   processing_policy: 'meeting_local_only';
+  sources?: MeetingRawSource[];
 };
 
 export type PdfTextRange = { page: number; textStart: number | null; textEnd: number | null };

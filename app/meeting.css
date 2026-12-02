@@ -620,6 +620,65 @@
   padding: 0 12px;
   font-size: 12px;
 }
+.meeting-raw-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.meeting-raw-modes legend {
+  margin-bottom: 3px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.meeting-raw-modes small {
+  align-self: center;
+  color: var(--muted);
+}
+.meeting-raw-targets,
+.meeting-raw-outcomes {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.meeting-raw-targets li,
+.meeting-raw-outcomes li {
+  display: grid;
+  grid-template-columns: minmax(90px, 1fr) minmax(0, 2fr) auto auto;
+  align-items: center;
+  gap: 5px 10px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  font-size: 12px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.meeting-raw-targets li select {
+  min-width: 0;
+  max-width: 105px;
+}
+.meeting-raw-outcomes {
+  margin: 9px 0;
+}
+.meeting-raw-outcomes li {
+  grid-template-columns: minmax(90px, 1fr) minmax(0, 3fr);
+}
+@media (max-width: 560px) {
+  .meeting-raw-targets li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .meeting-raw-targets li > span:first-of-type {
+    grid-column: 1;
+    grid-row: 2;
+  }
+}
 .meeting-raw-hint,
 .meeting-raw-empty {
   margin: 0;

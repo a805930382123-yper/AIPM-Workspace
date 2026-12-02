@@ -1,15 +1,43 @@
-import type { RawRecord } from '../raw/store.ts';
-import { CONFIDENTIALITY, type Confidentiality } from './types.ts';
+import type { RawMeetingOrigin, RawRecord } from '../raw/store.ts';
+import { CONFIDENTIALITY, type Confidentiality, type MeetingRawSource } from './types.ts';
 import { UUID_PATTERN } from './policy.ts';
 
-export type RawMeetingOrigin = {
-  kind: 'meeting';
-  meeting_id: string;
-  import_id: string;
-  original_sha256: string;
-  registered_confidentiality: Confidentiality;
-  processing_policy: 'meeting_local_only';
-};
+export type { RawMeetingOrigin } from '../raw/store.ts';
+
+function uuid(value: unknown): value is string {
+  return typeof value === 'string' && UUID_PATTERN.test(value) && value === value.toLowerCase();
+}
+
+function sha256(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+}
+
+export function validMeetingRawSources(value: unknown): value is MeetingRawSource[] {
+  return (
+    Array.isArray(value) &&
+    value.length >= 2 &&
+    value.length <= 1000 &&
+    value.every((entry: unknown) => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false;
+      const source = entry as MeetingRawSource;
+      return (
+        Object.keys(source).length === 6 &&
+        uuid(source.item_id) &&
+        uuid(source.version_id) &&
+        typeof source.label === 'string' &&
+        !!source.label.trim() &&
+        source.label === source.label.trim() &&
+        source.label.length <= 100 &&
+        (source.filename === null ||
+          (typeof source.filename === 'string' && source.filename.length > 0 && source.filename.length <= 255)) &&
+        sha256(source.sha256) &&
+        sha256(source.original_sha256)
+      );
+    }) &&
+    new Set(value.map((source) => source.item_id)).size === value.length &&
+    new Set(value.map((source) => source.version_id)).size === value.length
+  );
+}
 
 export class SourcePolicyError extends Error {
   readonly code = 'MEETING_SOURCE_RESTRICTED';
@@ -27,7 +55,11 @@ function exactOrigin(value: unknown): value is RawMeetingOrigin {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const item = value as Record<string, unknown>;
   return (
-    Object.keys(item).length === 6 &&
+    (item.sources === undefined
+      ? Object.keys(item).length === 6
+      : Object.keys(item).length === 7 &&
+        validMeetingRawSources(item.sources) &&
+        item.sources[0].version_id === item.import_id) &&
     item.kind === 'meeting' &&
     typeof item.meeting_id === 'string' &&
     UUID_PATTERN.test(item.meeting_id) &&
