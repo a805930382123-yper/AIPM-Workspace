@@ -10,6 +10,8 @@ import { isUuid } from '../storage/record-validators.ts';
 import { readJsonRecord, scanJsonRecords, SerialQueue, StorageError, writeJsonAtomic } from '../storage/files.ts';
 import { checksFor } from './checks.ts';
 import type { BlueprintAiReceipt } from './ai-types.ts';
+import type { WeeklyPlanSources } from '../weekly-plans/types.ts';
+import { weeklyBlueprintSummary } from '../weekly-plans/sources.ts';
 import type { Blueprint, BlueprintDetail, BlueprintVerification, SourceDisplay } from './types.ts';
 
 type AiAdoption = { receipt: BlueprintAiReceipt; apply?: (blueprint: Blueprint) => void };
@@ -307,12 +309,15 @@ export class ProductBlueprintStore {
     this.assertSize(b);
     await writeJsonAtomic(this.file(b.id), b);
   }
-  async list() {
-    const scan = await scanJsonRecords(
+  private scanBlueprints() {
+    return scanJsonRecords(
       this.dir,
       (v, file): v is Blueprint => validStored(v, path.basename(file, '.json')),
       this.root,
     );
+  }
+  async list() {
+    const scan = await this.scanBlueprints();
     return {
       items: scan.records
         .map(({ value: b }) => ({
@@ -346,6 +351,60 @@ export class ProductBlueprintStore {
       throw e;
     }
   }
+  private wikiSourceIds(b: Blueprint) {
+    return [...new Set([...b.links.wikiIds, ...b.personas.flatMap((p) => (p.wikiId ? [p.wikiId] : []))])];
+  }
+  private async wikiDisplay(id: string): Promise<SourceDisplay> {
+    const page = await this.wiki.get(id);
+    if (page) {
+      try {
+        await assertWikiSourcesAllowed(this.wiki, this.raws, page);
+        return { id, available: true, title: page.title };
+      } catch (error) {
+        if (!(error instanceof SourcePolicyError) && (error as { code?: string }).code !== 'KNOWLEDGE_SOURCE_MISSING')
+          throw error;
+      }
+    }
+    return { id, available: false };
+  }
+  private async workDisplay(id: string): Promise<SourceDisplay> {
+    try {
+      const item = await this.work.get(id);
+      return { id, available: true, title: item.title };
+    } catch (error) {
+      if (error instanceof StorageError && error.status === 404) return { id, available: false };
+      throw error;
+    }
+  }
+  async weeklySummaries(): Promise<Pick<WeeklyPlanSources, 'blueprints' | 'errors'>> {
+    const scan = await this.scanBlueprints();
+    const errors = scan.issues.map((issue) => {
+      const id = path.basename(issue.file, '.json');
+      return { id: isUuid(id) ? id : 'blueprints', message: '产品来源读取失败，无法全面评估风险。' };
+    });
+    const blueprints: WeeklyPlanSources['blueprints'] = [];
+    const checkedWiki = new Set<string>(),
+      checkedWork = new Set<string>();
+    for (const { value: b } of scan.records.sort((a, b) => b.value.updatedAt.localeCompare(a.value.updatedAt))) {
+      try {
+        // Raw availability only affects evidence display, which weekly plans do not expose.
+        for (const id of this.wikiSourceIds(b))
+          if (!checkedWiki.has(id)) {
+            await this.wikiDisplay(id);
+            checkedWiki.add(id);
+          }
+        for (const id of b.links.workItemIds)
+          if (!checkedWork.has(id)) {
+            await this.workDisplay(id);
+            checkedWork.add(id);
+          }
+        blueprints.push(weeklyBlueprintSummary(b));
+      } catch {
+        errors.push({ id: b.id, message: '产品详情读取失败，无法全面评估风险。' });
+      }
+    }
+    return { blueprints, errors };
+  }
   private async sourceInfo(b: Blueprint) {
     const rawMap = new Map<string, { raw?: RawRecord; restricted: boolean }>();
     for (const id of new Set([...b.links.rawIds, ...b.pains.flatMap((p) => (p.evidence ? [p.evidence.rawId] : []))]))
@@ -355,31 +414,8 @@ export class ProductBlueprintStore {
       available: !!rawMap.get(id)?.raw,
       ...(rawMap.get(id)?.raw ? { title: rawMap.get(id)!.raw!.title } : {}),
     }));
-    const wiki: SourceDisplay[] = [];
-    for (const id of new Set([...b.links.wikiIds, ...b.personas.flatMap((p) => (p.wikiId ? [p.wikiId] : []))])) {
-      const page = await this.wiki.get(id);
-      let allowed = !!page;
-      if (page) {
-        try {
-          await assertWikiSourcesAllowed(this.wiki, this.raws, page);
-        } catch (e) {
-          if (e instanceof SourcePolicyError || (e as { code?: string }).code === 'KNOWLEDGE_SOURCE_MISSING')
-            allowed = false;
-          else throw e;
-        }
-      }
-      wiki.push({ id, available: allowed, ...(allowed ? { title: page!.title } : {}) });
-    }
-    const workItems: SourceDisplay[] = [];
-    for (const id of b.links.workItemIds) {
-      try {
-        const item = await this.work.get(id);
-        workItems.push({ id, available: true, title: item.title });
-      } catch (e) {
-        if (e instanceof StorageError && e.status === 404) workItems.push({ id, available: false });
-        else throw e;
-      }
-    }
+    const wiki = await Promise.all(this.wikiSourceIds(b).map((id) => this.wikiDisplay(id)));
+    const workItems = await Promise.all(b.links.workItemIds.map((id) => this.workDisplay(id)));
     return { rawMap, sources: { raw, wiki, workItems } };
   }
   private async detail(b: Blueprint): Promise<BlueprintDetail> {

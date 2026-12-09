@@ -1,4 +1,4 @@
-import type { Raw, WorkItemKind } from '../api';
+import type { RawListItem, WorkItemKind } from '../api';
 import { WorkItemDetail } from './work-items/WorkItemDetail';
 import { WorkItemForm } from './work-items/WorkItemForm';
 import { useWorkItemsState } from './work-items/useWorkItemsState';
@@ -14,7 +14,7 @@ export function WorkItemsPage({
 }: {
   initialId: string | null;
   initialFocusMaterials?: boolean;
-  raws: Raw[];
+  raws: RawListItem[];
   onOpenRaw: (id: string) => void;
   onChanged: () => void;
 }) {

@@ -232,7 +232,7 @@ test('U1-01 & U1-02: 侧栏图标去重、自动化打开草稿返回自动化�
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async (input: unknown) => {
     const url = String(input);
-    if (url === '/api/raw') return jsonResponse({ items: [raw] });
+    if (url === '/api/raw?summary=true') return jsonResponse({ items: [raw] });
     if (url === `/api/raw/${rawId}`) return jsonResponse(raw);
     if (url === '/api/stats')
       return jsonResponse({
@@ -608,7 +608,7 @@ test('U1-01 返修：真实服务端带 outcomeDigest 草稿进入 RawOutcomeRev
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async (input: unknown) => {
     const url = String(input);
-    if (url === '/api/raw') return jsonResponse({ items: [raw] });
+    if (url === '/api/raw?summary=true') return jsonResponse({ items: [raw] });
     if (url === `/api/raw/${rawId}`) return jsonResponse(raw);
     if (url === '/api/stats')
       return jsonResponse({

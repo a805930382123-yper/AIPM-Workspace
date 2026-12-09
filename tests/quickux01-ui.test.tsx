@@ -453,7 +453,7 @@ test('全局及首页入口、Alt+N 门禁、焦点还原和保存后首页刷�
       items.push(savedRaw);
       return Response.json(savedRaw, { status: 201 });
     }
-    if (url === '/api/raw') return Response.json({ items });
+    if (url === '/api/raw?summary=true') return Response.json({ items });
     if (url === '/api/stats')
       return Response.json({
         rawCount: items.length,

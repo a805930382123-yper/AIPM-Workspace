@@ -1,3 +1,4 @@
+import { equalFields } from '../../equalFields';
 import { useEffect, useState } from 'react';
 import { api, ApiError, dateText } from '../../api/client';
 import {
@@ -32,6 +33,13 @@ const extraTabs = [
   ['verification', '假设验证'],
   ['snapshots', '阶段评审'],
 ] as const;
+const sectionKeys: Record<Section, (keyof Blueprint)[]> = {
+  background: ['title', 'oneLiner', 'status', 'context', 'links'],
+  users: ['personas', 'scenarios', 'pains', 'alternatives'],
+  concept: ['vision', 'milestones'],
+  values: ['values'],
+  features: ['features'],
+};
 function sectionData(b: Blueprint, section: Section) {
   if (section === 'background')
     return { meta: { title: b.title, oneLiner: b.oneLiner, status: b.status }, context: b.context, links: b.links };
@@ -118,10 +126,9 @@ export function BlueprintWorkspace({
     wiki: [string, string][];
     workItems: [string, string][];
   }>({ raw: [], wiki: [], workItems: [] });
+  const saved = detail?.blueprint;
   const dirty = (section: Section) =>
-    !!draft &&
-    !!detail &&
-    JSON.stringify(sectionData(draft, section)) !== JSON.stringify(sectionData(detail.blueprint, section));
+    !!draft && !!saved && sectionKeys[section].some((key) => !equalFields(draft[key], saved[key]));
   const anyDirty = tabs.some(([s]) => dirty(s));
   const hasUnsavedChanges = anyDirty || Boolean(review?.trim());
   const selectTab = (next: WorkspaceTab) => {

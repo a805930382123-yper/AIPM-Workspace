@@ -1,9 +1,11 @@
+import { NoteGrid } from './NoteGrid';
+import { memo } from 'react';
 import Markdown from 'react-markdown';
 import { parseNoteGrid } from '../../services/wiki/structured-note';
 const pdfTableHeading = /^### .+（(?:PDF 页图 AI 解读|原文字层)）\s*$/u;
 
 /** Only the paired writers' deep-note and PDF table blocks are rendered as grids. */
-export function FormalNoteReader({ body }: { body: string }) {
+export const FormalNoteReader = memo(function FormalNoteReader({ body }: { body: string }) {
   const marker = '## 深度整理笔记\n',
     position = body.indexOf(marker);
   const deepNote = position >= 0;
@@ -35,32 +37,7 @@ export function FormalNoteReader({ body }: { body: string }) {
       continue;
     }
     flush();
-    parts.push(
-      <div key={'t' + i} className="note-table-scroll">
-        <table>
-          <thead>
-            <tr>
-              {grid.headings.map((h, j) => (
-                <th key={j}>
-                  <Markdown skipHtml>{h}</Markdown>
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {grid.rows.map((row, j) => (
-              <tr key={j}>
-                {row.map((cell, k) => (
-                  <td key={k}>
-                    <Markdown skipHtml>{cell}</Markdown>
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>,
-    );
+    parts.push(<NoteGrid key={i} headings={grid.headings} rows={grid.rows} />);
     i = grid.end;
   }
   flush();
@@ -75,4 +52,4 @@ export function FormalNoteReader({ body }: { body: string }) {
       {parts}
     </div>
   );
-}
+});

@@ -281,7 +281,7 @@ function stubFetch(
     const method = (init.method ?? 'GET').toUpperCase();
     calls.push({ url, method, body: init.body === undefined ? null : String(init.body) });
     if (url === '/api/llm/config') return reply(config);
-    if (url === '/api/raw') return reply({ items: [makeRaw()] });
+    if (url === '/api/raw?summary=true') return reply({ items: [makeRaw()] });
     if (url === '/api/raw-processing') return reply({ items: [] });
     if (url === '/api/stats')
       return reply({

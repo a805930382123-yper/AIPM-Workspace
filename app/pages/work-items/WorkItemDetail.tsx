@@ -1,4 +1,4 @@
-import type { Raw, WorkItem } from '../../api';
+import type { RawListItem, WorkItem } from '../../api';
 import { WorkAnalysisPanel } from '../WorkAnalysisPanel';
 import { WorkItemCurrent } from './WorkItemCurrent';
 import { WorkItemHistory } from './WorkItemHistory';
@@ -9,7 +9,7 @@ import { formatTime, Status, workKindLabel } from './workItemShared';
 export function WorkItemDetail(props: {
   item: WorkItem;
   focusMaterials: boolean;
-  raws: Raw[];
+  raws: RawListItem[];
   onBack: () => void;
   onOpenRaw: (id: string) => void;
   onChanged: () => void;

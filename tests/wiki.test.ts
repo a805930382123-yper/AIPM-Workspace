@@ -219,7 +219,15 @@ test('verified需要Raw且reviewed；source_supported只需要有效Raw；Raw摘
   }
 });
 
-test('Index失败明确报告已提交revision并在重启时通过pending记录恢复', async () => {
+test('启动时空待恢复目录只重建一次索引', async (t) => {
+  const { wikiStore, clean } = await setup();
+  t.after(clean);
+  const rebuild = t.mock.method(wikiStore, 'rebuildIndex');
+  await wikiStore.initialize();
+  assert.equal(rebuild.mock.callCount(), 1);
+});
+
+test('Index失败明确报告已提交revision并在重启时通过pending记录恢复', async (t) => {
   const { root, rawStore, clean } = await setup();
   try {
     const wikiStore = new WikiStore(root, rawStore);
@@ -238,7 +246,9 @@ test('Index失败明确报告已提交revision并在重启时通过pending记录
     assert.ok(await wikiStore.get(committedId));
     await rm(path.join(root, 'knowledge', 'wiki', 'index.md'), { recursive: true, force: true });
     const recovered = new WikiStore(root, rawStore);
+    const rebuild = t.mock.method(recovered, 'rebuildIndex');
     await recovered.initialize();
+    assert.equal(rebuild.mock.callCount(), 1);
     const index = await readFile(path.join(root, 'knowledge', 'wiki', 'index.md'), 'utf8');
     assert.ok(index.includes(committedId));
     const log = await readFile(path.join(root, 'knowledge', 'logs', 'wiki.jsonl'), 'utf8');

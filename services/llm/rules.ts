@@ -1,3 +1,4 @@
+import { readStaticRule } from '../storage/static-rules.ts';
 // B04: rules loading with integrity checks. The extraction schema, the writing rules and the
 // FMCG enums are read at runtime and are used both in the actual provider request and in the
 // server-side validation of the response.
@@ -107,12 +108,12 @@ export async function loadExtractionRules(rulesDir: string): Promise<ExtractionR
   const [schemaText, rulesText, fmcgText, kb02FactsText, kb02PlanningText, kb02SemanticReviewText, sourcePolicyText] =
     await Promise.all([
       readFile(path.join(rulesDir, 'wiki-extract.schema.json'), 'utf8'),
-      readFile(path.join(rulesDir, 'extraction-rules.yaml'), 'utf8'),
-      readFile(path.join(rulesDir, 'fmcg-schema.yaml'), 'utf8'),
+      readStaticRule(path.join(rulesDir, 'extraction-rules.yaml')),
+      readStaticRule(path.join(rulesDir, 'fmcg-schema.yaml')),
       readFile(path.join(rulesDir, 'kb02-facts.schema.json'), 'utf8'),
       readFile(path.join(rulesDir, 'kb02-planning.schema.json'), 'utf8'),
       readFile(path.join(rulesDir, 'kb02-semantic-review.schema.json'), 'utf8'),
-      readFile(path.join(rulesDir, 'source-policy.yaml'), 'utf8'),
+      readStaticRule(path.join(rulesDir, 'source-policy.yaml')),
     ]);
   let schema: JsonSchemaNode;
   let kb02FactsSchema: JsonSchemaNode;

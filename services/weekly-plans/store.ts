@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
-import type { ProductBlueprintStore } from '../product-blueprints/store.ts';
+import type { WeeklyBlueprintReader } from './sources.ts';
 import type { WorkItemStore } from '../work-items/store.ts';
 import { readJsonRecord, scanJsonRecords, SerialQueue, StorageError, writeJsonAtomic } from '../storage/files.ts';
 import type {
@@ -33,7 +33,7 @@ export class WeeklyPlanStore {
   private readonly queue = new SerialQueue();
   constructor(
     private readonly root: string,
-    private readonly blueprints: Pick<ProductBlueprintStore, 'list' | 'get'>,
+    private readonly blueprints: WeeklyBlueprintReader,
     private readonly work: Pick<WorkItemStore, 'list'>,
   ) {
     this.directory = path.join(root, 'weekly-plans');

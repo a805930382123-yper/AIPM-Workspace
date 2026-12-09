@@ -1,3 +1,5 @@
+import { NoteGrid } from './NoteGrid';
+import { memo } from 'react';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import { useLlmDisabled } from '../hooks/llmAvailability';
@@ -43,7 +45,7 @@ const batchErrors: Record<string, string> = {
   RAW_MEDIA_SOURCE_CHANGED: '原文或图片位置已变化，请刷新资料后重试。',
 };
 
-function ImageMarkdown({ body }: { body: string }) {
+const ImageMarkdown = memo(function ImageMarkdown({ body }: { body: string }) {
   const lines = body.split('\n');
   const tableLines = lines.map((line) => {
     if (!line.includes('|')) return line;
@@ -75,37 +77,12 @@ function ImageMarkdown({ body }: { body: string }) {
       continue;
     }
     flush();
-    parts.push(
-      <div className="note-table-scroll" key={`t${index}`}>
-        <table>
-          <thead>
-            <tr>
-              {grid.headings.map((cell, cellIndex) => (
-                <th key={cellIndex}>
-                  <Markdown skipHtml>{cell.replace(/<br\s*\/?>/giu, '\n\n')}</Markdown>
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {grid.rows.map((row, rowIndex) => (
-              <tr key={rowIndex}>
-                {row.map((cell, cellIndex) => (
-                  <td key={cellIndex}>
-                    <Markdown skipHtml>{cell.replace(/<br\s*\/?>/giu, '\n\n')}</Markdown>
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>,
-    );
+    parts.push(<NoteGrid key={index} headings={grid.headings} rows={grid.rows} lineBreaks />);
     index = grid.end;
   }
   flush();
   return <div className="formal-note-reader raw-image-markdown">{parts}</div>;
-}
+});
 
 /** Reading only fetches existing derivatives; model calls require an explicit button action. */
 export function RawWebContent({ raw, inlineBody = true }: { raw: Raw; inlineBody?: boolean }) {

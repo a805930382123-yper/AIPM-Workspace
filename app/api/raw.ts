@@ -49,7 +49,8 @@ export type Raw = {
   bodyEditedAt?: string;
 };
 
-export type RawSummary = Omit<Raw, 'body' | 'bodySha256'>;
+export type RawSummary = Omit<Raw, 'body' | 'bodySha256'> & { bodyLength?: number };
+export type RawListItem = RawSummary | Raw;
 export type RawMediaArtifact = Omit<MediaArtifact, 'ocrRawText'>;
 export type RawMediaReadingSource = {
   bodySha256: string;

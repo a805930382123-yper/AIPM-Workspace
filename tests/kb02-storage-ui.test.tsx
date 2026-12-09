@@ -145,7 +145,7 @@ test('SR01 App polls execution running despite disk failed until recovery button
     await f.runner.waitForSettlement(job.id);
     globalThis.fetch = async (url, init) => {
       const route = String(url);
-      if (route === '/api/raw') return new Response(JSON.stringify({ items: [f.raw] }));
+      if (route === '/api/raw?summary=true') return new Response(JSON.stringify({ items: [f.raw] }));
       if (route === '/api/stats')
         return new Response(
           JSON.stringify({
@@ -305,7 +305,7 @@ test('SR01 App recovers coverage storage failure then polls same-job explicit pl
     assert.deepEqual(stages(), ['extraction', 'planning']);
     globalThis.fetch = async (url, init) => {
       const route = String(url);
-      if (route === '/api/raw') return new Response(JSON.stringify({ items: [f.raw] }));
+      if (route === '/api/raw?summary=true') return new Response(JSON.stringify({ items: [f.raw] }));
       if (route === '/api/stats')
         return new Response(
           JSON.stringify({

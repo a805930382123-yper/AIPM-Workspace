@@ -1,6 +1,7 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ChatTier, LlmAvailability } from '../../services/llm/provider-router';
 import { api } from '../api/client';
+import { equalFields } from '../equalFields';
 
 const Availability = createContext<{ status?: LlmAvailability; unavailable?: string; refresh?: () => void }>({});
 
@@ -9,29 +10,56 @@ export function LlmAvailabilityProvider({ children }: { children: ReactNode }) {
     unavailable: '正在读取模型可用状态…',
   });
   const request = useRef<AbortController | null>(null);
+  const lastResult = useRef<LlmAvailability | 'failed' | undefined>(undefined);
   const refresh = useCallback(() => {
+    if (document.visibilityState === 'hidden') return;
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
     void api<LlmAvailability>('/api/llm/availability', { signal: controller.signal })
       .then((status) => {
-        if (!controller.signal.aborted) setResult({ status });
+        if (controller.signal.aborted) return;
+        if (equalFields(lastResult.current, status)) return;
+        lastResult.current = status;
+        setResult({ status });
       })
       .catch(() => {
-        if (!controller.signal.aborted) setResult({ unavailable: '无法读取模型状态，请检查本机服务后重试。' });
+        if (controller.signal.aborted || lastResult.current === 'failed') return;
+        lastResult.current = 'failed';
+        setResult({ unavailable: '无法读取模型状态，请检查本机服务后重试。' });
+      })
+      .finally(() => {
+        if (request.current === controller) request.current = null;
       });
   }, []);
   useEffect(() => {
-    refresh();
-    const timer = window.setInterval(refresh, 3000);
-    window.addEventListener('focus', refresh);
+    let timer: number | undefined;
+    const poll = () => {
+      if (!request.current) refresh();
+    };
+    const visibilityChanged = () => {
+      window.clearInterval(timer);
+      if (document.visibilityState === 'hidden') {
+        request.current?.abort();
+        request.current = null;
+        return;
+      }
+      poll();
+      timer = window.setInterval(poll, 3000);
+    };
+    visibilityChanged();
+    document.addEventListener('visibilitychange', visibilityChanged);
+    window.addEventListener('focus', poll);
     return () => {
       request.current?.abort();
+      request.current = null;
       window.clearInterval(timer);
-      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', visibilityChanged);
+      window.removeEventListener('focus', poll);
     };
   }, [refresh]);
-  return <Availability.Provider value={{ ...result, refresh }}>{children}</Availability.Provider>;
+  const value = useMemo(() => ({ ...result, refresh }), [result, refresh]);
+  return <Availability.Provider value={value}>{children}</Availability.Provider>;
 }
 
 const reasons = {

@@ -6,6 +6,34 @@ import { randomUUID } from 'node:crypto';
 import { lw02Fixture } from './lw02-fixture.ts';
 import { WikiCommitService } from '../services/wiki/commits.ts';
 
+test(
+  'OPT-01 different questions progress independently while duplicate requests reuse one answer',
+  { timeout: 10000 },
+  async () => {
+    const f = await lw02Fixture();
+    await f.seed('渠道资料', '有效门店统计需区分签约门店与活跃门店。');
+    const complete = f.provider.complete.bind(f.provider);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let entered = 0;
+    f.provider.complete = async (request) => {
+      entered++;
+      if (entered === 2) release();
+      await gate;
+      return complete(request);
+    };
+    const id = randomUUID();
+    const duplicateId = process.platform === 'win32' ? id.toUpperCase() : id;
+    const [first, duplicate, other] = await Promise.all([f.ask(undefined, id), f.ask(undefined, duplicateId), f.ask()]);
+    assert.equal(entered, 2);
+    assert.equal(first.status, 'completed');
+    assert.deepEqual(first, duplicate);
+    assert.equal(other.status, 'completed');
+  },
+);
+
 test('LW02 bounded Raw supplement and distinct roots: A through two pages plus B still counts two', async () => {
   const f = await lw02Fixture(),
     a = await f.rawStore.create({

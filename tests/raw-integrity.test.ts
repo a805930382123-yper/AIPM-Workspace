@@ -11,10 +11,15 @@ test('Raw get/list reject missing, malformed, or mismatched bodySha256; restored
   try {
     const store = new RawStore(root);
     await store.initialize();
-    const body = '  原文🙂\r\n第二行\n---\n尾部空格  ';
+    const body = '中文🙂'.repeat(20000) + '  原文🙂\r\n第二行\n---\n尾部空格  ';
     const raw = await store.create({ title: 'Integrity', sourceType: 'note', sourceName: 'fixture', tags: [], body });
     const file = path.join(root, 'knowledge', 'raw', 'notes', `${raw.id}.md`);
     const original = await readFile(file);
+    const metadata = Object.fromEntries(Object.entries(raw).filter(([key]) => key !== 'body' && key !== 'bodySha256'));
+    const expected = [{ ...metadata, bodyLength: body.length }];
+    assert.deepEqual(await store.listSummaries(), expected);
+    await writeFile(file, original.toString('utf8').replace('---\n', '---\nbody: ignored frontmatter field\n'));
+    assert.deepEqual(await store.listSummaries(), expected);
     const variants = [
       original.toString('utf8').replace(/^bodySha256:.*\r?\n/m, ''),
       original.toString('utf8').replace(/^bodySha256:.*\r?\n/m, 'bodySha256: invalid\n'),
@@ -22,7 +27,7 @@ test('Raw get/list reject missing, malformed, or mismatched bodySha256; restored
     ];
     for (const damaged of variants) {
       await writeFile(file, damaged, 'utf8');
-      for (const read of [() => store.get(raw.id), () => store.list()]) {
+      for (const read of [() => store.get(raw.id), () => store.list(), () => store.listSummaries()]) {
         await assert.rejects(
           read,
           (error) => error instanceof RawIntegrityError && error.code === 'RAW_INTEGRITY_ERROR' && error.status === 409,
@@ -32,6 +37,7 @@ test('Raw get/list reject missing, malformed, or mismatched bodySha256; restored
     await writeFile(file, original);
     const recovered = await store.get(raw.id);
     assert.equal(recovered?.body, body);
+    assert.deepEqual(await store.listSummaries(), expected);
     assert.deepEqual(await readFile(file), original);
     assert.equal((await store.list())[0]?.body, body);
   } finally {

@@ -133,10 +133,22 @@ async function settle() {
     await tick();
   });
 }
+const summaries = () =>
+  rawList.map(({ id, title, sourceType, sourceName, tags, status, importedAt, body }) => ({
+    id,
+    title,
+    sourceType,
+    sourceName,
+    tags,
+    status,
+    importedAt,
+    bodyLength: body.length,
+  }));
+
 function installApi() {
   (globalThis as { fetch?: unknown }).fetch = async (input: unknown, init: RequestInit = {}) => {
     const url = String(input);
-    if (url === '/api/raw') {
+    if (url === '/api/raw?summary=true') {
       if (failNextRaw) {
         failNextRaw = false;
         throw new Error('transport lost');
@@ -147,11 +159,14 @@ function installApi() {
           pendingRawResponse = resolve;
         });
       }
-      return reply({ items: rawList });
+      return reply({
+        items: summaries(),
+      });
     }
     const rawReference = url.match(/^\/api\/raw\/([^/]+)\/references$/);
     if (rawReference) return reply({ items: [] });
     const rawDelete = url.match(/^\/api\/raw\/([^/]+)$/);
+    if (rawDelete && !init.method) return reply(rawList.find((raw) => raw.id === decodeURIComponent(rawDelete[1])));
     if (rawDelete && init.method === 'DELETE') {
       rawList = rawList.filter((item) => item.id !== decodeURIComponent(rawDelete[1]));
       return reply({
@@ -265,7 +280,11 @@ test('a user Raw selection made during a pending refresh wins over the stale pre
     await click(button('旧资料')!);
     rawList = [rawC, rawA, rawB];
     await act(async () => {
-      pendingRawResponse!(reply({ items: rawList }));
+      pendingRawResponse!(
+        reply({
+          items: summaries(),
+        }),
+      );
       await tick();
       await tick();
     });
@@ -362,5 +381,38 @@ test('a settled background job refresh follows the current Raw selection, not th
     globalThis.clearInterval = originalClearInterval;
     processingItems = [];
     extractionJobReply = null;
+  }
+});
+
+test('late detail response cannot replace the newly selected Raw', async () => {
+  rawList = [rawA, rawB];
+  installApi();
+  const routes = globalThis.fetch;
+  let release: ((response: Response) => void) | undefined;
+  globalThis.fetch = async (input, init) => {
+    if (String(input) === '/api/raw/' + rawA.id)
+      return new Promise((resolve) => {
+        release = resolve;
+      });
+    return routes(input, init);
+  };
+  const root = await mountApp();
+  try {
+    assert.equal(release, undefined);
+    await click(button('Raw 原始资料')!);
+    await settle();
+    assert.ok(release);
+    await click(button('旧资料')!);
+    await settle();
+    await act(async () => {
+      release!(reply(rawA));
+      await tick();
+    });
+    const detail = window.document.querySelector('.raw-detail')?.textContent;
+    assert.ok(detail);
+    assert.ok(detail.includes(rawB.body));
+    assert.ok(!detail.includes(rawA.body));
+  } finally {
+    await act(async () => root.unmount());
   }
 });

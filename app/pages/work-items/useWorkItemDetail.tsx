@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, updateWorkItem, workItem } from '../../api';
-import type { Raw, WorkAnalysis, WorkItem, WorkItemUpdate } from '../../api';
+import type { RawListItem, WorkAnalysis, WorkItem, WorkItemUpdate } from '../../api';
 import { errorText, inputTime } from './workItemShared';
 
 export const contextOf = (item: WorkItem) => ({
@@ -30,7 +30,7 @@ export function useWorkItemDetail({
 }: {
   item: WorkItem;
   focusMaterials: boolean;
-  raws: Raw[];
+  raws: RawListItem[];
   onBack: () => void;
   onOpenRaw: (id: string) => void;
   onChanged: () => void;

@@ -1,5 +1,6 @@
 import { randomUUID, createHash } from 'node:crypto';
-import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { stat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import yaml from 'js-yaml';
 import type { PdfTextMap } from './parse.ts';
@@ -133,7 +134,41 @@ function verifyIntegrity(record: RawRecord): RawRecord {
   return record;
 }
 
+type RawListSummary = Omit<RawRecord, 'body' | 'bodySha256'> & { bodyLength: number };
+
+// Older Raw files only store a hash. Decode in bounded chunks so UTF-16 length and
+// integrity use the same text as get(), without materializing the entire body.
+async function readSummary(file: string): Promise<RawListSummary> {
+  let header = '';
+  let metadata: (Omit<RawRecord, 'body'> & { body?: unknown }) | undefined;
+  let bodyLength = 0;
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(file, { encoding: 'utf8' })) {
+    let text: string = chunk;
+    if (!metadata) {
+      header += text;
+      const start = header.indexOf('\n') + 1;
+      if (!start) continue;
+      if (!frontmatterStart.test(header)) throw new Error('Raw Markdown 缺少 frontmatter');
+      const end = /^---\r?\n/m.exec(header.slice(start));
+      if (!end) continue;
+      metadata = yaml.load(header.slice(start, start + end.index)) as Omit<RawRecord, 'body'>;
+      if (!metadata || typeof metadata !== 'object') throw new RawIntegrityError();
+      delete metadata.body;
+      text = header.slice(start + end.index + end[0].length);
+      header = '';
+    }
+    bodyLength += text.length;
+    hash.update(text);
+  }
+  if (!metadata) throw new Error('Raw Markdown frontmatter 未闭合');
+  const { bodySha256, ...summary } = metadata;
+  if (typeof bodySha256 !== 'string' || hash.digest('hex') !== bodySha256.toLowerCase()) throw new RawIntegrityError();
+  return { ...summary, bodyLength };
+}
+
 export class RawStore {
+  private readonly summaries = new Map<string, { stamp: string; summary: RawListSummary }>();
   private readonly mediaWrites = new SerialQueue();
 
   constructor(
@@ -296,6 +331,29 @@ export class RawStore {
         items.push(verifyIntegrity(parse(await readFile(path.join(dir, name), 'utf8'))));
       }
     }
+    return items.sort((a, b) => b.importedAt.localeCompare(a.importedAt));
+  }
+
+  async listSummaries(): Promise<RawListSummary[]> {
+    const items: RawListSummary[] = [];
+    const current = new Set<string>();
+    for (const folder of new Set(Object.values(folderFor))) {
+      const dir = path.join(this.root, 'knowledge', 'raw', folder);
+      for (const name of await readdir(dir).catch(() => [])) {
+        if (!/^[0-9a-f-]{36}\.md$/i.test(name)) continue;
+        const file = path.join(dir, name);
+        current.add(file);
+        const { dev, ino, size, mtimeNs, ctimeNs } = await stat(file, { bigint: true });
+        const stamp = [dev, ino, size, mtimeNs, ctimeNs].join(':');
+        let cached = this.summaries.get(file);
+        if (cached?.stamp !== stamp) {
+          cached = { stamp, summary: await readSummary(file) };
+          this.summaries.set(file, cached);
+        }
+        items.push(cached.summary);
+      }
+    }
+    for (const key of this.summaries.keys()) if (!current.has(key)) this.summaries.delete(key);
     return items.sort((a, b) => b.importedAt.localeCompare(a.importedAt));
   }
 

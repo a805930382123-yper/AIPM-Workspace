@@ -422,11 +422,7 @@ app.post('/api/demo/import', async (req, res, next) => {
 });
 app.get('/api/raw', async (_req, res, next) => {
   try {
-    const items = await store.list();
-    if (_req.query.summary === 'true') {
-      res.json({ items: items.map(({ body, bodySha256, ...summary }) => summary) });
-      return;
-    }
+    const items = _req.query.summary === 'true' ? await store.listSummaries() : await store.list();
     res.json({ items });
   } catch (error) {
     next(error);

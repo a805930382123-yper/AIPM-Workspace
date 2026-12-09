@@ -65,9 +65,11 @@ export async function ensureMeetingPaths(paths: MeetingStorePaths, create: boole
   await ensureMeetingDirectory(paths, paths.records, create);
 }
 
+const cachedCatalogs = new WeakMap<MeetingStorePaths, { stamp: string; catalog: MeetingCatalog }>();
+
 export async function readOrInitMeetingCatalog(paths: MeetingStorePaths): Promise<MeetingCatalog> {
   await ensureMeetingPaths(paths, true);
-  const info = await lstat(paths.catalogFile).catch((error) =>
+  const info = await lstat(paths.catalogFile, { bigint: true }).catch((error) =>
     (error as NodeJS.ErrnoException).code === 'ENOENT' ? undefined : Promise.reject(error),
   );
   if (info?.isSymbolicLink() || (info && !info.isFile()))
@@ -91,6 +93,9 @@ export async function readOrInitMeetingCatalog(paths: MeetingStorePaths): Promis
     }
     return catalog;
   }
+  const stamp = [info.ino, info.mtimeNs, info.ctimeNs, info.size].join(':');
+  const cached = cachedCatalogs.get(paths);
+  if (cached?.stamp === stamp) return structuredClone(cached.catalog);
   let value: unknown;
   try {
     value = await readJsonFile<unknown>(paths.catalogFile);
@@ -98,12 +103,14 @@ export async function readOrInitMeetingCatalog(paths: MeetingStorePaths): Promis
     throw new MeetingError('CORRUPT_MEETING_CATALOG', '会议目录文件损坏或不可读取，原文件已保留。', 409);
   }
   if (!validCatalog(value)) throw new MeetingError('CORRUPT_MEETING_CATALOG', '会议目录结构无效，原文件已保留。', 409);
+  cachedCatalogs.set(paths, { stamp, catalog: structuredClone(value) });
   return value;
 }
 
 export async function writeMeetingCatalog(paths: MeetingStorePaths, catalog: MeetingCatalog): Promise<void> {
   try {
     await writeJsonAtomic(paths.catalogFile, catalog);
+    cachedCatalogs.delete(paths);
   } catch {
     throw new MeetingError('MEETING_WRITE_FAILED', '会议目录保存失败，原有内容保持不变。', 500);
   }

@@ -76,6 +76,27 @@ const pain = (id: string, personaId: string, rawId: string) => ({
   severity: 'high',
   evidence: { rawId, quote: '逐字引文' },
 });
+test('weekly summary omits evidence, retains missing-link visibility and reports unreadable records', async () => {
+  const { store, root, rawId, restrict } = await setup();
+  const { blueprint } = await store.create({ title: '周计划产品' });
+  const folder = path.join(root, 'product-blueprints');
+  blueprint.links.rawIds = [rawId];
+  blueprint.links.wikiIds = [randomUUID()];
+  blueprint.links.workItemIds = [randomUUID()];
+  await writeFile(path.join(folder, blueprint.id + '.json'), JSON.stringify(blueprint));
+  restrict();
+  const badId = randomUUID();
+  await writeFile(path.join(folder, badId + '.json'), '{');
+  const result = await store.weeklySummaries();
+  assert.deepEqual(result.blueprints, [
+    { id: blueprint.id, title: blueprint.title, milestones: [], features: [], hypotheses: [] },
+  ]);
+  assert.deepEqual(
+    result.errors.map((issue) => issue.id),
+    [badId],
+  );
+});
+
 test('group saves resolve temporary IDs, checks, conflict and revision', async () => {
   const { store, rawId, root } = await setup();
   const created = await store.create({ title: ' 产品 ' });

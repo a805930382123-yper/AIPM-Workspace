@@ -1,3 +1,4 @@
+import { readStaticRule } from '../storage/static-rules.ts';
 import type { InspectionDerivation } from './inspection-input.ts';
 import type { AnswerDerivation } from './question-input.ts';
 import type { PdfDerivation } from './pdf-input.ts';
@@ -223,14 +224,13 @@ export class WikiStore {
     await mkdir(path.dirname(this.logFile), { recursive: true });
     await mkdir(this.pendingDir, { recursive: true });
     await this.recoverPending();
-    await this.rebuildIndex();
   }
 
   async schema(): Promise<WikiSchema> {
     const [schemaText, templateText, policyText] = await Promise.all([
-      readFile(path.join(this.rulesDir, 'fmcg-schema.yaml'), 'utf8'),
-      readFile(path.join(this.rulesDir, 'page-templates.yaml'), 'utf8'),
-      readFile(path.join(this.rulesDir, 'source-policy.yaml'), 'utf8'),
+      readStaticRule(path.join(this.rulesDir, 'fmcg-schema.yaml')),
+      readStaticRule(path.join(this.rulesDir, 'page-templates.yaml')),
+      readStaticRule(path.join(this.rulesDir, 'source-policy.yaml')),
     ]);
     const schema = yaml.load(schemaText) as Schema;
     const templates = yaml.load(templateText) as PageTemplates;

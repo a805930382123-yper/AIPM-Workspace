@@ -1,28 +1,60 @@
 import type { RawCitationTarget } from './components/WikiQuestionPanel';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type { HomeAction } from '../services/home/actions';
-import type { CandidateFilter, ExtractionJob, Raw, RawProcessingState, Stats, WeeklyReviewTarget } from './api';
+import type {
+  CandidateFilter,
+  ExtractionJob,
+  Raw,
+  RawListItem,
+  RawProcessingState,
+  Stats,
+  WeeklyReviewTarget,
+} from './api';
 import { api, extractionJob, rawProcessing } from './api';
 import { useLatestAsync } from './hooks/useLatestAsync';
 import { type AppPage, updateRouteQuery } from './router/routes';
 import { useAppRoute } from './router/useAppRoute';
 import { HomePage } from './pages/HomePage';
-import { NewsPage } from './pages/NewsPage';
-import { RawPage } from './pages/RawPage';
-import { WikiPage, type WikiCheckEntry } from './pages/WikiPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { DraftReviewPage } from './pages/DraftReviewPage';
-import { KnowledgeWorkflowPage } from './pages/KnowledgeWorkflowPage';
-import { PromptLibraryPage } from './pages/PromptLibraryPage';
-import { MeetingPage } from './pages/MeetingPage';
-import { WorkItemsPage } from './pages/WorkItemsPage';
-import { AutomationPage } from './pages/AutomationPage';
-import { ProductBlueprintPage } from './pages/ProductBlueprintPage';
+import type { WikiCheckEntry } from './pages/WikiPage';
 import type { AutomationTab } from './components/automation/automationMeta';
 import { Icon } from './components/Icon';
 import { Brand } from './components/Brand';
 import { RecoveryNotice } from './components/RecoveryNotice';
 import { QuickCaptureDialog } from './components/QuickCaptureDialog';
+
+const loadNewsPage = () => import('./pages/NewsPage').then((module) => ({ default: module.NewsPage }));
+const NewsPage = lazy(loadNewsPage);
+const loadRawPage = () => import('./pages/RawPage').then((module) => ({ default: module.RawPage }));
+const RawPage = lazy(loadRawPage);
+const loadWikiPage = () => import('./pages/WikiPage').then((module) => ({ default: module.WikiPage }));
+const WikiPage = lazy(loadWikiPage);
+const loadSettingsPage = () => import('./pages/SettingsPage').then((module) => ({ default: module.SettingsPage }));
+const SettingsPage = lazy(loadSettingsPage);
+const loadDraftReviewPage = () =>
+  import('./pages/DraftReviewPage').then((module) => ({ default: module.DraftReviewPage }));
+const DraftReviewPage = lazy(loadDraftReviewPage);
+const loadKnowledgeWorkflowPage = () =>
+  import('./pages/KnowledgeWorkflowPage').then((module) => ({ default: module.KnowledgeWorkflowPage }));
+const KnowledgeWorkflowPage = lazy(loadKnowledgeWorkflowPage);
+const loadPromptLibraryPage = () =>
+  import('./pages/PromptLibraryPage').then((module) => ({ default: module.PromptLibraryPage }));
+const PromptLibraryPage = lazy(loadPromptLibraryPage);
+const loadMeetingPage = () => import('./pages/MeetingPage').then((module) => ({ default: module.MeetingPage }));
+const MeetingPage = lazy(loadMeetingPage);
+const loadWorkItemsPage = () => import('./pages/WorkItemsPage').then((module) => ({ default: module.WorkItemsPage }));
+const WorkItemsPage = lazy(loadWorkItemsPage);
+const loadAutomationPage = () =>
+  import('./pages/AutomationPage').then((module) => ({ default: module.AutomationPage }));
+const AutomationPage = lazy(loadAutomationPage);
+const loadProductBlueprintPage = () =>
+  import('./pages/ProductBlueprintPage').then((module) => ({ default: module.ProductBlueprintPage }));
+const ProductBlueprintPage = lazy(loadProductBlueprintPage);
+
+// A lazy destination installs its listeners after the chunk loads.
+function RouteAction({ onMount }: { onMount: () => void }) {
+  useEffect(onMount);
+  return null;
+}
 
 const emptyStats: Stats = {
   rawCount: 0,
@@ -72,7 +104,7 @@ export function App() {
     return () => window.removeEventListener('popstate', guard, true);
   }, [page]);
   const [pipelineEntry, setPipelineEntry] = useState<CandidateFilter>();
-  const [raws, setRaws] = useState<Raw[]>([]);
+  const [raws, setRaws] = useState<RawListItem[]>([]);
   const [stats, setStats] = useState<Stats>(emptyStats);
   const [processing, setProcessing] = useState<RawProcessingState[]>([]);
   const [selectedRawId, setSelectedRawId] = useState<string | null>(null);
@@ -145,7 +177,7 @@ export function App() {
       await runRefresh(async ({ signal, isCurrent }) => {
         try {
           const [raw, totals, states] = await Promise.all([
-            api<{ items: Raw[] }>('/api/raw', { signal }),
+            api<{ items: RawListItem[] }>('/api/raw?summary=true', { signal }),
             api<Stats>('/api/stats', { signal }),
             rawProcessing(),
           ]);
@@ -236,6 +268,7 @@ export function App() {
     };
   }, [observedJobId, page, jobPollGeneration, refresh, getNavigationGeneration]);
 
+  const routeAction = useRef<CustomEvent | null>(null);
   const nav = (destination: AppPage, preferredRawId?: string) => {
     if (page === 'blueprint' && destination === 'blueprint') return;
     if (page === 'blueprint' && destination !== 'blueprint' && blueprintBusy.current) return;
@@ -247,6 +280,7 @@ export function App() {
     )
       return;
     if (destination !== 'blueprint') blueprintDirty.current = false;
+    routeAction.current = null;
     navigateRoute(destination);
     setPipelineEntry(undefined);
     setRawCitation(null);
@@ -383,38 +417,70 @@ export function App() {
             <Icon name="home" />
             首页
           </button>
-          <button className={`nav-item ${page === 'work' ? 'active' : ''}`} onClick={() => nav('work')}>
+          <button
+            onMouseEnter={() => void loadWorkItemsPage().catch(() => {})}
+            className={`nav-item ${page === 'work' ? 'active' : ''}`}
+            onClick={() => nav('work')}
+          >
             <Icon name="work" />
             工作事项
           </button>
-          <button className={`nav-item ${page === 'blueprint' ? 'active' : ''}`} onClick={() => nav('blueprint')}>
+          <button
+            onMouseEnter={() => void loadProductBlueprintPage().catch(() => {})}
+            className={`nav-item ${page === 'blueprint' ? 'active' : ''}`}
+            onClick={() => nav('blueprint')}
+          >
             <Icon name="blueprint" />
             产品构想
           </button>
-          <button className={`nav-item ${page === 'automation' ? 'active' : ''}`} onClick={() => nav('automation')}>
+          <button
+            onMouseEnter={() => void loadAutomationPage().catch(() => {})}
+            className={`nav-item ${page === 'automation' ? 'active' : ''}`}
+            onClick={() => nav('automation')}
+          >
             <Icon name="automation" />
             自动化
           </button>
-          <button className={`nav-item ${page === 'wiki' ? 'active' : ''}`} onClick={() => nav('wiki')}>
+          <button
+            onMouseEnter={() => void loadWikiPage().catch(() => {})}
+            className={`nav-item ${page === 'wiki' ? 'active' : ''}`}
+            onClick={() => nav('wiki')}
+          >
             <Icon name="book" />
             知识库
           </button>
-          <button className={`nav-item ${page === 'raw' ? 'active' : ''}`} onClick={() => nav('raw')}>
+          <button
+            onMouseEnter={() => void loadRawPage().catch(() => {})}
+            className={`nav-item ${page === 'raw' ? 'active' : ''}`}
+            onClick={() => nav('raw')}
+          >
             <Icon name="file" />
             Raw 原始资料
           </button>
-          <button className={`nav-item ${page === 'meeting' ? 'active' : ''}`} onClick={() => nav('meeting')}>
+          <button
+            onMouseEnter={() => void loadMeetingPage().catch(() => {})}
+            className={`nav-item ${page === 'meeting' ? 'active' : ''}`}
+            onClick={() => nav('meeting')}
+          >
             <Icon name="calendar" />
             会议档案
           </button>
-          <button className={`nav-item ${page === 'prompt' ? 'active' : ''}`} onClick={() => nav('prompt')}>
+          <button
+            onMouseEnter={() => void loadPromptLibraryPage().catch(() => {})}
+            className={`nav-item ${page === 'prompt' ? 'active' : ''}`}
+            onClick={() => nav('prompt')}
+          >
             <Icon name="code" />
             Prompt 工作台
           </button>
         </nav>
         <div className="sidebar-bottom">
           <div className="nav-caption">偏好</div>
-          <button className={`nav-item ${page === 'settings' ? 'active' : ''}`} onClick={() => nav('settings')}>
+          <button
+            onMouseEnter={() => void loadSettingsPage().catch(() => {})}
+            className={`nav-item ${page === 'settings' ? 'active' : ''}`}
+            onClick={() => nav('settings')}
+          >
             <Icon name="settings" />
             设置
           </button>
@@ -458,220 +524,229 @@ export function App() {
             <button onClick={() => void refresh()}>重新连接</button>
           </div>
         )}
-        {workflowId ? (
-          <KnowledgeWorkflowPage
-            workflowId={workflowId}
-            onBack={() => setWorkflowId(null)}
-            onDone={async () => {
-              setWorkflowId(null);
-              await refresh();
+        <Suspense fallback={<span className="loading-note">正在加载页面…</span>}>
+          {workflowId ? (
+            <KnowledgeWorkflowPage
+              workflowId={workflowId}
+              onBack={() => setWorkflowId(null)}
+              onDone={async () => {
+                setWorkflowId(null);
+                await refresh();
+              }}
+            />
+          ) : reviewDraftId ? (
+            <DraftReviewPage
+              key={reviewDraftId}
+              draftId={reviewDraftId}
+              backLabel={draftBackLabel}
+              onBack={() => setReviewDraftId(null)}
+              onCommitted={refresh}
+              onOpenWorkflow={setWorkflowId}
+              onOpenWiki={(id) => {
+                setPendingWikiId(id);
+                nav('wiki');
+              }}
+              onOpenRaw={(id, target) => {
+                setReviewDraftId(null);
+                nav('raw', id);
+                setRawCitation(target ?? null);
+              }}
+            />
+          ) : (
+            <>
+              {page === 'home' && (
+                <HomePage
+                  onOpenWeeklyPlan={openWeeklyPlan}
+                  initialWeekKey={weeklyReviewWeekKey}
+                  onOpenReviewReference={openReviewReference}
+                  onQuickCapture={() => setQuickCaptureOpen(true)}
+                  onOpenAutomation={() => nav('automation')}
+                  onOpenReminders={openReminders}
+                  onOpenPipeline={(filter) => {
+                    nav('automation');
+                    setPipelineEntry(filter);
+                  }}
+                  onOpenNews={() => nav('news')}
+                  actionsRevision={homeActionsRevision}
+                  workItemsRevision={workItemsRevision}
+                  onOpenWorkItem={openWorkItem}
+                  onOpenAction={openHomeAction}
+                  onCreateMeeting={() => {
+                    nav('meeting');
+                    setMeetingCreate(true);
+                  }}
+                  stats={stats}
+                  items={raws}
+                  onOpenRaw={(id) => nav('raw', id)}
+                  onOpenWiki={(id) => {
+                    setPendingWikiId(id ?? null);
+                    nav('wiki');
+                  }}
+                  onOpenPrompt={() => nav('prompt')}
+                  onImport={() => {
+                    nav('raw');
+                    setOpenImport(true);
+                  }}
+                  onCreateWiki={() => {
+                    nav('wiki');
+                    routeAction.current = new CustomEvent('wiki:new');
+                  }}
+                  onCreatePrompt={() => {
+                    nav('prompt');
+                    routeAction.current = new CustomEvent('prompt:new');
+                  }}
+                  onGeneratePrompt={() => {
+                    nav('prompt');
+                    routeAction.current = new CustomEvent('prompt:generator');
+                  }}
+                  onLint={openWikiLint}
+                  onOpenInspection={openWikiInspection}
+                  onOpenWorkflow={setWorkflowId}
+                  onGenerateFromRaw={() => {
+                    nav('wiki');
+                    routeAction.current = new CustomEvent('wiki:generate');
+                  }}
+                />
+              )}
+              {page === 'automation' && (
+                <AutomationPage
+                  initialTab={automationTabEntry}
+                  initialRunId={automationRunEntry}
+                  onOpenWeeklyReview={openWeeklyReview}
+                  onOpenWeeklyPlan={openWeeklyPlan}
+                  candidateFilter={pipelineEntry}
+                  onOpenRaw={(id) => nav('raw', id)}
+                  onOpenDraft={(id, returnTab) => {
+                    setAutomationTabEntry(returnTab);
+                    setReviewDraftId(id);
+                  }}
+                  onOpenWiki={(id) => openReviewReference({ kind: 'wiki', id })}
+                  onOpenLint={openWikiLint}
+                  onOpenInspection={openWikiInspection}
+                  onOpenWorkItem={openWorkItem}
+                  focusReminders={focusReminders}
+                />
+              )}
+              {page === 'news' && (
+                <NewsPage
+                  onBack={() => nav('home')}
+                  onRawChanged={refresh}
+                  onOpenDraft={setReviewDraftId}
+                  onOpenWiki={(id) => openReviewReference({ kind: 'wiki', id })}
+                  onOpenRaw={(id) => {
+                    nav('raw', id);
+                    setRawOriginal(true);
+                  }}
+                />
+              )}
+              {page === 'work' && (
+                <WorkItemsPage
+                  key={navigationGeneration}
+                  initialId={workItemTarget?.id ?? null}
+                  initialFocusMaterials={workItemTarget?.focusMaterials}
+                  raws={raws}
+                  onOpenRaw={(id) => {
+                    nav('raw', id);
+                    setRawOriginal(true);
+                  }}
+                  onChanged={() => setWorkItemsRevision((value) => value + 1)}
+                />
+              )}
+              {page === 'blueprint' && (
+                <ProductBlueprintPage
+                  key={navigationGeneration}
+                  onOpenWorkItem={openWorkItem}
+                  onDirtyChange={setBlueprintDirty}
+                  onBusyChange={setBlueprintBusy}
+                  onOpenRaw={(id) => {
+                    nav('raw', id);
+                    setRawOriginal(true);
+                  }}
+                />
+              )}
+              {page === 'raw' && (
+                <RawPage
+                  initialOriginal={rawOriginal}
+                  initialCitation={rawCitation}
+                  items={raws}
+                  selectedId={selectedRawId}
+                  onSelected={(id) => {
+                    setRawCitation(null);
+                    setRawOriginal(false);
+                    selectRaw(id);
+                  }}
+                  onOpenImport={() => setOpenImport(true)}
+                  onCommitted={onRawCaptured}
+                  onBodySaved={(raw) => {
+                    setRaws((previous) => previous.map((item) => (item.id === raw.id ? raw : item)));
+                    void refresh();
+                  }}
+                  openImport={openImport}
+                  onCloseImport={() => setOpenImport(false)}
+                  onDeleted={async (id) => {
+                    setRaws((previous) => previous.filter((item) => item.id !== id));
+                    if (selectedRawId === id) selectRaw(null);
+                    await refresh();
+                  }}
+                  processing={processingById}
+                  job={job}
+                  onJobStarted={handleJobStarted}
+                  navigationGeneration={navigationGeneration}
+                  selectionGeneration={rawSelectionGeneration}
+                  onOpenDraft={setReviewDraftId}
+                  onOpenWorkflow={setWorkflowId}
+                  onRefresh={refresh}
+                />
+              )}
+              {page === 'wiki' && (
+                <WikiPage
+                  onInitialAuditHandled={() => setPendingAudit(null)}
+                  initialAudit={pendingAudit}
+                  initialCheck={wikiCheckEntry}
+                  onOpenRaw={(id, target) => {
+                    nav('raw', id);
+                    setRawCitation(target ?? null);
+                  }}
+                  onChanged={refresh}
+                  initialOpenId={pendingWikiId}
+                  onInitialOpenHandled={clearPendingWikiId}
+                  processing={processingById}
+                  onJobStarted={handleJobStarted}
+                  navigationGeneration={navigationGeneration}
+                  onOpenDraft={setReviewDraftId}
+                  onOpenWorkflow={setWorkflowId}
+                  onImport={() => {
+                    nav('raw');
+                    setOpenImport(true);
+                  }}
+                />
+              )}
+              {page === 'prompt' && (
+                <PromptLibraryPage onChanged={refresh} onOpenWiki={(id) => openReviewReference({ kind: 'wiki', id })} />
+              )}
+              {page === 'meeting' && (
+                <MeetingPage initialCreate={meetingCreate} onRawChanged={refresh} onOpenRaw={(id) => nav('raw', id)} />
+              )}
+              {page === 'settings' && (
+                <SettingsPage
+                  onImported={refresh}
+                  onOpenExampleTask={(task) => {
+                    nav('prompt');
+                    routeAction.current = new CustomEvent('prompt:generator', { detail: { task } });
+                  }}
+                />
+              )}
+            </>
+          )}
+          <RouteAction
+            onMount={() => {
+              if (routeAction.current) {
+                window.dispatchEvent(routeAction.current);
+                routeAction.current = null;
+              }
             }}
           />
-        ) : reviewDraftId ? (
-          <DraftReviewPage
-            key={reviewDraftId}
-            draftId={reviewDraftId}
-            backLabel={draftBackLabel}
-            onBack={() => setReviewDraftId(null)}
-            onCommitted={refresh}
-            onOpenWorkflow={setWorkflowId}
-            onOpenWiki={(id) => {
-              setPendingWikiId(id);
-              nav('wiki');
-            }}
-            onOpenRaw={(id, target) => {
-              setReviewDraftId(null);
-              nav('raw', id);
-              setRawCitation(target ?? null);
-            }}
-          />
-        ) : (
-          <>
-            {page === 'home' && (
-              <HomePage
-                onOpenWeeklyPlan={openWeeklyPlan}
-                initialWeekKey={weeklyReviewWeekKey}
-                onOpenReviewReference={openReviewReference}
-                onQuickCapture={() => setQuickCaptureOpen(true)}
-                onOpenAutomation={() => nav('automation')}
-                onOpenReminders={openReminders}
-                onOpenPipeline={(filter) => {
-                  nav('automation');
-                  setPipelineEntry(filter);
-                }}
-                onOpenNews={() => nav('news')}
-                actionsRevision={homeActionsRevision}
-                workItemsRevision={workItemsRevision}
-                onOpenWorkItem={openWorkItem}
-                onOpenAction={openHomeAction}
-                onCreateMeeting={() => {
-                  nav('meeting');
-                  setMeetingCreate(true);
-                }}
-                stats={stats}
-                items={raws}
-                onOpenRaw={(id) => nav('raw', id)}
-                onOpenWiki={(id) => {
-                  setPendingWikiId(id ?? null);
-                  nav('wiki');
-                }}
-                onOpenPrompt={() => nav('prompt')}
-                onImport={() => {
-                  nav('raw');
-                  setOpenImport(true);
-                }}
-                onCreateWiki={() => {
-                  nav('wiki');
-                  window.setTimeout(() => window.dispatchEvent(new CustomEvent('wiki:new')), 0);
-                }}
-                onCreatePrompt={() => {
-                  nav('prompt');
-                  window.setTimeout(() => window.dispatchEvent(new CustomEvent('prompt:new')), 0);
-                }}
-                onGeneratePrompt={() => {
-                  nav('prompt');
-                  window.setTimeout(() => window.dispatchEvent(new CustomEvent('prompt:generator')), 0);
-                }}
-                onLint={openWikiLint}
-                onOpenInspection={openWikiInspection}
-                onOpenWorkflow={setWorkflowId}
-                onGenerateFromRaw={() => {
-                  nav('wiki');
-                  window.setTimeout(() => window.dispatchEvent(new CustomEvent('wiki:generate')), 0);
-                }}
-              />
-            )}
-            {page === 'automation' && (
-              <AutomationPage
-                initialTab={automationTabEntry}
-                initialRunId={automationRunEntry}
-                onOpenWeeklyReview={openWeeklyReview}
-                onOpenWeeklyPlan={openWeeklyPlan}
-                candidateFilter={pipelineEntry}
-                onOpenRaw={(id) => nav('raw', id)}
-                onOpenDraft={(id, returnTab) => {
-                  setAutomationTabEntry(returnTab);
-                  setReviewDraftId(id);
-                }}
-                onOpenWiki={(id) => openReviewReference({ kind: 'wiki', id })}
-                onOpenLint={openWikiLint}
-                onOpenInspection={openWikiInspection}
-                onOpenWorkItem={openWorkItem}
-                focusReminders={focusReminders}
-              />
-            )}
-            {page === 'news' && (
-              <NewsPage
-                onBack={() => nav('home')}
-                onRawChanged={refresh}
-                onOpenDraft={setReviewDraftId}
-                onOpenWiki={(id) => openReviewReference({ kind: 'wiki', id })}
-                onOpenRaw={(id) => {
-                  nav('raw', id);
-                  setRawOriginal(true);
-                }}
-              />
-            )}
-            {page === 'work' && (
-              <WorkItemsPage
-                key={navigationGeneration}
-                initialId={workItemTarget?.id ?? null}
-                initialFocusMaterials={workItemTarget?.focusMaterials}
-                raws={raws}
-                onOpenRaw={(id) => {
-                  nav('raw', id);
-                  setRawOriginal(true);
-                }}
-                onChanged={() => setWorkItemsRevision((value) => value + 1)}
-              />
-            )}
-            {page === 'blueprint' && (
-              <ProductBlueprintPage
-                key={navigationGeneration}
-                onOpenWorkItem={openWorkItem}
-                onDirtyChange={setBlueprintDirty}
-                onBusyChange={setBlueprintBusy}
-                onOpenRaw={(id) => {
-                  nav('raw', id);
-                  setRawOriginal(true);
-                }}
-              />
-            )}
-            {page === 'raw' && (
-              <RawPage
-                initialOriginal={rawOriginal}
-                initialCitation={rawCitation}
-                items={raws}
-                selectedId={selectedRawId}
-                onSelected={(id) => {
-                  setRawCitation(null);
-                  setRawOriginal(false);
-                  selectRaw(id);
-                }}
-                onOpenImport={() => setOpenImport(true)}
-                onCommitted={onRawCaptured}
-                onBodySaved={(raw) => {
-                  setRaws((previous) => previous.map((item) => (item.id === raw.id ? raw : item)));
-                  void refresh();
-                }}
-                openImport={openImport}
-                onCloseImport={() => setOpenImport(false)}
-                onDeleted={async (id) => {
-                  setRaws((previous) => previous.filter((item) => item.id !== id));
-                  if (selectedRawId === id) selectRaw(null);
-                  await refresh();
-                }}
-                processing={processingById}
-                job={job}
-                onJobStarted={handleJobStarted}
-                navigationGeneration={navigationGeneration}
-                selectionGeneration={rawSelectionGeneration}
-                onOpenDraft={setReviewDraftId}
-                onOpenWorkflow={setWorkflowId}
-                onRefresh={refresh}
-              />
-            )}
-            {page === 'wiki' && (
-              <WikiPage
-                onInitialAuditHandled={() => setPendingAudit(null)}
-                initialAudit={pendingAudit}
-                initialCheck={wikiCheckEntry}
-                onOpenRaw={(id, target) => {
-                  nav('raw', id);
-                  setRawCitation(target ?? null);
-                }}
-                onChanged={refresh}
-                initialOpenId={pendingWikiId}
-                onInitialOpenHandled={clearPendingWikiId}
-                processing={processingById}
-                onJobStarted={handleJobStarted}
-                navigationGeneration={navigationGeneration}
-                onOpenDraft={setReviewDraftId}
-                onOpenWorkflow={setWorkflowId}
-                onImport={() => {
-                  nav('raw');
-                  setOpenImport(true);
-                }}
-              />
-            )}
-            {page === 'prompt' && <PromptLibraryPage onChanged={refresh} onOpenWiki={() => nav('wiki')} />}
-            {page === 'meeting' && (
-              <MeetingPage initialCreate={meetingCreate} onRawChanged={refresh} onOpenRaw={(id) => nav('raw', id)} />
-            )}
-            {page === 'settings' && (
-              <SettingsPage
-                onImported={refresh}
-                onOpenExampleTask={(task) => {
-                  nav('prompt');
-                  window.setTimeout(
-                    () => window.dispatchEvent(new CustomEvent('prompt:generator', { detail: { task } })),
-                    0,
-                  );
-                }}
-              />
-            )}
-          </>
-        )}
+        </Suspense>
         {initialLoading && page === 'home' && <span className="loading-note">正在读取本机资料…</span>}
         {quickCaptureOpen && (
           <QuickCaptureDialog

@@ -29,6 +29,53 @@ for (const [name, value] of Object.entries({
 const { act, createElement } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { App } = await import('../app/App.tsx');
+const { LlmAvailabilityProvider, useLlmAvailability } = await import('../app/hooks/llmAvailability.tsx');
+
+test('availability polling ignores unchanged status and pauses while hidden', async (t) => {
+  let reads = 0;
+  let renders = 0;
+  let hidden = false;
+  Object.defineProperty(window.document, 'visibilityState', {
+    configurable: true,
+    get: () => (hidden ? 'hidden' : 'visible'),
+  });
+  t.after(() => Reflect.deleteProperty(window.document, 'visibilityState'));
+  t.mock.method(globalThis, 'fetch', async () => {
+    reads++;
+    return Response.json(
+      reads % 2
+        ? { heavy: { available: true }, light: { available: true } }
+        : { light: { available: true }, heavy: { available: true } },
+    );
+  });
+  function Consumer() {
+    const { status } = useLlmAvailability();
+    renders++;
+    return createElement('span', {}, String(status?.heavy.available));
+  }
+  const root = createRoot(window.document.createElement('div'));
+  try {
+    await act(async () => root.render(createElement(LlmAvailabilityProvider, { children: createElement(Consumer) })));
+    const initial = renders;
+    await act(async () => {
+      window.dispatchEvent(new window.Event('focus'));
+    });
+    assert.equal(reads, 2);
+    assert.equal(renders, initial);
+    hidden = true;
+    window.document.dispatchEvent(new window.Event('visibilitychange'));
+    window.dispatchEvent(new window.Event('focus'));
+    assert.equal(reads, 2);
+    hidden = false;
+    await act(async () => {
+      window.document.dispatchEvent(new window.Event('visibilitychange'));
+    });
+    assert.equal(reads, 3);
+    assert.equal(renders, initial);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
 
 const rawId = '11111111-1111-4111-8111-111111111111';
 const draftId = '22222222-2222-4222-8222-222222222222';
@@ -168,7 +215,7 @@ function installFetch() {
   const actionReads: string[] = [];
   globalThis.fetch = (async (input: unknown) => {
     const url = String(input);
-    if (url === '/api/raw') return response({ items: [raw] });
+    if (url === '/api/raw?summary=true') return response({ items: [raw] });
     if (url === '/api/wiki') return response({ items: [] });
     if (url === '/api/home/actions')
       return response({ items: [workflowAction], sources: { workflow: { status: 'ok' } } });
@@ -327,5 +374,70 @@ test('App侧栏导航：草稿→Raw清除审核覆盖，工作流→首页/Raw�
     assert.equal(workflowToRaw.container.querySelector('h1')?.textContent?.includes('审阅更新建议'), false);
   } finally {
     await workflowToRaw.unmount();
+  }
+});
+
+test('clicking a related Wiki inside the Prompt library displays that Wiki', async () => {
+  const mounted = await mountApp();
+  const fallback = globalThis.fetch;
+  const wiki = {
+    id: 'linked-wiki',
+    title: '关联目标',
+    body: '关联页独有正文',
+    type: 'concept',
+    domain: 'fmcg',
+    category: 'industry_basics',
+    aliases: [],
+    tags: [],
+    sources: [],
+    links: [],
+    revision: 1,
+    created: '2026-01-01',
+    updated: '2026-01-01',
+    knowledge_status: 'source_supported',
+    review_status: 'unreviewed',
+    confidence: 'low',
+    source_level: 'C',
+  };
+  const prompt = {
+    id: 'p1',
+    name: '测试模板',
+    category: 'office',
+    scenario: '',
+    body: '测试正文',
+    variables: [],
+    inputRequirements: '',
+    outputRequirements: '',
+    relatedWikiIds: [wiki.id],
+    examples: '',
+    tags: [],
+    favorite: false,
+    createdAt: '2026-01-01',
+    updatedAt: '2026-01-01',
+    version: 1,
+    source: 'manual',
+  };
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url === '/api/prompts/schema') return response({ categories: [{ id: 'office', label: '办公' }] });
+    if (url === '/api/prompts' || url.startsWith('/api/prompts?'))
+      return response({ items: [prompt], categoryCounts: { office: 1 } });
+    if (url === '/api/prompts/p1')
+      return response({ prompt, wikiLinks: [{ id: wiki.id, title: wiki.title, status: 'resolved' }] });
+    if (url.startsWith('/api/prompts/p1/')) return response({ items: [], versions: [] });
+    if (url === '/api/wiki/linked-wiki') return response(wiki);
+    return fallback(input, init);
+  };
+  const scroll = window.HTMLElement.prototype.scrollIntoView;
+  window.HTMLElement.prototype.scrollIntoView = () => {};
+  try {
+    await click(button(mounted.container, 'Prompt 工作台'));
+    await waitFor(() => !!mounted.container.querySelector('.wiki-link-row button'), '关联 Wiki 按钮');
+    await click(button(mounted.container, '打开 Wiki'));
+    await waitFor(() => !!mounted.container.textContent?.includes(wiki.body), '指定 Wiki 正文');
+  } finally {
+    window.HTMLElement.prototype.scrollIntoView = scroll;
+    globalThis.fetch = fallback;
+    await mounted.unmount();
   }
 });

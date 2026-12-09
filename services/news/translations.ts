@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { assertNoKnownSecret, type LlmProvider } from '../llm/provider.ts';
-import { readJsonFile, SerialQueue, writeJsonAtomic } from '../storage/files.ts';
+import { readJsonFile, writeJsonAtomic } from '../storage/files.ts';
 import { needsChineseTranslation, needsNewsTranslation, type NewsItem, type NewsTranslationResult } from './types.ts';
 
 const BATCH_SIZE = 5;
@@ -30,7 +30,6 @@ function translationText(value: unknown, original: NewsText): NewsText | undefin
 }
 
 export class NewsTranslations {
-  private readonly queue = new SerialQueue();
   private readonly inFlight = new Map<string, Promise<NewsText | undefined>>();
 
   constructor(
@@ -89,42 +88,40 @@ export class NewsTranslations {
     const missing = batch.filter(([hash]) => !results.has(hash));
     if (!missing.length) return results;
 
-    await this.queue.run(async () => {
-      const provider = await resolveProvider();
-      if (!provider) return;
-      const input = missing.map(([, text], id) => ({ id, ...text }));
-      let output: unknown;
-      try {
-        const { text, finishReason } = await provider.complete({
-          tier: 'light',
-          system: SYSTEM,
-          user: JSON.stringify({ items: input }),
-          timeoutMs: 30_000,
-          maxOutputBytes: 64 * 1024,
-        });
-        if (finishReason === 'length') return;
-        const json = text.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/iu, '$1');
-        output = JSON.parse(json)?.items;
-      } catch {
-        return;
-      }
-      if (!Array.isArray(output)) return;
-      await Promise.all(
-        missing.map(async ([hash, original], id) => {
-          const rows = output.filter((row) => row?.id === id);
-          if (rows.length !== 1) return;
-          const text = translationText(rows[0], original);
-          if (!text) return;
-          try {
-            assertNoKnownSecret(text, provider.secrets);
-            await writeJsonAtomic(this.cacheFile(hash), text);
-            results.set(hash, text);
-          } catch {
-            /* Keep the original available and allow an explicit retry. */
-          }
-        }),
-      );
-    });
+    const provider = await resolveProvider();
+    if (!provider) return results;
+    const input = missing.map(([, text], id) => ({ id, ...text }));
+    let output: unknown;
+    try {
+      const { text, finishReason } = await provider.complete({
+        tier: 'light',
+        system: SYSTEM,
+        user: JSON.stringify({ items: input }),
+        timeoutMs: 30_000,
+        maxOutputBytes: 64 * 1024,
+      });
+      if (finishReason === 'length') return results;
+      const json = text.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/iu, '$1');
+      output = JSON.parse(json)?.items;
+    } catch {
+      return results;
+    }
+    if (!Array.isArray(output)) return results;
+    await Promise.all(
+      missing.map(async ([hash, original], id) => {
+        const rows = output.filter((row) => row?.id === id);
+        if (rows.length !== 1) return;
+        const text = translationText(rows[0], original);
+        if (!text) return;
+        try {
+          assertNoKnownSecret(text, provider.secrets);
+          await writeJsonAtomic(this.cacheFile(hash), text);
+          results.set(hash, text);
+        } catch {
+          /* Keep the original available and allow an explicit retry. */
+        }
+      }),
+    );
     return results;
   }
 }

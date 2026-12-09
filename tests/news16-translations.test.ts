@@ -115,7 +115,7 @@ test('读取回退期刊的八源条目，批量和并发去重，按内容缓�
       const batch = input(request);
       batchSizes.push(batch.length);
       assert.ok(batch.every((entry) => Object.keys(entry).sort().join(',') === 'excerpt,id,title'));
-      started();
+      if (batchSizes.length === 2) started();
       await finishModel;
       return { items: batch.map(zh) };
     });

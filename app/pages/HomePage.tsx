@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../components/Icon';
-import { NewsHome } from './NewsPage';
+import { NewsHome } from './NewsHome';
 import type { Wiki, WorkItemSummary } from '../api';
-import { workKindLabel, workStatusLabel } from './WorkItemsPage';
+import { workKindLabel, workStatusLabel } from './work-items/workItemShared';
 import { PeriodReview } from '../components/PeriodReview';
 import { WeeklyPlanHomeCard } from '../components/home/WeeklyPlanHomeCard';
 import type { HomeAction } from '../../services/home/actions';
@@ -11,7 +11,7 @@ import type {
   CandidateFilter,
   CandidateList,
   KnowledgeHealth,
-  Raw,
+  RawListItem,
   Stats,
   WeeklyReviewTarget,
 } from '../api';
@@ -72,7 +72,7 @@ export function HomePage({
   onOpenPipeline?: (filter: CandidateFilter) => void;
   onOpenNews?: () => void;
   stats: Stats;
-  items: Raw[];
+  items: RawListItem[];
   onOpenRaw: (id?: string) => void;
   onOpenWiki: (id?: string) => void;
   onOpenPrompt: () => void;
@@ -225,12 +225,18 @@ export function HomePage({
     .flatMap((row) => (row.draftPending && row.execution?.draftId ? [row.execution.draftId] : []))
     .sort()
     .join(',');
+  const previousPipeline = useRef(pipelineDrafts);
   useEffect(() => {
     void loadActions();
     return () => {
       generation.current++;
     };
-  }, [actionsRevision, pipelineDrafts]);
+  }, [actionsRevision]);
+  useEffect(() => {
+    const previous = previousPipeline.current;
+    previousPipeline.current = pipelineDrafts;
+    if (previous !== undefined && previous !== pipelineDrafts) void loadActions();
+  }, [pipelineDrafts]);
   const openAction = async (item: HomeAction) => {
     const current = ++generation.current;
     setActionError('');

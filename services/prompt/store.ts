@@ -1,3 +1,4 @@
+import { readStaticRule } from '../storage/static-rules.ts';
 // B07: the Prompt Library. One active JSON record per prompt under `<root>/prompts/<id>.json`
 // holding both the `current` object and every immutable version snapshot, so "current updated but
 // history lost" cannot happen through two separate files. Each effective save appends a full
@@ -279,7 +280,7 @@ export class PromptStore {
   }
 
   async schema(): Promise<{ categories: PromptCategory[] }> {
-    const parsed = yaml.load(await readFile(path.join(this.rulesDir, 'prompt-rules.yaml'), 'utf8')) as {
+    const parsed = yaml.load(await readStaticRule(path.join(this.rulesDir, 'prompt-rules.yaml'))) as {
       categories?: PromptCategory[];
     };
     const categories = (parsed?.categories ?? []).map((item) => ({ id: item.id, label: item.label, help: item.help }));

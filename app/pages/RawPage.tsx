@@ -30,6 +30,8 @@ export function RawPage({
   const {
     modelDisabled,
     selected,
+    summary,
+    detailError,
     rawQuery,
     setRawQuery,
     rawStatusFilter,
@@ -191,7 +193,7 @@ export function RawPage({
                 return (
                   <button
                     key={item.id}
-                    className={`raw-list-item ${selected?.id === item.id ? 'selected' : ''}`}
+                    className={`raw-list-item ${summary?.id === item.id ? 'selected' : ''}`}
                     onClick={() => onSelected(item.id)}
                   >
                     <span className="file-icon">文</span>
@@ -225,6 +227,7 @@ export function RawPage({
               initialTranslation={importTranslation?.rawId === selected.id ? importTranslation : null}
               key={selected.id}
               item={selected}
+              bodyLength={summary && 'bodyLength' in summary ? summary.bodyLength : selected.body.length}
               state={selectedState}
               job={job}
               onStorageReconciled={(value) => {
@@ -244,6 +247,8 @@ export function RawPage({
                 })
               }
             />
+          ) : summary ? (
+            <p role="status">{detailError || '正在读取原文…'}</p>
           ) : selectedId ? (
             <div className="detail-empty" role="status">
               <span className="empty-symbol">▤</span>

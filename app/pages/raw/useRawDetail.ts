@@ -18,6 +18,7 @@ export type RawDetailProps = {
   initialCitation?: RawCitationTarget | null;
   initialTranslation: RawTranslation | null;
   item: Raw;
+  bodyLength?: number;
   state?: RawProcessingState;
   job: ExtractionJob | null;
   busy: boolean;

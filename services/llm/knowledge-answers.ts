@@ -3,7 +3,7 @@ export { answerText } from '../wiki/question-display.ts';
 import path from 'node:path';
 import { mkdir } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { SerialQueue, readJsonRecord, scanJsonRecords, writeJsonAtomic } from '../storage/files.ts';
+import { readJsonRecord, scanJsonRecords, writeJsonAtomic } from '../storage/files.ts';
 import { assertRawNotMeeting } from '../meeting/source-policy.ts';
 import { assertWikiSourcesAllowed, knowledgeRoots } from '../wiki/source-lineage.ts';
 import {
@@ -331,9 +331,25 @@ async function verifyQuestionEvidence(
       throw new KnowledgeAnswerError('ANSWER_CITATION_INVALID', '引用不匹配真实依据，已停止。');
   }
 }
-const queues = new Map<string, SerialQueue>();
+// Only callers acting on the same answer need to wait for its current operation.
+const pendingAnswers = new Map<string, Promise<void>>();
+async function runAnswerOperation<T>(file: string, operation: () => Promise<T>): Promise<T> {
+  const absolute = path.resolve(file);
+  const key = process.platform === 'win32' ? absolute.toLowerCase() : absolute;
+  const previous = pendingAnswers.get(key);
+  const result = previous ? previous.then(operation) : operation();
+  const settled = result.then(
+    () => {},
+    () => {},
+  );
+  pendingAnswers.set(key, settled);
+  try {
+    return await result;
+  } finally {
+    if (pendingAnswers.get(key) === settled) pendingAnswers.delete(key);
+  }
+}
 export class KnowledgeAnswerService {
-  private queue: SerialQueue;
   constructor(
     private deps: {
       root: string;
@@ -342,10 +358,7 @@ export class KnowledgeAnswerService {
       drafts: DraftStore;
       provider: () => LlmProvider | undefined;
     },
-  ) {
-    this.queue = queues.get(deps.root) ?? new SerialQueue();
-    queues.set(deps.root, this.queue);
-  }
+  ) {}
   private dir() {
     return path.join(this.deps.root, 'state', 'knowledge-answers');
   }
@@ -434,14 +447,14 @@ export class KnowledgeAnswerService {
     return v as any;
   }
   async ask(input: { requestId: string; question: string; retry?: boolean }): Promise<KnowledgeAnswer> {
-    return this.queue.run(async () => {
-      if (
-        !uuid(input.requestId) ||
-        typeof input.question !== 'string' ||
-        !input.question.trim() ||
-        input.question.length > 8000
-      )
-        throw new KnowledgeAnswerError('INVALID_QUESTION', '请输入不超过8000字的问题。', 400);
+    if (
+      !uuid(input.requestId) ||
+      typeof input.question !== 'string' ||
+      !input.question.trim() ||
+      input.question.length > 8000
+    )
+      throw new KnowledgeAnswerError('INVALID_QUESTION', '请输入不超过8000字的问题。', 400);
+    return runAnswerOperation(this.file(input.requestId), async () => {
       let r = await this.get(input.requestId);
       if (r) {
         if (r.question !== input.question.trim())
@@ -777,7 +790,7 @@ export class KnowledgeAnswerService {
     id: string,
     input: { key: string; resultRevision: number; preview: QuestionPreview },
   ): Promise<{ status: string; draftId?: string; reason?: string; answer: KnowledgeAnswer }> {
-    return this.queue.run(async () => {
+    return runAnswerOperation(this.file(id), async () => {
       let r = await this.get(id);
       if (!r) throw new KnowledgeAnswerError('ANSWER_MISSING', '回答不存在。', 404);
       const p = input.preview;

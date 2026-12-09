@@ -9,6 +9,7 @@ export function RawDetail({
   initialCitation,
   initialTranslation,
   item,
+  bodyLength = item.body.length,
   state,
   job,
   busy,
@@ -248,13 +249,13 @@ export function RawDetail({
                       disabled={busy}
                       onChange={(e) => setMode(e.target.value as 'standard' | 'deep')}
                     >
-                      <option value="deep" disabled={item.body.length > 30000}>
+                      <option value="deep" disabled={bodyLength > 30000}>
                         深度整理
                       </option>
                       <option value="standard">标准整理</option>
                     </select>
                     <small>
-                      {item.body.length > 30000
+                      {bodyLength > 30000
                         ? '正文超过30000字符，深度整理不可选；标准整理保留全文。'
                         : '深度整理生成结构化阅读笔记，可显式选择标准整理。'}
                     </small>

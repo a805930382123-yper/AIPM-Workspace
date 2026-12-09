@@ -1,10 +1,11 @@
+import { useRawRecord } from './raw/useRawRecord';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ApiError,
   startWorkAnalysis,
   startWorkBasisReview,
   workAnalysisRuns,
-  type Raw,
+  type RawListItem,
   type WorkAnalysisOutputV2,
   type WorkAnalysisRun,
   type WorkAnalysisRunWithReview,
@@ -370,6 +371,11 @@ function stageDraft(run: WorkAnalysisRun, output: NonNullable<WorkAnalysisRun['o
     .join('\n\n');
 }
 
+function RawPreview({ item }: { item: RawListItem }) {
+  const { raw, error } = useRawRecord(item);
+  return <p className="work-prose">{raw?.body ?? (error || '正在读取原文…')}</p>;
+}
+
 export function WorkAnalysisPanel({
   item,
   focusMaterials,
@@ -383,7 +389,7 @@ export function WorkAnalysisPanel({
 }: {
   item: Extract<WorkItem, { kind: 'product_analysis' }>;
   focusMaterials?: boolean;
-  rawById: ReadonlyMap<string, Raw>;
+  rawById: ReadonlyMap<string, RawListItem>;
   busy: boolean;
   analysisDirty: boolean;
   reloadItem: () => Promise<void>;
@@ -639,7 +645,7 @@ export function WorkAnalysisPanel({
                 return (
                   <details className="work-run-source" key={id}>
                     <summary>{raw.title} · 全部原文</summary>
-                    <p className="work-prose">{raw.body}</p>
+                    <RawPreview item={raw} />
                   </details>
                 );
               })}

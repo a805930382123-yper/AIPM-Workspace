@@ -130,7 +130,7 @@ function stubFetch(initial: Raw[], mode: 'success' | 'partial'): Harness {
     const url = String(input);
     const method = (init.method ?? 'GET').toUpperCase();
     harness.calls.push({ url, method, body: init.body });
-    if (url === '/api/raw' && method === 'GET') return reply({ items: harness.raws });
+    if (url === '/api/raw?summary=true' && method === 'GET') return reply({ items: harness.raws });
     if (url === '/api/stats') return reply(stats());
     if (url === '/api/raw-processing') return reply({ items: [] });
     if (url === '/api/raw' && method === 'POST') {

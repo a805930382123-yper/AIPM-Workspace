@@ -223,3 +223,9 @@ test('其他区保存返回受限来源时遮蔽旧引文并保留改选和其�
   assert.match(document.querySelector('#pb-pain2')!.textContent!, /打开原文/);
   await act(async () => root.unmount());
 });
+
+test('reverting an optional blueprint link restores saved field equality', async () => {
+  const { equalFields } = await import('../app/equalFields');
+  assert.equal(equalFields([{ name: '客户' }], [{ name: '客户', wikiId: undefined }]), true);
+  assert.equal(equalFields([{ name: '客户' }], [{ name: '客户', wikiId: 'wiki-a' }]), false);
+});

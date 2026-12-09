@@ -1,3 +1,4 @@
+import type { Blueprint } from '../product-blueprints/types.ts';
 import type { ProductBlueprintStore } from '../product-blueprints/store.ts';
 import type { WorkItemStore } from '../work-items/store.ts';
 import { isUuid } from '../storage/record-validators.ts';
@@ -5,39 +6,46 @@ import { StorageError } from '../storage/files.ts';
 import type { WeeklyPlanSources, WeeklyTaskLinks, WeeklyTaskView } from './types.ts';
 import { invalid } from './validation.ts';
 
+export type WeeklyBlueprintReader = Pick<ProductBlueprintStore, 'list' | 'get'> &
+  Partial<Pick<ProductBlueprintStore, 'weeklySummaries'>>;
+export function weeklyBlueprintSummary(b: Blueprint) {
+  return {
+    id: b.id,
+    title: b.title,
+    milestones: b.milestones.map(({ id, title, targetWeek, featureIds }) => ({
+      id,
+      title,
+      targetWeek,
+      featureIds,
+    })),
+    features: b.features.map(({ id, title }) => ({ id, title })),
+    hypotheses: b.values
+      .filter((v) => v.confidence === 'assumed')
+      .map((v) => ({ id: v.id, title: v.advantage.trim() || '未命名价值假设' })),
+  };
+}
 export async function loadSources(
-  blueprints: Pick<ProductBlueprintStore, 'list' | 'get'>,
+  blueprints: WeeklyBlueprintReader,
   work: Pick<WorkItemStore, 'list'>,
 ): Promise<WeeklyPlanSources> {
   const result: WeeklyPlanSources = { blueprints: [], workItems: [], errors: [] };
-  // One enumeration per source per snapshot, one safe detail read per product.
   try {
-    const list = await blueprints.list();
-    result.errors.push(
-      ...list.errors.map((e) => ({
-        id: isUuid(e.id) ? e.id : 'blueprints',
-        message: '产品来源读取失败，无法全面评估风险。',
-      })),
-    );
-    for (const item of list.items) {
-      try {
-        const { blueprint: b } = await blueprints.get(item.id);
-        result.blueprints.push({
-          id: b.id,
-          title: b.title,
-          milestones: b.milestones.map(({ id, title, targetWeek, featureIds }) => ({
-            id,
-            title,
-            targetWeek,
-            featureIds,
-          })),
-          features: b.features.map(({ id, title }) => ({ id, title })),
-          hypotheses: b.values
-            .filter((v) => v.confidence === 'assumed')
-            .map((v) => ({ id: v.id, title: v.advantage.trim() || '未命名价值假设' })),
-        });
-      } catch {
-        result.errors.push({ id: item.id, message: '产品详情读取失败，无法全面评估风险。' });
+    if (blueprints.weeklySummaries) Object.assign(result, await blueprints.weeklySummaries());
+    else {
+      const list = await blueprints.list();
+      result.errors.push(
+        ...list.errors.map((e) => ({
+          id: isUuid(e.id) ? e.id : 'blueprints',
+          message: '产品来源读取失败，无法全面评估风险。',
+        })),
+      );
+      for (const item of list.items) {
+        try {
+          const { blueprint: b } = await blueprints.get(item.id);
+          result.blueprints.push(weeklyBlueprintSummary(b));
+        } catch {
+          result.errors.push({ id: item.id, message: '产品详情读取失败，无法全面评估风险。' });
+        }
       }
     }
   } catch {

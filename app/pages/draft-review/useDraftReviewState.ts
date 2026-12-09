@@ -116,39 +116,55 @@ export function useDraftReviewState({ draftId, onBack, onCommitted, onOpenWorkfl
     );
   const canCheckDuplicates = Boolean(view && !view.input && !view.outcomeDigest && !readOnly && pages.length > 0);
 
+  const duplicateJobs = useRef(new Map<string, { page: PageDraft; cancel: () => void }>());
+  useEffect(() => {
+    const jobs = duplicateJobs.current;
+    return () => {
+      for (const job of jobs.values()) job.cancel();
+      jobs.clear();
+    };
+  }, [draftId, canCheckDuplicates, view?.revision]);
   useEffect(() => {
     if (!canCheckDuplicates) return;
-    let active = true;
-    const timer = window.setTimeout(async () => {
-      const results = await Promise.all(
-        pages.map(async (page) => {
-          try {
-            return [page.pageId, await duplicateCandidates(draftId, page.pageId, duplicateInput(page)), null] as const;
-          } catch (problem) {
-            return [page.pageId, null, problem instanceof Error ? problem.message : '候选查询失败。'] as const;
-          }
-        }),
-      );
-      if (!active) return;
-      setDuplicateViews((current) => ({
-        ...current,
-        ...Object.fromEntries(
-          results
-            .filter((item): item is readonly [string, DuplicateResult, null] => item[1] !== null)
-            .map(([id, value]) => [id, value]),
-        ),
-      }));
-      setDuplicateErrors((current) => {
-        const next = { ...current };
-        for (const [id, value] of results) if (value !== null) delete next[id];
-        for (const [id, , errorMessage] of results) if (errorMessage !== null) next[id] = errorMessage;
-        return next;
+    const jobs = duplicateJobs.current;
+    const ids = new Set(pages.map((page) => page.pageId));
+    for (const [id, job] of jobs) {
+      if (!ids.has(id)) {
+        job.cancel();
+        jobs.delete(id);
+      }
+    }
+    for (const page of pages) {
+      const previous = jobs.get(page.pageId);
+      if (previous?.page === page) continue;
+      previous?.cancel();
+      let active = true;
+      const timer = window.setTimeout(async () => {
+        try {
+          const result = await duplicateCandidates(draftId, page.pageId, duplicateInput(page));
+          if (!active) return;
+          setDuplicateViews((current) => ({ ...current, [page.pageId]: result }));
+          setDuplicateErrors((current) => {
+            const next = { ...current };
+            delete next[page.pageId];
+            return next;
+          });
+        } catch (problem) {
+          if (active)
+            setDuplicateErrors((current) => ({
+              ...current,
+              [page.pageId]: problem instanceof Error ? problem.message : '候选查询失败。',
+            }));
+        }
+      }, 100);
+      jobs.set(page.pageId, {
+        page,
+        cancel() {
+          active = false;
+          window.clearTimeout(timer);
+        },
       });
-    }, 100);
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-    };
+    }
   }, [draftId, canCheckDuplicates, view?.revision, pages]);
   const updatePage = (pageId: string, patch: Partial<PageDraft>) => {
     const currentPage = pages.find((page) => page.pageId === pageId);

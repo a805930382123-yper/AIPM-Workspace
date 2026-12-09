@@ -1,9 +1,11 @@
+import { useRawRecord } from './useRawRecord';
 import type { RawCitationTarget } from '../../components/WikiQuestionPanel';
 import { useEffect, useRef, useState } from 'react';
 import { useLlmDisabled } from '../../hooks/llmAvailability';
 import type {
   ExtractionJob,
   Raw,
+  RawListItem,
   RawTranslation,
   RawProcessingState,
   RawStatus,
@@ -15,7 +17,7 @@ import { ApiError, api, knowledgeWorkflows, sourceLabels, extractionJob, startEx
 export type RawPageProps = {
   initialOriginal?: boolean;
   initialCitation?: RawCitationTarget | null;
-  items: Raw[];
+  items: RawListItem[];
   selectedId: string | null;
   onSelected: (id: string) => void;
   onOpenImport: () => void;
@@ -47,7 +49,8 @@ export function useRawSelection({
   selectionGeneration = 0,
 }: RawPageProps) {
   const modelDisabled = useLlmDisabled();
-  const selected = items.find((item) => item.id === selectedId) ?? (selectedId ? null : (items[0] ?? null));
+  const summary = items.find((item) => item.id === selectedId) ?? (selectedId ? null : (items[0] ?? null));
+  const { raw: selected, error: detailError } = useRawRecord(summary);
   const [rawQuery, setRawQuery] = useState('');
   const [rawStatusFilter, setRawStatusFilter] = useState<'all' | RawStatus>('all');
   const normalizedRawQuery = rawQuery.trim().toLowerCase();
@@ -170,6 +173,8 @@ export function useRawSelection({
 
   return {
     modelDisabled,
+    summary,
+    detailError,
     selected,
     rawQuery,
     setRawQuery,

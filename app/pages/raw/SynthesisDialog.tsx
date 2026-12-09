@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useDialogFocus } from '../../components/useDialogFocus';
 import { useLlmDisabled } from '../../hooks/llmAvailability';
-import type { Raw, Wiki } from '../../api';
+import type { RawListItem, Wiki } from '../../api';
 import { startSynthesisWorkflow } from '../../api';
 
 export function SynthesisDialog({
@@ -10,7 +10,7 @@ export function SynthesisDialog({
   onClose,
   onCreated,
 }: {
-  items: Raw[];
+  items: RawListItem[];
   sourcePages: Wiki[];
   onClose: () => void;
   onCreated: (workflowId: string) => void;
