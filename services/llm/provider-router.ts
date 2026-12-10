@@ -18,6 +18,7 @@ import {
 } from './config.ts';
 import {
   DEFAULT_LLM_TIMEOUT_MS,
+  streamCompletion,
   assertNoKnownSecret,
   LlmError,
   OpenAiCompatibleProvider,
@@ -391,6 +392,9 @@ export class LlmAttemptLedger {
 }
 
 export class ProviderRouter implements LlmProvider {
+  stream(request: LlmCompletionRequest) {
+    return streamCompletion(this, request);
+  }
   readonly name: string;
   readonly model: string;
   readonly secrets: readonly string[];
@@ -418,6 +422,16 @@ export class ProviderRouter implements LlmProvider {
     const tier = request.tier ?? 'heavy';
     const { preferred, primary, backup } = this.config;
     const route: LlmRouteEvidence = { callId: randomUUID(), tier, fallback: false, attempts: [] };
+    let delivered = false;
+    const onText = request.onText;
+    if (onText)
+      request = {
+        ...request,
+        onText: async (text) => {
+          delivered = true;
+          await onText(text);
+        },
+      };
     const attempt = (endpoint: RouteEndpoint) => {
       const target = endpoint[tier];
       const timeoutMs = request.timeoutMs ?? endpoint.timeoutMs;
@@ -476,6 +490,7 @@ export class ProviderRouter implements LlmProvider {
         const failed = route.attempts[0];
         if (
           request.singleAttempt ||
+          delivered ||
           !primary ||
           !backup ||
           primary[tier].matchesTarget(backup[tier]) ||

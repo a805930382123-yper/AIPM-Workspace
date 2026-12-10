@@ -1,3 +1,5 @@
+import { StudioPanel } from './StudioPanel';
+import { BlueprintCanvas } from './BlueprintCanvas';
 import { equalFields } from '../../equalFields';
 import { useEffect, useState } from 'react';
 import { api, ApiError, dateText } from '../../api/client';
@@ -115,6 +117,9 @@ export function BlueprintWorkspace({
     const section = new URLSearchParams(window.location.search).get('blueprintSection');
     return extraTabs.find(([key]) => key === section)?.[0] ?? 'background';
   });
+  const [canvas, setCanvas] = useState(!new URLSearchParams(window.location.search).has('blueprintSection'));
+  const [studioKey, setStudioKey] = useState(0);
+  const [restricted, setRestricted] = useState<[string, string][]>([]);
   const [review, setReview] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [title, setTitle] = useState('');
@@ -129,7 +134,7 @@ export function BlueprintWorkspace({
   const saved = detail?.blueprint;
   const dirty = (section: Section) =>
     !!draft && !!saved && sectionKeys[section].some((key) => !equalFields(draft[key], saved[key]));
-  const anyDirty = tabs.some(([s]) => dirty(s));
+  const anyDirty = !!draft && !!saved && !equalFields(draft, saved);
   const hasUnsavedChanges = anyDirty || Boolean(review?.trim());
   const selectTab = (next: WorkspaceTab) => {
     setTab(next);
@@ -171,6 +176,16 @@ export function BlueprintWorkspace({
           : ''),
     );
   };
+  useEffect(() => {
+    if (!canvas) return;
+    const ac = new AbortController();
+    void api<{ restrictedRawIds?: string[] }>('/api/product-blueprints/sources?studio=true', { signal: ac.signal })
+      .then((result) => {
+        if (!ac.signal.aborted) setRestricted((result.restrictedRawIds ?? []).map((id) => [id, '受限 Raw']));
+      })
+      .catch(() => {});
+    return () => ac.abort();
+  }, [canvas]);
   const open = async (id: string) => {
     if (hasUnsavedChanges && !window.confirm('存在未保存的修改，确定离开当前构想吗？')) return;
     setError('');
@@ -182,6 +197,8 @@ export function BlueprintWorkspace({
       setReview(null);
       selectTab('background');
       setSelectedId(id);
+      setCanvas(true);
+      setStudioKey((v) => v + 1);
     } catch (e) {
       fail(e);
     } finally {
@@ -197,9 +214,9 @@ export function BlueprintWorkspace({
     }>('/api/product-blueprints/sources')
       .then(({ raw, wiki, workItems }) =>
         setChoices({
-          raw: raw.map((i) => [i.id, i.title]),
-          wiki: wiki.map((i) => [i.id, i.title]),
-          workItems: workItems.map((i) => [i.id, i.title]),
+          raw: raw.filter((i) => i.title).map((i) => [i.id, i.title]),
+          wiki: wiki.filter((i) => i.title).map((i) => [i.id, i.title]),
+          workItems: workItems.filter((i) => i.title).map((i) => [i.id, i.title]),
         }),
       )
       .catch(fail);
@@ -236,6 +253,8 @@ export function BlueprintWorkspace({
       setDraft(next.blueprint);
       setSelectedId(next.blueprint.id);
       selectTab('background');
+      setCanvas(true);
+      setStudioKey((v) => v + 1);
       setTitle('');
       setOneLiner('');
       await refresh();
@@ -247,6 +266,8 @@ export function BlueprintWorkspace({
   };
   const back = () => {
     if (hasUnsavedChanges && !window.confirm('存在未保存的修改，确定返回列表吗？')) return;
+    setCanvas(true);
+    setStudioKey((v) => v + 1);
     setDetail(null);
     setDraft(null);
     setReview(null);
@@ -260,6 +281,8 @@ export function BlueprintWorkspace({
     setError('');
     try {
       await deleteBlueprint(detail.blueprint.id, detail.blueprint.revision);
+      setCanvas(true);
+      setStudioKey((v) => v + 1);
       setDetail(null);
       setDraft(null);
       setReview(null);
@@ -272,15 +295,15 @@ export function BlueprintWorkspace({
       setBusy(false);
     }
   };
-  const download = async () => {
+  const download = async (prd = false) => {
     if (!detail) return;
     try {
-      const content = await exportBlueprint(detail.blueprint.id);
+      const content = await exportBlueprint(detail.blueprint.id, prd);
       const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
       const href = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = href;
-      a.download = detail.blueprint.title + '.md';
+      a.download = detail.blueprint.title + (prd ? '-PRD.md' : '.md');
       a.click();
       URL.revokeObjectURL(href);
     } catch (e) {
@@ -295,6 +318,7 @@ export function BlueprintWorkspace({
         : collection === 'features'
           ? 'features'
           : 'concept';
+    setCanvas(false);
     selectTab(next);
     window.setTimeout(() => {
       const node = document.getElementById('pb-' + id);
@@ -312,6 +336,29 @@ export function BlueprintWorkspace({
       return { ...current, workItems: [...items] };
     });
   };
+  const saveDocument = async () => {
+    if (!draft || !saved || busy || !anyDirty) return;
+    setBusy(true);
+    setError('');
+    try {
+      const next = await saveBlueprint(draft.id, saved.revision, 'document', draft);
+      applyDetail(next);
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  useEffect(() => {
+    const saveKey = (event: KeyboardEvent) => {
+      if (draft && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        void saveDocument();
+      }
+    };
+    window.addEventListener('keydown', saveKey);
+    return () => window.removeEventListener('keydown', saveKey);
+  });
   return (
     <div className="pb-page">
       <header className="pb-heading">
@@ -329,6 +376,24 @@ export function BlueprintWorkspace({
         <div className="global-error" role="alert">
           {error}
         </div>
+      )}
+      {canvas && (
+        <StudioPanel
+          key={studioKey}
+          detail={detail}
+          choices={choices}
+          restricted={restricted}
+          dirty={anyDirty}
+          busy={busy}
+          setBusy={setBusy}
+          create={async (brief) => {
+            const next = await createBlueprint(brief.trim().slice(0, 80), '', { brief: brief.trim() });
+            applyDetail(next);
+            setSelectedId(next.blueprint.id);
+            return next;
+          }}
+          apply={applyDetail}
+        />
       )}
       {!detail || !draft ? (
         <>
@@ -379,6 +444,15 @@ export function BlueprintWorkspace({
               </span>
             </div>
             <div>
+              <button type="button" disabled={busy} onClick={() => setCanvas(!canvas)}>
+                {canvas ? '切换旧表单' : '产品全景画布'}
+              </button>
+              <button type="button" disabled={busy || !anyDirty} onClick={() => void saveDocument()}>
+                保存整份构想
+              </button>
+              <button type="button" disabled={busy || anyDirty} onClick={() => void download(true)}>
+                导出 PRD
+              </button>
               <button type="button" onClick={() => void download()}>
                 下载 Markdown
               </button>{' '}
@@ -397,7 +471,10 @@ export function BlueprintWorkspace({
                     key={s}
                     className={tab === s ? 'active' : ''}
                     aria-pressed={tab === s}
-                    onClick={() => selectTab(s)}
+                    onClick={() => {
+                      setCanvas(false);
+                      selectTab(s);
+                    }}
                   >
                     {label}
                     {dirty(s) ? ' •' : ''}
@@ -410,14 +487,21 @@ export function BlueprintWorkspace({
                     disabled={busy}
                     aria-pressed={tab === key}
                     className={tab === key ? 'active' : ''}
-                    onClick={() => selectTab(key)}
+                    onClick={() => {
+                      setCanvas(false);
+                      selectTab(key);
+                    }}
                   >
                     {label}
                     {key === 'snapshots' && review?.trim() ? ' •' : ''}
                   </button>
                 ))}
               </nav>
-              {tab === 'ai' ? (
+              {canvas ? (
+                <fieldset disabled={busy} className="pb-canvas-frame">
+                  <BlueprintCanvas draft={draft} change={setDraft} />
+                </fieldset>
+              ) : tab === 'ai' ? (
                 <BlueprintAiPanel
                   key={detail.blueprint.id}
                   detail={detail}
@@ -464,7 +548,7 @@ export function BlueprintWorkspace({
                     {tab === 'background' && (
                       <Background
                         draft={draft}
-                        saved={detail.blueprint}
+                        saved={draft}
                         detail={detail}
                         choices={choices}
                         change={setDraft}
@@ -474,7 +558,7 @@ export function BlueprintWorkspace({
                     {tab === 'users' && (
                       <Users
                         draft={draft}
-                        saved={detail.blueprint}
+                        saved={draft}
                         detail={detail}
                         choices={choices}
                         change={setDraft}
@@ -482,31 +566,13 @@ export function BlueprintWorkspace({
                       />
                     )}
                     {tab === 'values' && (
-                      <Values
-                        draft={draft}
-                        saved={detail.blueprint}
-                        detail={detail}
-                        change={setDraft}
-                        onOpenRaw={onOpenRaw}
-                      />
+                      <Values draft={draft} saved={draft} detail={detail} change={setDraft} onOpenRaw={onOpenRaw} />
                     )}
                     {tab === 'features' && (
-                      <Features
-                        draft={draft}
-                        saved={detail.blueprint}
-                        detail={detail}
-                        change={setDraft}
-                        onOpenRaw={onOpenRaw}
-                      />
+                      <Features draft={draft} saved={draft} detail={detail} change={setDraft} onOpenRaw={onOpenRaw} />
                     )}
                     {tab === 'concept' && (
-                      <Concept
-                        draft={draft}
-                        saved={detail.blueprint}
-                        detail={detail}
-                        change={setDraft}
-                        onOpenRaw={onOpenRaw}
-                      />
+                      <Concept draft={draft} saved={draft} detail={detail} change={setDraft} onOpenRaw={onOpenRaw} />
                     )}
                   </fieldset>
                   <div className="pb-save">

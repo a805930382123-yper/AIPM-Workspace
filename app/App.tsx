@@ -654,6 +654,7 @@ export function App() {
               )}
               {page === 'blueprint' && (
                 <ProductBlueprintPage
+                  onOpenWeeklyReview={openWeeklyReview}
                   key={navigationGeneration}
                   onOpenWorkItem={openWorkItem}
                   onDirtyChange={setBlueprintDirty}

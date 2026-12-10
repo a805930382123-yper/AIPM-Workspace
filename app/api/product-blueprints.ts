@@ -10,17 +10,18 @@ import type {
 const url = (id: string) => `/api/product-blueprints/${encodeURIComponent(id)}`;
 export const listBlueprints = () =>
   api<{ items: Blueprint[]; errors: { id: string; message: string }[] }>('/api/product-blueprints');
-export const createBlueprint = (title: string, oneLiner: string) =>
-  api<BlueprintDetail>('/api/product-blueprints', { method: 'POST', body: JSON.stringify({ title, oneLiner }) });
+export const createBlueprint = (title: string, oneLiner: string, seed?: Blueprint['seed']) =>
+  api<BlueprintDetail>('/api/product-blueprints', { method: 'POST', body: JSON.stringify({ title, oneLiner, seed }) });
 export const getBlueprint = (id: string) => api<BlueprintDetail>(url(id));
-export const saveBlueprint = (id: string, baseRevision: number, section: string, data: unknown) =>
+export const saveBlueprint = async (id: string, baseRevision: number, section: string, data: unknown) =>
   api<BlueprintDetail & { idMap: Record<string, string> }>(url(id), {
     method: 'PUT',
+    ...(section === 'document' ? { headers: { 'X-FMCG-Weekly-Plan-Token': await getWeeklyPlanWriteToken() } } : {}),
     body: JSON.stringify({ baseRevision, section, data }),
   });
 export const deleteBlueprint = (id: string, baseRevision: number) =>
   api<void>(url(id), { method: 'DELETE', body: JSON.stringify({ baseRevision }) });
-export const exportBlueprint = (id: string) => apiText(`${url(id)}/export`);
+export const exportBlueprint = (id: string, prd = false) => apiText(`${url(id)}/export${prd ? '?format=prd' : ''}`);
 
 const runsUrl = (id: string) => `${url(id)}/ai-runs`;
 const runUrl = (id: string, runId: string) => `${runsUrl(id)}/${encodeURIComponent(runId)}`;

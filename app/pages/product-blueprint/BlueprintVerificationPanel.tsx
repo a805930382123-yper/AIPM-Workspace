@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react';
-import { confirmVerification, createVerification } from '../../api/blueprint-verification';
+import { confirmVerification, createVerification, verificationQuotes } from '../../api/blueprint-verification';
 import { ApiError } from '../../api/client';
 import { getBlueprint } from '../../api/product-blueprints';
 import { workItem } from '../../api/work-items';
@@ -20,6 +20,7 @@ type Review = {
   text: string;
   rawId: string;
   quote: string;
+  candidates: { rawId: string; quote: string }[];
   severity: Pain['severity'];
 };
 
@@ -101,7 +102,14 @@ export function BlueprintVerificationPanel({
         setError('请先在工作事项中保存「已确认结论」。');
         return;
       }
+      const candidates = await verificationQuotes(blueprint.id, entry.workItemId)
+        .then((result) => result.items)
+        .catch(() => {
+          setMessage('候选引文读取失败，仍可手动选择 Raw 并核对原文。');
+          return [];
+        });
       setReview({
+        candidates,
         entry,
         workItemRevision: item.revision,
         baseRevision: blueprint.revision,
@@ -186,6 +194,17 @@ export function BlueprintVerificationPanel({
               <fieldset className="pb-form" disabled={disabled}>
                 <p>选择构想和工作事项均已关联的 Raw，粘贴逐字引文。</p>
                 {!availableRaw.length && <p>请在构想背景和工作事项资料区关联同一份可用 Raw。</p>}
+                {review.candidates?.map(({ rawId, quote }, index) => (
+                  <label key={index}>
+                    <input
+                      type="radio"
+                      name={heading}
+                      checked={review.rawId === rawId && review.quote === quote}
+                      onChange={() => setReview({ ...review, rawId, quote })}
+                    />
+                    {availableRaw.find((raw) => raw.id === rawId)?.title} · {quote}
+                  </label>
+                ))}
                 <label className="pb-field">
                   <span>已保存的已确认结论</span>
                   <textarea rows={3} value={review.conclusion} readOnly />

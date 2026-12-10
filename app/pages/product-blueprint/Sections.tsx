@@ -517,6 +517,11 @@ export function Concept({ draft: d, saved, change }: Props) {
               change({ ...d, milestones: d.milestones.map((x) => (x.id === m.id ? { ...x, targetWeek } : x)) })
             }
           />
+          <WeekPresets
+            onSelect={(targetWeek) =>
+              change({ ...d, milestones: d.milestones.map((x) => (x.id === m.id ? { ...x, targetWeek } : x)) })
+            }
+          />
           <Multi
             label="包含功能"
             values={m.featureIds}
@@ -538,3 +543,4 @@ export function Concept({ draft: d, saved, change }: Props) {
     </>
   );
 }
+import { WeekPresets } from './WeekPresets';

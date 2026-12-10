@@ -20,5 +20,14 @@ async function writeVerification(
 }
 
 export const createVerification = (id: string, input: BlueprintVerificationCreate) => writeVerification(id, '', input);
+export async function verificationQuotes(id: string, workItemId: string) {
+  const token = await getWeeklyPlanWriteToken();
+  return api<{ items: { rawId: string; quote: string }[] }>(
+    `/api/product-blueprints/${encodeURIComponent(id)}/verifications/${encodeURIComponent(workItemId)}/quotes`,
+    {
+      headers: { 'X-FMCG-Weekly-Plan-Token': token },
+    },
+  );
+}
 export const confirmVerification = (id: string, input: BlueprintVerificationConfirmation) =>
   writeVerification(id, '/confirm', input);

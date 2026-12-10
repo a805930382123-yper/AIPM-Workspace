@@ -37,6 +37,14 @@ export type Feature = {
   valueIds: string[];
   priority: 'must' | 'should' | 'could' | 'wont';
   phase: 'mvp' | 'v1' | 'later';
+  moduleId?: string;
+  userStory?: string;
+  trigger?: string;
+  interactionFlow?: string[];
+  businessRules?: string[];
+  edgeCases?: string[];
+  acceptanceCriteria?: string[];
+  assumptionDriven?: boolean;
   wontReason: string;
 };
 export type Metric = { id: string; name: string; definition: string; target: string };
@@ -57,7 +65,52 @@ export type BlueprintVerificationConfirmation = BlueprintVerificationCreate & {
   text: string;
   severity: Pain['severity'];
 };
+export type BlueprintFlow = {
+  id: string;
+  name: string;
+  nodes: { id: string; label: string; featureIds?: string[]; painIds?: string[] }[];
+  edges: { from: string; to: string; label?: string }[];
+};
+export type BlueprintStateMachine = BlueprintFlow;
+export type BlueprintBoundary = { id: string; name: string; description: string };
+export type BlueprintEntity = { id: string; name: string; fields: string[] };
+export type BlueprintDecision = { id: string; title: string; rationale: string };
+export type BlueprintProposal = {
+  id: string;
+  kind:
+    | 'positioning'
+    | 'persona'
+    | 'scenario'
+    | 'pain'
+    | 'value'
+    | 'module'
+    | 'feature'
+    | 'flow'
+    | 'boundary'
+    | 'question'
+    | 'stateMachine'
+    | 'entity'
+    | 'decision';
+  data: Record<string, unknown>;
+};
 export type Blueprint = {
+  seed?: { brief?: string; researchQuestions?: string[] };
+  businessLogic?: {
+    coreFlows?: BlueprintFlow[];
+    stateMachines?: BlueprintStateMachine[];
+    systemBoundaries?: BlueprintBoundary[];
+  };
+  modules?: { id: string; name: string; summary?: string }[];
+  dataModel?: { entities?: BlueprintEntity[] };
+  decisions?: BlueprintDecision[];
+  batchAdoptions?: {
+    runId: string;
+    itemId: string;
+    key?: string;
+    targetId?: string;
+    revision: number;
+    sources?: Blueprint['links'];
+  }[];
   id: string;
   revision: number;
   createdAt: string;

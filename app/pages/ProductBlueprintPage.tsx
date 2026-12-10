@@ -3,15 +3,18 @@ import { BlueprintWorkspace } from './product-blueprint/BlueprintWorkspace';
 import { WeeklyPlanPanel } from './weekly-plan/WeeklyPlanPanel';
 import { updateRouteQuery } from '../router/routes';
 import '../weekly-plan.css';
+import { currentWeek } from '../../services/weekly-plans/week';
 
 export function ProductBlueprintPage({
   onOpenRaw,
   onOpenWorkItem = () => {},
+  onOpenWeeklyReview,
   onDirtyChange,
   onBusyChange,
 }: {
   onOpenRaw: (id: string) => void;
   onOpenWorkItem?: (id: string) => void;
+  onOpenWeeklyReview?: (week: string) => void;
   onDirtyChange: (dirty: boolean) => void;
   onBusyChange: (busy: boolean) => void;
 }) {
@@ -66,6 +69,11 @@ export function ProductBlueprintPage({
         <button type="button" aria-pressed={tab === 'weekly'} onClick={() => changeTab('weekly')}>
           周计划
         </button>
+        {tab === 'weekly' && onOpenWeeklyReview && (
+          <button type="button" onClick={() => onOpenWeeklyReview(currentWeek())}>
+            打开本周回顾
+          </button>
+        )}
       </nav>
       {tab === 'weekly' ? (
         <WeeklyPlanPanel onDirtyChange={reportDirty} onBusyChange={reportBusy} />

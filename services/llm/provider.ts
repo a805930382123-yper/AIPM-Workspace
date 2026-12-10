@@ -34,6 +34,7 @@ export class LlmError extends Error {
 }
 
 export type LlmCompletionRequest = {
+  onText?: (text: string) => Promise<void>;
   system: string;
   user: string;
   timeoutMs?: number;
@@ -68,6 +69,7 @@ function readUsage(value?: WireUsage): LlmCompletion['usage'] {
     return { promptTokens, completionTokens, totalTokens };
 }
 export interface LlmProvider {
+  stream?(request: LlmCompletionRequest): AsyncIterable<string>;
   readonly name: string;
   readonly model: string;
   /** Non-secret endpoint identity used only to bind validated extraction checkpoints. */
@@ -78,6 +80,29 @@ export interface LlmProvider {
 }
 
 export const REDACTED = '[redacted]';
+
+export async function* streamCompletion(provider: LlmProvider, request: LlmCompletionRequest): AsyncGenerator<string> {
+  const pipe = new TransformStream<string, string>();
+  const reader = pipe.readable.getReader();
+  const writer = pipe.writable.getWriter();
+  const controller = new AbortController();
+  const signal = request.signal ? AbortSignal.any([request.signal, controller.signal]) : controller.signal;
+  const completed = provider.complete({ ...request, signal, onText: (text) => writer.write(text) }).then(
+    () => writer.close(),
+    (error) => writer.abort(error),
+  );
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) return;
+      yield chunk.value;
+    }
+  } finally {
+    controller.abort();
+    await reader.cancel().catch(() => undefined);
+    await completed;
+  }
+}
 
 /** Reject any provider result that contains a credential in a parsed JSON key or value. */
 export function assertNoKnownSecret(value: unknown, secrets: readonly string[] = []): void {
@@ -192,6 +217,9 @@ async function readCapped(response: Response, maxBytes: number): Promise<string>
 }
 
 export class OpenAiCompatibleProvider implements LlmProvider {
+  stream(request: LlmCompletionRequest) {
+    return streamCompletion(this, request);
+  }
   readonly name = 'openai-compatible';
   constructor(private readonly config: LlmConfig) {}
   get model() {
@@ -397,7 +425,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
         headers: { 'content-type': 'application/json', authorization: `Bearer ${this.config.apiKey}` },
         body: JSON.stringify({
           model,
-          stream: false,
+          stream: !!request.onText,
           ...(media
             ? {
                 ...(media.omitTemperature || officialReasoning ? {} : { temperature: 0.1 }),
@@ -412,7 +440,9 @@ export class OpenAiCompatibleProvider implements LlmProvider {
             { role: 'system', content: request.system },
             { role: 'user', content: userContent },
           ],
-          ...(constrainedFlash ? { reasoning_effort: 'low', response_format: { type: 'json_object' } } : {}),
+          ...(constrainedFlash && !request.onText
+            ? { reasoning_effort: 'low', response_format: { type: 'json_object' } }
+            : {}),
           ...(structured
             ? { response_format: { type: 'json_schema', json_schema: { ...structured, strict: true } } }
             : {}),
@@ -428,6 +458,47 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       if (!response.ok) {
         upstreamStatus = response.status;
         throw await this.httpError(response, request.maxOutputBytes, !!media);
+      }
+      if (request.onText) {
+        if (!response.body) throw new LlmError('LLM_EMPTY_RESULT', 'Provider 返回了空数据流。');
+        const decoder = new TextDecoder();
+        const reader = response.body.getReader();
+        let pending = '',
+          content = '',
+          bytes = 0,
+          finishReason: string | null = null;
+        try {
+          for (;;) {
+            const chunk = await reader.read();
+            pending += chunk.done ? decoder.decode() + '\n' : decoder.decode(chunk.value, { stream: true });
+            const lines = pending.split('\n');
+            pending = lines.pop()!;
+            if (Buffer.byteLength(pending) > request.maxOutputBytes + 65536)
+              throw new LlmError('LLM_OUTPUT_TRUNCATED', '流事件超过上限。');
+            for (const line of lines) {
+              if (!line.startsWith('data:')) continue;
+              const data = line.slice(5).trim();
+              if (data === '[DONE]') {
+                if (!content.trim() || (finishReason && finishReason !== 'stop'))
+                  throw new LlmError('LLM_OUTPUT_TRUNCATED', '草稿流未完整结束。');
+                return { text: content, bytes, finishReason };
+              }
+              const frame = JSON.parse(data);
+              if (frame.error) throw new LlmError('LLM_PROVIDER_ERROR', 'Provider 中断了草稿流。');
+              const choice = frame.choices?.[0];
+              finishReason = choice?.finish_reason ?? finishReason;
+              const delta = choice?.delta?.content;
+              if (typeof delta !== 'string' || !delta) continue;
+              bytes += Buffer.byteLength(delta);
+              if (bytes > request.maxOutputBytes) throw new LlmError('LLM_OUTPUT_TRUNCATED', '草稿输出超过上限。');
+              content += delta;
+              await request.onText(delta);
+            }
+            if (chunk.done) throw new LlmError('LLM_OUTPUT_TRUNCATED', '草稿流提前结束。');
+          }
+        } finally {
+          await reader.cancel().catch(() => undefined);
+        }
       }
       const text = await readCapped(response, request.maxOutputBytes);
       let payload: {

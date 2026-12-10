@@ -243,6 +243,9 @@ export function BlueprintAiPanel({
                       onChange={(e) => setWeeks(weeks.map((previous, i) => (i === index ? e.target.value : previous)))}
                     />
                   </label>
+                  <WeekPresets
+                    onSelect={(value) => setWeeks(weeks.map((previous, i) => (i === index ? value : previous)))}
+                  />
                   {index >= 2 && (
                     <button type="button" onClick={() => setWeeks(weeks.filter((_, i) => i !== index))}>
                       移除此周
@@ -358,3 +361,4 @@ export function BlueprintAiPanel({
     </section>
   );
 }
+import { WeekPresets } from './WeekPresets';

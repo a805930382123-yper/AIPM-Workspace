@@ -8,6 +8,8 @@ import { assertWikiSourcesAllowed } from '../wiki/source-lineage.ts';
 import type { WorkItemStore } from '../work-items/store.ts';
 import { isUuid } from '../storage/record-validators.ts';
 import { readJsonRecord, scanJsonRecords, SerialQueue, StorageError, writeJsonAtomic } from '../storage/files.ts';
+import { applyProposal, remapDesign, validateDesign } from './design.ts';
+import type { BlueprintProposal } from './types.ts';
 import { checksFor } from './checks.ts';
 import type { BlueprintAiReceipt } from './ai-types.ts';
 import type { WeeklyPlanSources } from '../weekly-plans/types.ts';
@@ -176,6 +178,7 @@ function validate(b: Blueprint): void {
       }
     }
   }
+  validateDesign(b, ids);
 }
 function references(b: Blueprint) {
   const result: { collection: Collection; id: string; field: string; target: Collection; targetId: string }[] = [];
@@ -316,10 +319,32 @@ export class ProductBlueprintStore {
       this.root,
     );
   }
+  private async checkStudioSources(b: Blueprint) {
+    const sources = b.batchAdoptions?.flatMap((r) => (r.sources ? [r.sources] : []));
+    if (!sources?.length) return;
+    const rawIds = new Set(sources.flatMap((s) => s.rawIds));
+    for (const id of new Set(sources.flatMap((s) => s.workItemIds))) {
+      const work = await this.work.get(id);
+      for (const rawId of work.rawIds) rawIds.add(rawId);
+    }
+    for (const id of rawIds) if (!(await this.raw(id)).raw) throw new SourcePolicyError('构想草稿的原文依据不可用。');
+    for (const id of new Set(sources.flatMap((s) => s.wikiIds)))
+      if (!(await this.wikiDisplay(id)).available) throw new SourcePolicyError('构想草稿的 Wiki 依据不可用。');
+  }
   async list() {
     const scan = await this.scanBlueprints();
+    const visible: typeof scan.records = [];
+    const hidden: { id: string; message: string }[] = [];
+    for (const entry of scan.records) {
+      try {
+        await this.checkStudioSources(entry.value);
+        visible.push(entry);
+      } catch {
+        hidden.push({ id: entry.value.id, message: '构想来源不可用。' });
+      }
+    }
     return {
-      items: scan.records
+      items: visible
         .map(({ value: b }) => ({
           id: b.id,
           title: b.title,
@@ -329,10 +354,13 @@ export class ProductBlueprintStore {
           revision: b.revision,
         }))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-      errors: scan.issues.map((i) => ({
-        id: path.basename(i.file, '.json'),
-        message: `记录不可读取（${i.reason}），原文件已保留。`,
-      })),
+      errors: [
+        ...hidden,
+        ...scan.issues.map((i) => ({
+          id: path.basename(i.file, '.json'),
+          message: `记录不可读取（${i.reason}），原文件已保留。`,
+        })),
+      ],
     };
   }
   private async raw(id: string): Promise<{ raw?: RawRecord; restricted: boolean }> {
@@ -387,6 +415,7 @@ export class ProductBlueprintStore {
       checkedWork = new Set<string>();
     for (const { value: b } of scan.records.sort((a, b) => b.value.updatedAt.localeCompare(a.value.updatedAt))) {
       try {
+        await this.checkStudioSources(b);
         // Raw availability only affects evidence display, which weekly plans do not expose.
         for (const id of this.wikiSourceIds(b))
           if (!checkedWiki.has(id)) {
@@ -419,6 +448,7 @@ export class ProductBlueprintStore {
     return { rawMap, sources: { raw, wiki, workItems } };
   }
   private async detail(b: Blueprint): Promise<BlueprintDetail> {
+    await this.checkStudioSources(b);
     const { rawMap, sources } = await this.sourceInfo(b);
     const invalidEvidence = new Set<string>();
     const projected = structuredClone(b);
@@ -442,7 +472,9 @@ export class ProductBlueprintStore {
     return this.detail(await this.current(id));
   }
   async getForAi(id: string): Promise<Blueprint> {
-    return this.current(id);
+    const b = await this.current(id);
+    await this.checkStudioSources(b);
+    return b;
   }
   async aiAdoptions(id: string): Promise<BlueprintAiReceipt[]> {
     return (await this.current(id)).aiAdoptions ?? [];
@@ -470,14 +502,18 @@ export class ProductBlueprintStore {
       return { detail: result, receipt };
     });
   }
-  async candidates() {
+  async candidates(includeRestricted = false) {
+    const restrictedRawIds: string[] = [];
     const raw = (await this.raws.list({ strictScan: true }))
       .filter((item) => {
         try {
           assertRawNotMeeting(item);
           return true;
         } catch (error) {
-          if (error instanceof SourcePolicyError) return false;
+          if (error instanceof SourcePolicyError) {
+            if (includeRestricted) restrictedRawIds.push(item.id);
+            return false;
+          }
           throw error;
         }
       })
@@ -493,7 +529,7 @@ export class ProductBlueprintStore {
       }
     }
     const workItems = (await this.work.list()).map(({ id, title }) => ({ id, title }));
-    return { raw, wiki, workItems };
+    return { raw, wiki, workItems, ...(includeRestricted ? { restrictedRawIds } : {}) };
   }
   async create(input: unknown) {
     const v = record(input),
@@ -504,6 +540,7 @@ export class ProductBlueprintStore {
       createdAt: now,
       updatedAt: now,
       title: str(v.title, 120, '名称'),
+      ...(v.seed === undefined ? {} : { seed: record(v.seed) }),
       oneLiner: v.oneLiner === undefined ? '' : str(v.oneLiner, 300, '一句话定义'),
       status: 'exploring',
       context: { background: '', businessGoal: '', constraints: '' },
@@ -546,6 +583,35 @@ export class ProductBlueprintStore {
     if (!b.links.rawIds.includes(evidence.rawId) || !source.raw || !source.raw.body.includes(evidence.quote!))
       invalid('事实引文必须逐字来自已关联且可用的 Raw。');
   }
+  async verificationQuotes(id: string, workItemId: string) {
+    const blueprint = await this.current(id);
+    await this.checkStudioSources(blueprint);
+    if (
+      !blueprint.links.workItemIds.includes(workItemId) ||
+      !blueprint.verifications?.some((entry) => entry.workItemId === workItemId)
+    )
+      invalid('请选择此构想关联的验证事项。');
+    const item = await this.work.get(workItemId);
+    if (item.kind !== 'product_analysis') invalid('验证事项类型无效。');
+    const conclusion = item.analysis.confirmedConclusions?.trim() ?? '';
+    const terms = new Set(Array.from(conclusion.matchAll(/(?=([\p{L}\p{N}]{2}))/gu), (match) => match[1]));
+    const quotes = [];
+    for (const rawId of blueprint.links.rawIds.filter((id) => item.rawIds.includes(id))) {
+      const { raw } = await this.raw(rawId);
+      if (!raw) continue;
+      const sentences = raw.body.match(/[^。！？!?\r\n]+[。！？!?]?/gu) ?? [];
+      const ranked = sentences
+        .map((sentence) => {
+          const quote = sentence.trim().slice(0, 500);
+          const score = [...terms].reduce((sum, term) => sum + Number(quote.includes(term)), 0);
+          return { rawId, quote, score };
+        })
+        .filter((row) => row.quote)
+        .sort((a, b) => b.score - a.score);
+      quotes.push(...ranked.slice(0, 2));
+    }
+    return { items: quotes.map(({ rawId, quote }) => ({ rawId, quote })) };
+  }
   async createVerification(id: string, input: unknown, work: Pick<WorkItemStore, 'create'>) {
     const v = record(input);
     const source = verificationSource(v.source);
@@ -554,6 +620,7 @@ export class ProductBlueprintStore {
 
     return this.queue.run(async () => {
       const b = await this.current(id);
+      await this.checkStudioSources(b);
       const existing = b.verifications?.find((entry) => entry.source.kind === kind && entry.source.id === sourceId);
       if (existing && b.links.workItemIds.includes(existing.workItemId)) return this.detail(b);
 
@@ -602,6 +669,7 @@ export class ProductBlueprintStore {
 
     return this.queue.run(async () => {
       const b = await this.current(id);
+      await this.checkStudioSources(b);
       const entry = b.verifications?.find(
         (row) => row.workItemId === workItemId && row.source.kind === source.kind && row.source.id === source.id,
       );
@@ -660,7 +728,31 @@ export class ProductBlueprintStore {
         b = structuredClone(old);
       const data = structuredClone(v.data);
       const section = v.section;
-      if (section === 'background') {
+      if (section === 'document') {
+        const fields = record(data);
+        for (const key of [
+          'title',
+          'oneLiner',
+          'status',
+          'context',
+          'links',
+          'personas',
+          'scenarios',
+          'pains',
+          'alternatives',
+          'values',
+          'features',
+          'vision',
+          'milestones',
+          'seed',
+          'businessLogic',
+          'modules',
+          'dataModel',
+          'decisions',
+        ] as const) {
+          if (Object.hasOwn(fields, key)) Object.assign(b, { [key]: fields[key] });
+        }
+      } else if (section === 'background') {
         const d = record(data),
           meta = record(d.meta);
         b.title = meta.title as string;
@@ -700,90 +792,140 @@ export class ProductBlueprintStore {
       )
         (b as unknown as Record<string, unknown>)[section] = data;
       else invalid('保存区无效。');
-      const idMap: Record<string, string> = {};
-      const keys = new Set<string>();
-      for (const key of collections) {
-        const list = array(
-          key === 'metrics' || key === 'risks' ? record(b.vision)[key] : (b as unknown as Record<string, unknown>)[key],
-          rules[key].limit,
-          key,
-        );
-        for (const item of list) {
-          const r = record(item);
-          if (typeof r.id !== 'string') invalid('条目 ID 无效。');
-          if (r.id.startsWith('new:')) {
-            if (!/^new:[A-Za-z0-9_-]{1,64}$/.test(r.id) || keys.has(r.id)) invalid('临时 ID 无效或重复。');
-            keys.add(r.id);
-            idMap[r.id] = randomUUID();
-            r.id = idMap[r.id];
-          } else if (!rows(old, key).some((x) => x.id === r.id)) invalid('已有条目 ID 不属于此构想。');
-        }
+      return this.saveDocument(b, old);
+    });
+  }
+  async adoptBatch(
+    id: string,
+    runId: string,
+    baseRevision: number,
+    itemIds: string[],
+    loadItems: () => Promise<{ items: BlueprintProposal[]; baseRevision: number; sources: Blueprint['links'] }>,
+  ) {
+    if (
+      !isUuid(runId) ||
+      !Array.isArray(itemIds) ||
+      !itemIds.length ||
+      itemIds.length > 200 ||
+      !itemIds.every(isUuid) ||
+      new Set(itemIds).size !== itemIds.length
+    )
+      invalid('请选择有效草稿条目。');
+    return this.queue.run(async () => {
+      const old = await this.current(id);
+      const run = await loadItems();
+      const previous = old.batchAdoptions?.filter((r) => r.runId === runId) ?? [];
+      const pending = itemIds.filter((item) => !previous.some((r) => r.itemId === item));
+      const map = Object.fromEntries(previous.filter((r) => r.key && r.targetId).map((r) => [r.key!, r.targetId!]));
+      if (!pending.length) return { ...(await this.detail(old)), idMap: map };
+      this.assertRevision(old, previous.at(-1)?.revision ?? run.baseRevision);
+      this.assertRevision(old, baseRevision);
+      const b = structuredClone(old);
+      for (const k of ['rawIds', 'wikiIds', 'workItemIds'] as const)
+        b.links[k] = [...new Set([...b.links[k], ...run.sources[k]])];
+      const receipts = (b.batchAdoptions ??= []);
+      for (const itemId of pending) {
+        const item = run.items.find((p) => p.id === itemId);
+        if (!item) invalid('草稿条目不可采纳。');
+        const key = applyProposal(b, item);
+        receipts.push({
+          runId,
+          itemId,
+          revision: old.revision + 1,
+          ...(!previous.length && itemId === pending[0] ? { sources: run.sources } : {}),
+          ...(key ? { key } : {}),
+        });
       }
-      for (const key of collections)
-        for (const row of rows(b, key))
-          for (const field of Object.keys(refs)) {
-            const val = row[field];
-            if (typeof val === 'string' && idMap[val]) row[field] = idMap[val];
-            else if (Array.isArray(val))
-              row[field] = val.map((x) => (typeof x === 'string' && idMap[x] ? idMap[x] : x));
-          }
-      for (const p of b.pains) {
-        const before = old.pains.find((x) => x.id === p.id);
-        if (
-          p.evidenceRedacted &&
-          before?.evidence &&
-          p.evidence?.rawId === before.evidence.rawId &&
-          p.evidence.quote === undefined
-        ) {
-          const source = await this.raw(before.evidence.rawId);
-          if (source.raw) invalid('依据状态已变化，请重新读取。');
-          p.evidence = before.evidence;
-        }
-        delete p.evidenceRedacted;
+      return this.saveDocument(b, old, map);
+    });
+  }
+  private async saveDocument(b: Blueprint, old: Blueprint, priorMap: Record<string, string> = {}) {
+    const idMap: Record<string, string> = Object.assign(Object.create(null), priorMap);
+    const keys = new Set<string>();
+    for (const key of collections) {
+      const list = array(
+        key === 'metrics' || key === 'risks' ? record(b.vision)[key] : (b as unknown as Record<string, unknown>)[key],
+        rules[key].limit,
+        key,
+      );
+      for (const item of list) {
+        const r = record(item);
+        if (typeof r.id !== 'string') invalid('条目 ID 无效。');
+        if (r.id.startsWith('new:')) {
+          if (!/^new:[A-Za-z0-9_-]{1,64}$/.test(r.id) || keys.has(r.id) || Object.hasOwn(idMap, r.id))
+            invalid('临时 ID 无效或重复。');
+          keys.add(r.id);
+          idMap[r.id] = randomUUID();
+          r.id = idMap[r.id];
+        } else if (!rows(old, key).some((x) => x.id === r.id)) invalid('已有条目 ID 不属于此构想。');
       }
-      validate(b);
-      checkRefs(b, old);
-      for (const [kind, ids, prior] of [
-        ['raw', b.links.rawIds, old.links.rawIds],
-        ['wiki', b.links.wikiIds, old.links.wikiIds],
-        ['work', b.links.workItemIds, old.links.workItemIds],
-      ] as const)
-        for (const sourceId of ids)
-          if (!prior.includes(sourceId)) {
-            if (kind === 'raw') {
-              if (!(await this.raw(sourceId)).raw) invalid('所选 Raw 来源不可用。');
-            } else if (kind === 'wiki') {
-              if (!(await this.wiki.get(sourceId))) invalid('所选 Wiki 不存在。');
-            } else {
-              try {
-                await this.work.get(sourceId);
-              } catch (e) {
-                if (e instanceof StorageError && e.status === 404) invalid('所选工作事项不存在。');
-                throw e;
-              }
+    }
+    for (const key of collections)
+      for (const row of rows(b, key))
+        for (const field of Object.keys(refs)) {
+          const val = row[field];
+          if (typeof val === 'string' && idMap[val]) row[field] = idMap[val];
+          else if (Array.isArray(val)) row[field] = val.map((x) => (typeof x === 'string' && idMap[x] ? idMap[x] : x));
+        }
+    remapDesign(b, old, idMap);
+    for (const receipt of b.batchAdoptions ?? [])
+      if (receipt.key && !receipt.targetId) receipt.targetId = idMap[receipt.key] ?? receipt.key;
+    for (const p of b.pains) {
+      const before = old.pains.find((x) => x.id === p.id);
+      if (
+        p.evidenceRedacted &&
+        before?.evidence &&
+        p.evidence?.rawId === before.evidence.rawId &&
+        p.evidence.quote === undefined
+      ) {
+        const source = await this.raw(before.evidence.rawId);
+        if (source.raw) invalid('依据状态已变化，请重新读取。');
+        p.evidence = before.evidence;
+      }
+      delete p.evidenceRedacted;
+    }
+    validate(b);
+    checkRefs(b, old);
+    for (const [kind, ids, prior] of [
+      ['raw', b.links.rawIds, old.links.rawIds],
+      ['wiki', b.links.wikiIds, old.links.wikiIds],
+      ['work', b.links.workItemIds, old.links.workItemIds],
+    ] as const)
+      for (const sourceId of ids)
+        if (!prior.includes(sourceId)) {
+          if (kind === 'raw') {
+            if (!(await this.raw(sourceId)).raw) invalid('所选 Raw 来源不可用。');
+          } else if (kind === 'wiki') {
+            if (!(await this.wiki.get(sourceId))) invalid('所选 Wiki 不存在。');
+          } else {
+            try {
+              await this.work.get(sourceId);
+            } catch (e) {
+              if (e instanceof StorageError && e.status === 404) invalid('所选工作事项不存在。');
+              throw e;
             }
           }
-      for (const p of b.personas)
-        if (
-          p.wikiId &&
-          !old.personas.some((x) => x.id === p.id && x.wikiId === p.wikiId) &&
-          !(await this.wiki.get(p.wikiId))
-        )
-          invalid('角色关联的 Wiki 不存在。');
-      for (const p of b.pains)
-        if (p.kind === 'fact' && p.evidence) {
-          const previous = old.pains.find((x) => x.id === p.id);
-          const unchanged =
-            previous?.kind === 'fact' &&
-            previous.evidence?.rawId === p.evidence.rawId &&
-            previous.evidence.quote === p.evidence.quote;
-          if (!unchanged) await this.assertFactEvidence(b, p.evidence);
         }
-      b.revision++;
-      b.updatedAt = new Date().toISOString();
-      const detail = await this.detail(b);
-      await this.save(b);
-      return { ...detail, idMap };
-    });
+    for (const p of b.personas)
+      if (
+        p.wikiId &&
+        !old.personas.some((x) => x.id === p.id && x.wikiId === p.wikiId) &&
+        !(await this.wiki.get(p.wikiId))
+      )
+        invalid('角色关联的 Wiki 不存在。');
+    for (const p of b.pains)
+      if (p.kind === 'fact' && p.evidence) {
+        const previous = old.pains.find((x) => x.id === p.id);
+        const unchanged =
+          previous?.kind === 'fact' &&
+          previous.evidence?.rawId === p.evidence.rawId &&
+          previous.evidence.quote === p.evidence.quote;
+        if (!unchanged) await this.assertFactEvidence(b, p.evidence);
+      }
+    b.revision++;
+    b.updatedAt = new Date().toISOString();
+    const detail = await this.detail(b);
+    await this.save(b);
+    return { ...detail, idMap };
   }
 }

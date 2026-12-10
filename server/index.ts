@@ -65,6 +65,7 @@ import { registerBlueprintSnapshotRoutes } from './blueprint-snapshots-api.ts';
 import { BlueprintSnapshotStore } from '../services/product-blueprints/snapshots.ts';
 import { BlueprintAiAdoption } from '../services/product-blueprints/ai-adoption.ts';
 import { BlueprintAiRuns } from '../services/product-blueprints/ai-runs.ts';
+import { BlueprintStudioRuns } from '../services/product-blueprints/studio-runs.ts';
 import { WeeklyPlanStore } from '../services/weekly-plans/store.ts';
 import { registerWeeklyPlanRoutes } from './weekly-plans-api.ts';
 import { WorkAnalysisRuns } from '../services/work-items/analysis-runs.ts';
@@ -319,6 +320,14 @@ const workItems = new WorkItemStore(root, store);
 const productBlueprints = new ProductBlueprintStore(root, store, wikiStore, workItems);
 const weeklyPlans = new WeeklyPlanStore(root, productBlueprints, workItems);
 const blueprintAiRuns = new BlueprintAiRuns(root, (id) => productBlueprints.getForAi(id), store, providerFactory);
+const blueprintStudio = new BlueprintStudioRuns(
+  root,
+  (id) => productBlueprints.getForAi(id),
+  store,
+  wikiStore,
+  workItems,
+  providerFactory,
+);
 const blueprintAiAdoption = new BlueprintAiAdoption(productBlueprints, weeklyPlans, blueprintAiRuns);
 const workAnalysis = new WorkAnalysisRuns(root, (id) => workItems.get(id), store, providerFactory);
 const reminders = new RemindersStore(root, createDesktopNotifier());
@@ -743,7 +752,15 @@ app.delete('/api/wiki/:id', async (req, res, next) => {
 registerHomeRoutes(app, { root, raws: store, wiki: wikiStore, runner, prompts });
 registerWorkItemRoutes(app, workItems, workAnalysis);
 const canWriteWeek = registerWeeklyPlanRoutes(app, weeklyPlans);
-registerProductBlueprintRoutes(app, productBlueprints, blueprintAiRuns, blueprintAiAdoption, canWriteWeek, workItems);
+registerProductBlueprintRoutes(
+  app,
+  productBlueprints,
+  blueprintAiRuns,
+  blueprintAiAdoption,
+  canWriteWeek,
+  workItems,
+  blueprintStudio,
+);
 registerBlueprintSnapshotRoutes(
   app,
   new BlueprintSnapshotStore(root, productBlueprints, store, wikiStore),
