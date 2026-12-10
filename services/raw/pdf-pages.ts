@@ -27,8 +27,15 @@ type Status = (typeof statuses)[number];
 type Issue = { code: string; message: string };
 type Job = { status: Status; attempts: number; failedPage?: number; error?: Issue };
 type Result = { blank: boolean; content: string; visuals: string; inference: string; questions: string[] };
-type PageResult = { page: number; imageSha256: string; understanding: Result };
-type Source = { raw: RawRecord; assetId: string; assetSha256: string; bytes: Buffer; textMap: PdfTextMap };
+type PageResult = { page: number; imageSha256: string; understanding: Result; method?: 'text_layer' };
+type Source = {
+  raw: RawRecord;
+  assetId: string;
+  assetSha256: string;
+  bytes: Buffer;
+  textMap: PdfTextMap;
+  fileStamp: string;
+};
 type State = {
   version: 1;
   rawId: string;
@@ -204,7 +211,7 @@ export class PdfPageService {
         'PDF 提取文字已由人工修改，旧页码和页理解不能用于当前正文。仍可打开 PDF 原件。',
       );
     }
-    const { asset, bytes } = await this.deps.assets.readBoundPdf(raw);
+    const { asset, bytes, fileStamp } = await this.deps.assets.readBoundPdf(raw);
     let textMap = raw.pdf;
     if (!textMap) {
       const parsed = await extractBody(bytes, 'pdf', { allowPdfWithoutText: true });
@@ -214,7 +221,7 @@ export class PdfPageService {
     }
     if (!validTextMap(textMap, raw.body))
       throw new PdfPageError('PDF_TEXT_MAP_CHANGED', 'PDF 页码与 Raw 正文位置不一致。');
-    return { raw, assetId: asset.id, assetSha256: asset.sha256, bytes, textMap };
+    return { raw, assetId: asset.id, assetSha256: asset.sha256, bytes, textMap, fileStamp };
   }
 
   private async load(source: Source): Promise<State> {
@@ -315,7 +322,11 @@ export class PdfPageService {
     const state = await this.load(source);
     const text = range.textStart === null ? '' : source.raw.body.slice(range.textStart, range.textEnd!);
     const result = state.results[number - 1];
-    return { ...this.pageView(source, state, range), text, ...(result ? { understanding: result.understanding } : {}) };
+    return {
+      ...this.pageView(source, state, range),
+      text,
+      ...(result ? { understanding: result.understanding, method: result.method } : {}),
+    };
   }
 
   async original(id: string) {
@@ -372,11 +383,14 @@ export class PdfPageService {
     const known = state.images[number];
     if (known) {
       const bytes = await readFile(path.join(this.directory(state.rawId), `page-${number}-${known}.png`)).catch(
-        () => undefined,
+        (error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT') return undefined;
+          throw error;
+        },
       );
-      if (!bytes || bytes.length > MAX_PNG_BYTES || sha(bytes) !== known)
+      if (bytes && (bytes.length > MAX_PNG_BYTES || sha(bytes) !== known))
         throw new PdfPageError('PDF_PAGE_IMAGE_CHANGED', '保存的 PDF 页图缺失或校验失败。');
-      return bytes;
+      if (bytes) return bytes;
     }
     const opened = document ? undefined : await openPdf(source.bytes, true);
     const pdf = document ?? opened!.document;
@@ -406,6 +420,8 @@ export class PdfPageService {
       }
       if (png.length > MAX_PNG_BYTES) throw new PdfPageError('PDF_PAGE_IMAGE_TOO_LARGE', '该页渲染图超过 5 MiB。', 413);
       const digest = sha(png);
+      if (known && known !== digest)
+        throw new PdfPageError('PDF_PAGE_IMAGE_CHANGED', '重新渲染的页图与保存记录不一致。');
       const directory = this.directory(state.rawId);
       const target = path.join(directory, `page-${number}-${digest}.png`);
       const temp = path.join(directory, `.${randomUUID()}.tmp`);
@@ -435,7 +451,24 @@ export class PdfPageService {
     });
   }
 
-  async start(id: string) {
+  async forceImage(id: string, page: number) {
+    const controller = new AbortController();
+    const source = await this.queue.run(async () => {
+      const source = await this.source(id, true);
+      this.pageRange(source, page);
+      if (this.active.has(id) || !(await this.load(source)).results[page - 1])
+        throw new PdfPageError('PDF_PAGE_BUSY', '请在完成该页的常规理解后重试。');
+      this.active.set(id, controller);
+      return source;
+    });
+    try {
+      await this.run(source, controller, false, page);
+      return await this.get(id);
+    } finally {
+      this.active.delete(id);
+    }
+  }
+  async start(id: string, automatic = false) {
     return this.queue.run(async () => {
       const source = await this.source(id, true);
       const state = await this.load(source);
@@ -444,7 +477,7 @@ export class PdfPageService {
       await this.save(state);
       const controller = new AbortController();
       this.active.set(id, controller);
-      void this.run(source, controller)
+      void this.run(source, controller, automatic)
         .finally(() => {
           if (this.active.get(id) === controller) this.active.delete(id);
         })
@@ -477,49 +510,97 @@ export class PdfPageService {
     });
   }
 
-  private async run(source: Source, controller: AbortController) {
+  private async run(source: Source, controller: AbortController, automatic: boolean, forcePage?: number) {
     const { signal } = controller;
     const id = source.raw.id;
     let opened: Awaited<ReturnType<typeof openPdf>> | undefined;
     try {
       signal.throwIfAborted();
       const provider = await this.deps.provider();
-      if (!provider)
-        throw new PdfPageError(
-          'LLM_NOT_CONFIGURED',
-          '尚未配置模型。原 PDF 已保留，配置支持图像输入的模型后可继续。',
-          400,
-        );
-      const identity = sha(JSON.stringify([provider.name, provider.model, provider.cacheIdentity]));
+      const identity = provider
+        ? sha(JSON.stringify([provider.name, provider.model, provider.cacheIdentity]))
+        : sha('pdfjs-text');
+      const { OPS } = await import('pdfjs-dist/legacy/build/pdf.mjs');
+      const plainOps = new Set<number>([
+        OPS.dependency,
+        OPS.save,
+        OPS.restore,
+        OPS.transform,
+        OPS.beginText,
+        OPS.endText,
+        OPS.setCharSpacing,
+        OPS.setWordSpacing,
+        OPS.setHScale,
+        OPS.setLeading,
+        OPS.setFont,
+        OPS.setTextRise,
+        OPS.moveText,
+        OPS.setLeadingMoveText,
+        OPS.setTextMatrix,
+        OPS.nextLine,
+        OPS.showText,
+        OPS.showSpacedText,
+        OPS.nextLineShowText,
+        OPS.nextLineSetSpacingShowText,
+      ]);
       opened = await openPdf(source.bytes, true);
+      const verifySource = async () => {
+        const current = await this.deps.raws.get(id);
+        assertRawNotMeeting(current);
+        if (
+          !current ||
+          current.bodySha256 !== source.raw.bodySha256 ||
+          current.assetId !== source.assetId ||
+          current.assetSha256 !== source.assetSha256
+        )
+          throw new PdfPageError('PDF_ASSET_CHANGED', 'PDF 来源已变化，已停止图文理解。');
+        source.fileStamp = (await this.deps.assets.readBoundPdf(current, source)).fileStamp;
+      };
       const completedPages = (await this.load(source)).results.length;
-      for (let page = completedPages + 1; page <= source.textMap.pageCount; page++) {
+      for (let page = forcePage ?? completedPages + 1; page <= (forcePage ?? source.textMap.pageCount); page++) {
         const range = this.pageRange(source, page);
         const text = range.textStart === null ? '' : source.raw.body.slice(range.textStart, range.textEnd!);
         const payload = { stage: 'pdf_page_understanding', page, totalPages: source.textMap.pageCount, text };
-        assertNoKnownSecret(payload, provider.secrets);
+        let local = false;
+        if (automatic) {
+          const sheet = await opened.document.getPage(page);
+          const ops = await sheet.getOperatorList();
+          local =
+            ops.fnArray.length === 0 ? !text.trim() : !!text.trim() && ops.fnArray.every((op) => plainOps.has(op));
+        }
+        if (!local && !provider) throw new PdfPageError('LLM_NOT_CONFIGURED', '此页需要配置图像模型后继续。', 400);
+        if (provider) assertNoKnownSecret(payload, provider.secrets);
         const { image, imageSha256 } = await this.queue.run(async () => {
           signal.throwIfAborted();
-          const current = await this.deps.raws.get(id);
-          assertRawNotMeeting(current);
-          if (
-            current?.bodySha256 !== source.raw.bodySha256 ||
-            current.assetId !== source.assetId ||
-            current.assetSha256 !== source.assetSha256
-          ) {
-            throw new PdfPageError('PDF_ASSET_CHANGED', 'PDF 来源已变化，已停止图文理解。');
-          }
           const state = await this.load(source);
           const image = await this.imageFor(source, state, page, opened!.document);
           signal.throwIfAborted();
           // Keep the historical basis digest stable for already selected page ranges.
           state.providerIdentity ??= identity;
-          state.job = { status: 'running', attempts: state.job!.attempts + 1 };
-          await this.save(state);
+          if (forcePage === undefined) {
+            state.job = { status: 'running', attempts: state.job!.attempts + 1 };
+            await this.save(state);
+          }
           return { image, imageSha256: state.images[page] };
         });
         signal.throwIfAborted();
-        const response = await provider.complete({
+        await verifySource();
+        if (local) {
+          await this.queue.run(async () => {
+            signal.throwIfAborted();
+            const state = await this.load(source);
+            state.results.push({
+              page,
+              imageSha256,
+              method: 'text_layer',
+              understanding: { blank: !text.trim(), content: text, visuals: '', inference: '', questions: [] },
+            });
+            if (state.results.length === state.pageCount) state.job!.status = 'completed';
+            await this.save(state);
+          });
+          continue;
+        }
+        const response = await provider!.complete({
           purpose: 'knowledge',
           timeoutMs: 120_000,
           maxOutputBytes: MAX_REPLY_BYTES,
@@ -533,7 +614,7 @@ export class PdfPageService {
           user: JSON.stringify(payload),
         });
         signal.throwIfAborted();
-        assertNoKnownSecret(response.text, provider.secrets);
+        assertNoKnownSecret(response.text, provider!.secrets);
         if (
           (response.finishReason && response.finishReason !== 'stop') ||
           Buffer.byteLength(response.text) > MAX_REPLY_BYTES
@@ -546,22 +627,25 @@ export class PdfPageService {
         } catch {
           throw new PdfPageError('PDF_PAGE_OUTPUT_INVALID', '模型返回的页级结果不是有效 JSON。', 502);
         }
-        assertNoKnownSecret(value, provider.secrets);
+        assertNoKnownSecret(value, provider!.secrets);
         if (!validResult(value) || (text.trim() && value.blank))
           throw new PdfPageError('PDF_PAGE_OUTPUT_INVALID', '模型返回的页级结果字段不完整或与文字层冲突。', 502);
         const result = value;
         await this.queue.run(async () => {
           signal.throwIfAborted();
+          await verifySource();
           const state = await this.load(source);
-          state.results.push({ page, imageSha256, understanding: result });
+          if (forcePage !== undefined) state.job!.attempts++;
+          state.results[page - 1] = { page, imageSha256, understanding: result };
           state.completedModels = recordCompletedModels(state.completedModels, `page-${page}`, [
-            completedModel(provider, response),
+            completedModel(provider!, response),
           ]);
           if (state.results.length === state.pageCount) state.job!.status = 'completed';
           await this.save(state);
         });
       }
     } catch (error) {
+      if (forcePage !== undefined) throw error;
       await this.queue.run(async () => {
         if (signal.aborted) return;
         const state = await this.load(source);

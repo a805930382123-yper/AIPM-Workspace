@@ -62,7 +62,19 @@ export function rankWikiChunks(
   if (index.isDirty) throw new Error('Wiki search index is dirty');
   if (options.pageIds?.length === 0) return [];
   const keywords = queries.flatMap(({ title, tags }) => [title, ...tags]);
-  const { match, queryGroups } = buildFtsQuery([...keywords, ...queries.map(({ content }) => content)]);
+  const queryText = keywords.join(' ').toLowerCase();
+  const namesInQuery = index
+    .read((db) =>
+      db
+        .prepare<[string, string], { title: string; aliases_json: string }>(
+          'SELECT title,aliases_json FROM pages WHERE instr(?,lower(title)) OR EXISTS (SELECT 1 FROM json_each(aliases_json) WHERE instr(?,lower(value)))',
+        )
+        .all(queryText, queryText),
+    )
+    .flatMap((row) => [row.title, ...(JSON.parse(row.aliases_json) as string[])])
+    .map((s) => s.toLowerCase())
+    .filter((s) => s.length >= 2 && queryText.includes(s));
+  const { match, queryGroups } = buildFtsQuery([...keywords, ...queries.map(({ content }) => content)], namesInQuery);
   if (!match) return [];
   // For a longer standalone question, broad topic overlap alone is weak evidence.
   // Count characters so segmentation into single Han characters does not give a
@@ -72,18 +84,37 @@ export function rankWikiChunks(
     !options.pageIds && queries.length === 1 && (!queries[0].content || queries[0].content === queries[0].title);
   const storeFacts = standalone ? buildStoreFactQuery(queries[0].title) : undefined;
   const informative = queryGroups.filter(({ coverageWeight }) => coverageWeight > 0);
-  const minimumCoverage =
-    standalone && informative.length >= 6 ? informative.reduce((sum, group) => sum + group.coverageWeight, 0) / 2 : 0;
-  // Apply the same scope and BM25 limit before joining the wide, vector-bearing chunk rows.
-  const search = index.read((db) =>
+  const frequencies = index.read((db) =>
     db
-      .prepare<unknown[], Candidate>(
-        `
+      .prepare<[string], { term: string; doc: number }>(
+        'SELECT term,doc FROM chunks_vocab WHERE term IN (SELECT value FROM json_each(?))',
+      )
+      .all(JSON.stringify(informative.flatMap((g) => g.terms.flatMap((t) => t.split(' '))))),
+  );
+  const freq = new Map(frequencies.map((r) => [r.term, r.doc]));
+  const n = index.read((db) => (db.prepare('SELECT count(*) AS n FROM chunks').get() as { n: number }).n);
+  for (const g of informative) {
+    const df = Math.max(...g.terms.map((t) => Math.min(...t.split(' ').map((w) => freq.get(w) ?? 0))));
+    g.coverageWeight = 1 + Math.log1p((n - df + 0.5) / (df + 0.5));
+  }
+  // Rare terms that actually occur in the corpus discriminate the subject of a long question.
+  const anchors = informative
+    .filter((g) => g.terms.some((t) => t.length >= 2 && t.split(' ').every((w) => freq.has(w))))
+    .sort((a, b) => b.coverageWeight - a.coverageWeight)
+    .slice(0, 2);
+  const minimumCoverage =
+    standalone && informative.length >= 6 ? informative.reduce((s, g) => s + g.coverageWeight, 0) * 0.48 : 0;
+  // Apply the same scope and BM25 limit before joining the wide, vector-bearing chunk rows.
+  const fetchMatches = (expression: string) =>
+    index.read((db) =>
+      db
+        .prepare<unknown[], Candidate>(
+          `
     WITH top_fts AS MATERIALIZED (
       SELECT f.rowid, f.chunk_id, f.page_id, bm25(chunks_fts, 0, 0, 6.0, 3.0, 1.0) AS bm25
-      FROM chunks_fts AS f JOIN pages AS p ON p.page_id = f.page_id
+      FROM chunks_fts AS f
       WHERE chunks_fts MATCH ?
-        AND (? OR p.wiki_type <> 'source')
+        AND (? OR f.page_id NOT IN (SELECT page_id FROM pages WHERE wiki_type='source'))
         AND (? IS NULL OR f.page_id IN (SELECT value FROM json_each(?)))
         AND f.page_id NOT IN (SELECT value FROM json_each(?))
       ORDER BY bm25 ASC, f.chunk_id ASC LIMIT 30
@@ -99,16 +130,22 @@ export function rankWikiChunks(
     JOIN pages AS p ON p.page_id = c.page_id
     ORDER BY t.bm25 ASC, t.chunk_id ASC
   `,
-      )
-      .all(
-        storeFacts?.match ?? match,
-        Number(options.includeSources ?? false),
-        options.pageIds ? 1 : null,
-        JSON.stringify(options.pageIds ?? []),
-        JSON.stringify(options.excludeIds ?? []),
-      ),
-  );
+        )
+        .all(
+          expression,
+          Number(options.includeSources ?? false),
+          options.pageIds ? 1 : null,
+          JSON.stringify(options.pageIds ?? []),
+          JSON.stringify(options.excludeIds ?? []),
+        ),
+    );
 
+  const strict = match.replaceAll(') OR (', ') AND (');
+  const durationIntent = /(?:多久|多长时间)/u.test(queryText) && /(?:送|到货|配送|履约)/u.test(queryText);
+  const predicate = /(?:是否|能否)(?:必须|需要)?([^，。？? ]+)/u.exec(queries[0]?.title ?? '')?.[1];
+  const exact = !storeFacts && strict !== match ? fetchMatches(strict) : [];
+  const expression = storeFacts?.match ?? (durationIntent ? '(' + match + ') OR ("配送" OR "履约" OR "分钟")' : match);
+  const search = exact.length >= 8 ? exact : fetchMatches(expression);
   const names = queryPageNames(queries);
   return search
     .flatMap(({ bm25, aliases, titleTokens, metaTokens, bodyTokens, fileHash, ...chunk }) => {
@@ -120,18 +157,37 @@ export function rankWikiChunks(
       const pageNames = [chunk.pageTitle, ...pageAliases].map((title) => title.toLowerCase().trim());
       const exactName = pageNameMatch(pageNames, names);
       const normalized = -bm25 / (1 - bm25);
+      const durationEvidence =
+        durationIntent &&
+        /(?:配送|履约|送达|到货)/u.test(chunk.rawText) &&
+        /[0-9一二三四五六七八九十半]+\s*(?:分钟|小时)/u.test(chunk.rawText);
+      if (standalone && predicate && !chunk.rawText.includes(predicate)) return [];
       if (storeFacts) {
         if (!storeFacts.hasEvidence(chunk.rawText, titleTokens, pageAliases)) return [];
       } else {
         if (!covered.length || (covered.length === 1 && covered[0].generic && normalized < 0.35)) return [];
         if (
           minimumCoverage > 0 &&
+          !durationEvidence &&
+          !/[啥谁哪]|(?:先.*再)/u.test(queries[0].title) &&
           !pageNames.includes(queries[0].title.toLowerCase().trim()) &&
-          covered.reduce((sum, group) => sum + group.coverageWeight, 0) < minimumCoverage
+          ((anchors.length > 0 && !anchors.some((g) => covered.includes(g))) ||
+            covered.reduce((sum, group) => sum + group.coverageWeight, 0) < minimumCoverage)
         )
           return [];
       }
-      const score = normalized + (covered.length / queryGroups.length) * 0.45 + (exactName ? 0.3 : 0);
+      const weighted = covered.reduce(
+        (s, g) => s + (fields.some((f) => f.includes(' ' + g.terms[0] + ' ')) ? 1 : 0.72),
+        0,
+      );
+      const hasUnit =
+        /多久|多长时间|几小时|几分钟/u.test(queryText) &&
+        /[0-9一两三四五六七八九十半]+\s*(?:小时|分钟|天)/u.test(chunk.rawText);
+      const score =
+        normalized +
+        (weighted / queryGroups.length) * 0.45 +
+        (exactName ? 0.3 : 0) +
+        (durationEvidence ? 1.0 : hasUnit ? 0.25 : 0);
       return [{ chunk: { ...chunk, score }, fileHash, exactName }];
     })
     .sort((a, b) => b.chunk.score - a.chunk.score || a.chunk.chunkId.localeCompare(b.chunk.chunkId));

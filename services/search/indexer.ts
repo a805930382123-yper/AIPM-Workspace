@@ -1,5 +1,6 @@
+import { DirectoryProjectionCache } from './directory-projection.ts';
 import { createHash } from 'node:crypto';
-import { existsSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, renameSync, rmSync, statSync } from 'node:fs';
 import { mkdir, readFile, readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -18,6 +19,7 @@ import {
   openSearchIndex,
   readBacklinkIds,
   readEmbeddingLock,
+  readCatalogBodies,
   readIndexedFiles,
   readRelatedWikiChunks,
   readReviewQueue,
@@ -44,6 +46,7 @@ async function wikiFileStamp(file: string) {
 }
 
 type ReconciledWikiFiles = {
+  stamps: ReadonlyMap<string, string>;
   hashes: ReadonlyMap<string, string>;
   unchangedFiles: Map<string, string>;
 };
@@ -74,7 +77,11 @@ export class WikiSearchIndexer {
   private readonly queue = new SerialQueue();
   private db: SearchDatabase | undefined;
   private dirty = false;
+  private databaseIdentity?: string;
+  private repairing = false;
+  private retryAfter = 0;
   private readonly embeddings: EmbeddingBackfill;
+  private readonly queryVectors = new Map<string, { vector: Float32Array; dimensions: number }>();
   private readonly vectors = new WikiVectorCache();
 
   constructor(
@@ -137,14 +144,77 @@ export class WikiSearchIndexer {
     }
   }
 
-  async catalogEntries(): Promise<WikiCatalogEntry[] | undefined> {
-    if (process.env.SEARCH_ENGINE === 'legacy_scan' || this.availability !== 'ready') return undefined;
+  private readonly catalogCache = new DirectoryProjectionCache();
+  private catalogVersion?: number;
+  private catalogBodies = new Map<string, { stamp: string; body: string }>();
+
+  private fileIdentity() {
+    const info = statSync(this.databaseFile, { bigint: true, throwIfNoEntry: false });
+    return info && [info.dev, info.ino].join(':');
+  }
+
+  projectionReady() {
+    if (process.env.SEARCH_ENGINE === 'legacy_scan') return false;
+    try {
+      const identity = this.fileIdentity();
+      if (this.db && (!identity || identity !== this.databaseIdentity)) {
+        this.recoverProjection('indexIdentity', new Error('Search index file was removed or replaced'), true);
+        return false;
+      }
+      if (this.availability === 'ready') return true;
+      this.recoverProjection('indexUnavailable', new Error('Search projection unavailable'));
+    } catch (error) {
+      this.recoverProjection('indexIdentity', error);
+    }
+    return false;
+  }
+
+  recoverProjection(operation: string, error: unknown, detached = false) {
+    if (this.repairing || Date.now() < this.retryAfter) return;
+    this.repairing = true;
+    if (detached) this.dirty = true;
+    else if (!this.dirty) this.markDirty(operation, error);
+    void this.queue.run(async () => {
+      try {
+        if (detached) {
+          this.db?.close();
+          this.db = undefined;
+          this.vectors.clear();
+        }
+        await this.buildAndSwap(false);
+      } catch (cause) {
+        this.markDirty('recoverProjection', cause);
+        this.retryAfter = Date.now() + 1000;
+      } finally {
+        this.repairing = false;
+      }
+    });
+  }
+
+  async catalogEntries(metadataOnly = false): Promise<WikiCatalogEntry[] | undefined> {
+    if (!this.projectionReady()) return undefined;
+    try {
+      const version = this.read((db) => Number(db.pragma('data_version', { simple: true })));
+      if (this.catalogVersion !== version) {
+        this.catalogCache.close();
+        this.catalogVersion = version;
+      }
+    } catch (error) {
+      this.recoverProjection('wikiCatalog', error);
+      return undefined;
+    }
+    return this.catalogCache.read(metadataOnly ? 'summary' : 'full', [this.wikiDir], () =>
+      this.loadCatalog(metadataOnly),
+    );
+  }
+
+  private async loadCatalog(metadataOnly: boolean) {
     const db = this.db;
     let rows;
     try {
       rows = this.read(readWikiCatalog);
     } catch (error) {
-      this.markDirty('wikiCatalog', error);
+      this.recoverProjection('wikiCatalog', error);
       return undefined;
     }
     const files = await this.wikiFiles(false).catch(() => undefined);
@@ -162,18 +232,37 @@ export class WikiSearchIndexer {
     if (db !== this.db || this.availability !== 'ready') return undefined;
     const entries: WikiCatalogEntry[] = [];
     try {
+      const missingIds = metadataOnly
+        ? []
+        : files.flatMap((file, i) =>
+            matches[i] && this.catalogBodies.get(file)?.stamp !== matches[i]?.fileStamp
+              ? [wikiPageIdFromFilename(path.basename(file))!]
+              : [],
+          );
+      const bodies = missingIds.length ? this.read((db) => readCatalogBodies(db, missingIds)) : undefined;
       for (let i = 0; i < matches.length; i++) {
         const row = matches[i];
         if (!row) return undefined;
         const page = JSON.parse(row.recordJson) as WikiRecord;
+        if (page.revision !== undefined) page.revision = row.revision;
         if (page.id !== wikiPageIdFromFilename(path.basename(files[i])))
           throw new Error('Invalid Wiki catalog page ID');
+        if (!metadataOnly) {
+          let cached = this.catalogBodies.get(files[i]);
+          if (cached?.stamp !== row.fileStamp) {
+            const body = bodies?.get(page.id) ?? parseWikiMarkdown(await readFile(files[i], 'utf8')).body;
+            cached = { stamp: row.fileStamp, body };
+            this.catalogBodies.set(files[i], cached);
+          }
+          page.body = cached.body;
+        }
         entries.push({ page, fileName: path.basename(files[i]), createdText: row.createdText ?? undefined });
       }
     } catch (error) {
-      this.markDirty('wikiCatalog', error);
+      this.recoverProjection('wikiCatalog', error);
       return undefined;
     }
+    for (const file of this.catalogBodies.keys()) if (!byPath.has(file)) this.catalogBodies.delete(file);
     return entries;
   }
 
@@ -192,6 +281,7 @@ export class WikiSearchIndexer {
   }
 
   backfillMissingEmbeddings(): Promise<void> {
+    this.db?.prepare("DELETE FROM meta WHERE key='defer_vector_backfill'").run();
     return this.embeddings.request();
   }
 
@@ -228,31 +318,35 @@ export class WikiSearchIndexer {
       }
     };
     await authorize();
-    const result = await provider
-      .embedQuery(query, {
-        signal: options.signal,
-        dispatch: async (send) => {
-          const dispatch = async () => {
-            await authorize();
-            const currentProvider = await this.embeddingProvider();
-            if (
-              this.dirty ||
-              db !== this.db ||
-              !matchesEmbeddingProvider(lock, currentProvider) ||
-              readEmbeddingLock(db).version !== lock.version
-            )
-              throw new EmbeddingError('EMBEDDING_STALE');
-            return { response: send() };
-          };
-          const { response } = !this.embeddingOptions?.withSourceLock
-            ? await dispatch()
-            : await this.embeddingOptions.withSourceLock(dispatch);
-          return response;
-        },
-      })
-      .catch((error: unknown) => {
-        throw error instanceof EmbeddingError ? error : new EmbeddingError('EMBEDDING_QUERY_FAILED');
-      });
+    options.signal?.throwIfAborted();
+    const cacheKey = JSON.stringify([lock.identity, lock.version, query]);
+    const result =
+      (hintPageLimit === undefined ? this.queryVectors.get(cacheKey) : undefined) ??
+      (await provider
+        .embedQuery(query, {
+          signal: options.signal,
+          dispatch: async (send) => {
+            const dispatch = async () => {
+              await authorize();
+              const currentProvider = await this.embeddingProvider();
+              if (
+                this.dirty ||
+                db !== this.db ||
+                !matchesEmbeddingProvider(lock, currentProvider) ||
+                readEmbeddingLock(db).version !== lock.version
+              )
+                throw new EmbeddingError('EMBEDDING_STALE');
+              return { response: send() };
+            };
+            const { response } = !this.embeddingOptions?.withSourceLock
+              ? await dispatch()
+              : await this.embeddingOptions.withSourceLock(dispatch);
+            return response;
+          },
+        })
+        .catch((error: unknown) => {
+          throw error instanceof EmbeddingError ? error : new EmbeddingError('EMBEDDING_QUERY_FAILED');
+        }));
     const currentProvider = await this.embeddingProvider().catch(() => null);
     if (
       this.dirty ||
@@ -277,6 +371,9 @@ export class WikiSearchIndexer {
       }
       throw new EmbeddingError('EMBEDDING_VERSION_CHANGED');
     }
+    this.queryVectors.delete(cacheKey);
+    this.queryVectors.set(cacheKey, { vector, dimensions });
+    if (this.queryVectors.size > 128) this.queryVectors.delete(this.queryVectors.keys().next().value!);
     return readVectorHits(
       db,
       this.vectors.rank(vector, scope, minScore, hintPageLimit, hintPageLimit !== undefined),
@@ -286,17 +383,28 @@ export class WikiSearchIndexer {
 
   reconcileOnStartup(): Promise<boolean> {
     return this.queue.run(async () => {
+      this.catalogCache.close();
       try {
         this.openExisting();
         const db = this.db;
         const state = db && !this.dirty ? searchIndexState(db) : 'rebuild';
         if (!db || state === 'rebuild') {
-          await this.buildAndSwap();
+          await this.buildAndSwap(false);
           return true;
         }
 
         const previous = readIndexedFiles(db);
         const hashes = new Map(state === 'upgrade' ? [] : previous.map((row) => [row.file_path, row.file_hash]));
+        const stamps = new Map(
+          state === 'upgrade'
+            ? []
+            : db
+                .prepare<[], { file_path: string; file_stamp: string }>(
+                  'SELECT file_path, file_stamp FROM pages JOIN wiki_catalog USING(page_id)',
+                )
+                .all()
+                .map((row) => [row.file_path, row.file_stamp]),
+        );
         const unchangedFiles = new Map<string, string>();
         const files = await this.wikiFiles();
         const present = new Set(files.map((file) => path.relative(this.root, file)));
@@ -304,7 +412,9 @@ export class WikiSearchIndexer {
         const changes: IndexedPage[] = [];
         for (let offset = 0; offset < files.length; offset += READ_BATCH) {
           const batch = await Promise.all(
-            files.slice(offset, offset + READ_BATCH).map((file) => this.readWiki(file, { hashes, unchangedFiles })),
+            files
+              .slice(offset, offset + READ_BATCH)
+              .map((file) => this.readWiki(file, { stamps, hashes, unchangedFiles })),
           );
           for (const page of batch) {
             if (!page) continue;
@@ -320,7 +430,8 @@ export class WikiSearchIndexer {
         );
         this.vectors.reloadFromStore(db);
         setIndexMeta(db, { last_reconciled_at: new Date().toISOString() });
-        if (this.embeddingOptions) void this.backfillMissingEmbeddings();
+        if (this.embeddingOptions && !db.prepare("SELECT 1 FROM meta WHERE key='defer_vector_backfill'").get())
+          void this.backfillMissingEmbeddings();
         return true;
       } catch (error) {
         this.markDirty('reconcileOnStartup', error);
@@ -339,8 +450,10 @@ export class WikiSearchIndexer {
         if (!db) throw new Error('Search index is unavailable');
         const page = await this.readWiki(file);
         writeIndexedPages(db, [page], [page.page.id]);
+        this.catalogCache.close();
         this.vectors.reloadFromStore(db, [page.page.id]);
-        if (this.embeddingOptions) void this.backfillMissingEmbeddings();
+        if (this.embeddingOptions && !db.prepare("SELECT 1 FROM meta WHERE key='defer_vector_backfill'").get())
+          void this.backfillMissingEmbeddings();
         return true;
       } catch (error) {
         this.markDirty('syncPage', error);
@@ -354,6 +467,7 @@ export class WikiSearchIndexer {
       try {
         this.read((db) => writeIndexedPages(db, [], [pageId]));
         this.vectors.removeByPageId(pageId);
+        this.catalogCache.close();
         return true;
       } catch (error) {
         this.markDirty('removePage', error);
@@ -376,6 +490,8 @@ export class WikiSearchIndexer {
 
   close(): Promise<void> {
     return this.queue.run(async () => {
+      this.catalogCache.close();
+      this.catalogBodies.clear();
       this.embeddings.stop();
       this.db?.close();
       this.db = undefined;
@@ -387,6 +503,7 @@ export class WikiSearchIndexer {
     if (this.db || !existsSync(this.databaseFile)) return;
     try {
       this.db = openSearchIndex(this.databaseFile, true);
+      this.databaseIdentity = this.fileIdentity();
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code !== 'SQLITE_NOTADB' && code !== 'SQLITE_CORRUPT') throw error;
@@ -406,9 +523,10 @@ export class WikiSearchIndexer {
   private async readWiki(file: string, existing: ReconciledWikiFiles): Promise<IndexedPage | undefined>;
   private async readWiki(file: string, existing?: ReconciledWikiFiles): Promise<IndexedPage | undefined> {
     const fileStamp = await wikiFileStamp(file);
+    const filePath = path.relative(this.root, file);
+    if (existing?.stamps.get(filePath) === fileStamp) return;
     const bytes = await readFile(file);
     const fileHash = wikiFileHash(bytes);
-    const filePath = path.relative(this.root, file);
     if (existing?.hashes.get(filePath) === fileHash) {
       existing.unchangedFiles.set(filePath, fileStamp);
       return;
@@ -420,7 +538,7 @@ export class WikiSearchIndexer {
     return { page, filePath, fileHash, fileStamp, createdText: wikiCreatedText(markdown), chunks: chunkWikiPage(page) };
   }
 
-  private async buildAndSwap(): Promise<RebuildResult> {
+  private async buildAndSwap(requestEmbeddings = true): Promise<RebuildResult> {
     const started = performance.now();
     const tempFile = `${this.databaseFile}.rebuilding`;
     await mkdir(path.dirname(this.databaseFile), { recursive: true });
@@ -438,7 +556,10 @@ export class WikiSearchIndexer {
         for (const { chunks } of batch) chunksIndexed += chunks.length;
         pagesIndexed += batch.length;
       }
-      setIndexMeta(temp, { last_reconciled_at: new Date().toISOString() });
+      setIndexMeta(temp, {
+        last_reconciled_at: new Date().toISOString(),
+        ...(!requestEmbeddings && pagesIndexed ? { defer_vector_backfill: '1' } : {}),
+      });
       closeIndexForReplacement(temp);
 
       // No async gap between close, same-volume rename and reopen. Windows requires released SQLite handles.
@@ -448,6 +569,8 @@ export class WikiSearchIndexer {
         // An absent or corrupt previous database may have sidecars left by a crashed process.
         for (const suffix of SIDECARS) rmSync(this.databaseFile + suffix, { force: true });
       }
+      this.catalogCache.close();
+      this.catalogBodies.clear();
       this.db = undefined;
       this.vectors.clear();
       try {
@@ -459,7 +582,7 @@ export class WikiSearchIndexer {
       if (!this.db) throw new Error('Could not reopen the rebuilt search index');
       this.vectors.reloadFromStore(this.db);
       this.dirty = false;
-      if (this.embeddingOptions) void this.backfillMissingEmbeddings();
+      if (requestEmbeddings && this.embeddingOptions) void this.backfillMissingEmbeddings();
       return { pagesIndexed, chunksIndexed, durationMs: performance.now() - started };
     } catch (error) {
       if (temp.open) temp.close();

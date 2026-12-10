@@ -1,3 +1,4 @@
+import { SourcePolicyError } from '../meeting/source-policy.ts';
 import { readStaticRule } from '../storage/static-rules.ts';
 import type { InspectionDerivation } from './inspection-input.ts';
 import type { AnswerDerivation } from './question-input.ts';
@@ -498,9 +499,13 @@ export class WikiStore {
     return this.filterVisibleRecords(await this.records(), (page) => page);
   }
 
-  async visibleCatalog(): Promise<WikiCatalogEntry[]> {
+  private readonly visibleCache = new WeakMap<
+    WikiCatalogEntry[],
+    { sources: object; strict: boolean; entries: WikiCatalogEntry[] }
+  >();
+  async visibleCatalog(metadataOnly = false, strictSources = false): Promise<WikiCatalogEntry[]> {
     return this.withLock(async () => {
-      const indexed = await this.searchIndex?.catalogEntries();
+      const indexed = await this.searchIndex?.catalogEntries(metadataOnly);
       const entries =
         indexed ??
         (await Promise.all(
@@ -509,19 +514,27 @@ export class WikiStore {
             return { page: parseWikiMarkdown(text), fileName: path.basename(file), createdText: wikiCreatedText(text) };
           }),
         ));
+      // Aggregate lookups are only used for read-only lists. A damaged/unreadable batch
+      // falls back to resolving each referenced file with its normal error semantics.
+      const batch = indexed && (await this.rawStore.catalogSources().catch(() => undefined));
+      const cached = indexed && this.visibleCache.get(indexed);
+      if (batch && cached?.sources === batch && (!strictSources || cached.strict)) return cached.entries;
       entries.sort((a, b) => orderWikiRecords(a.page, b.page));
       const byName = indexed && new Map(indexed.map(({ fileName, page }) => [fileName, page]));
       const wiki: Pick<WikiStore, 'get'> = byName
         ? { get: async (id) => byName.get(id + '.md') ?? this.get(id) }
         : this;
-      const sources = new Map<string, ReturnType<RawStore['get']>>();
+      const sources = new Map<string, Promise<unknown>>();
       const raws = {
         get: (id: string) => {
-          if (!sources.has(id)) sources.set(id, this.rawStore.get(id));
+          if (!sources.has(id))
+            sources.set(id, batch?.has(id) ? Promise.resolve(batch.get(id)) : this.rawStore.sourceSummary(id));
           return sources.get(id)!;
         },
       };
-      return this.filterVisibleRecords(entries, ({ page }) => page, wiki, raws);
+      const visible = await this.filterVisibleRecords(entries, ({ page }) => page, wiki, raws, strictSources);
+      if (indexed && batch) this.visibleCache.set(indexed, { sources: batch, strict: strictSources, entries: visible });
+      return visible;
     });
   }
 
@@ -529,13 +542,18 @@ export class WikiStore {
     records: T[],
     pageOf: (record: T) => WikiRecord,
     wiki: Pick<WikiStore, 'get'> = this,
-    raws: Pick<RawStore, 'get'> = this.rawStore,
+    raws: { get(id: string): Promise<unknown> } = this.rawStore,
+    strictSources = false,
   ): Promise<T[]> {
     const allowed = await Promise.all(
       records.map((record) =>
         assertWikiSourcesAllowed(wiki, raws, pageOf(record)).then(
           () => true,
-          () => false,
+          (error) => {
+            if (strictSources && !(error instanceof SourcePolicyError) && error?.code !== 'KNOWLEDGE_SOURCE_MISSING')
+              throw error;
+            return false;
+          },
         ),
       ),
     );

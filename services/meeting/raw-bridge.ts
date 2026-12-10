@@ -141,7 +141,7 @@ export class MeetingRawBridge {
     return { meeting: settled.meeting, link: settled.link, rawId: settled.raw.id, reused: !settled.created };
   }
 
-  private async readLinked(meeting: Meeting, link: MeetingRawLink): Promise<RawRecord> {
+  async readLinked(meeting: Meeting, link: MeetingRawLink): Promise<RawRecord> {
     const raw = await this.raws.get(link.raw_id).catch(() => undefined);
     if (
       !raw ||

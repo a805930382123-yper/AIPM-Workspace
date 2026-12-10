@@ -1,3 +1,4 @@
+import { metadataStamp, type WorkspaceMetadata } from '../search/metadata.ts';
 import { readStaticRule } from '../storage/static-rules.ts';
 // B07: the Prompt Library. One active JSON record per prompt under `<root>/prompts/<id>.json`
 // holding both the `current` object and every immutable version snapshot, so "current updated but
@@ -249,13 +250,32 @@ function buildPrompt(
 }
 
 /** Count used by the homepage; shares the active-record rule with `PromptStore.list`. */
-export async function countActivePrompts(root: string): Promise<number> {
-  let count = 0;
-  for (const { id, file } of await activeFiles(root)) {
-    const record = await readJsonFile<PromptFile>(file).catch(() => undefined);
-    if (isRecord(record, id)) count += 1;
-  }
-  return count;
+async function activePromptSummaries(root: string, metadata?: WorkspaceMetadata) {
+  const load = async () => {
+    const files = await activeFiles(root);
+    const items: { id: string; title: string }[] = [];
+    for (let offset = 0; offset < files.length; offset += 64) {
+      const batch = await Promise.all(
+        files.slice(offset, offset + 64).map(async ({ id, file }) => {
+          const summary = async () => {
+            const record = await readJsonFile<PromptFile>(file).catch(() => undefined);
+            return isRecord(record, id) ? { id, title: record.current.name } : null;
+          };
+          return metadata
+            ? metadataStamp(file)
+                .then((stamp) => metadata.project('prompt_meta', file, stamp, summary))
+                .catch(() => null)
+            : summary();
+        }),
+      );
+      for (const item of batch) if (item) items.push(item);
+    }
+    return items;
+  };
+  return metadata?.list('prompt_meta', [promptDir(root)], load) ?? load();
+}
+export async function countActivePrompts(root: string, metadata?: WorkspaceMetadata) {
+  return (await activePromptSummaries(root, metadata)).length;
 }
 
 export class PromptStore {
@@ -266,6 +286,7 @@ export class PromptStore {
     public readonly root: string,
     private readonly wiki: WikiStore,
     rulesDir = path.resolve(here, '..', '..', 'rules'),
+    private readonly metadata?: WorkspaceMetadata,
   ) {
     this.rulesDir = rulesDir;
   }
@@ -323,6 +344,7 @@ export class PromptStore {
     assertFormalWriteAllowed();
     try {
       await writeJsonAtomic(recordPath(this.root, record.id), record);
+      this.metadata?.invalidate('prompt_meta');
     } catch (error) {
       throw new PromptError(
         'PROMPT_WRITE_FAILED',
@@ -385,8 +407,12 @@ export class PromptStore {
     return counts;
   }
 
+  quickSearchSummary() {
+    return activePromptSummaries(this.root, this.metadata);
+  }
+
   async count(): Promise<number> {
-    return countActivePrompts(this.root);
+    return countActivePrompts(this.root, this.metadata);
   }
 
   async get(id: string): Promise<Prompt | undefined> {
@@ -830,6 +856,7 @@ export class PromptStore {
       await mkdir(recycleDir(this.root), { recursive: true });
       try {
         await rename(recordPath(this.root, id), recycledPath(this.root, id));
+        this.metadata?.invalidate('prompt_meta');
       } catch (error) {
         // The active record is left untouched: a failed move must never look like a deletion.
         throw new PromptError(

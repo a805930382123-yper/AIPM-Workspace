@@ -46,7 +46,11 @@ export function registerRawPdfRoutes(
   });
   app.post('/api/raw/:id/pdf/understand', async (req, res, next) => {
     try {
-      const start = () => pdf.start(req.params.id);
+      if (req.body?.forcePage !== undefined) {
+        res.json(await pdf.forceImage(req.params.id, req.body.forcePage));
+        return;
+      }
+      const start = () => pdf.start(req.params.id, req.body?.mode === 'auto');
       const view = await (wiki ? wiki.withLock(start) : start());
       res.status(view.job?.status === 'queued' || view.job?.status === 'running' ? 202 : 200).json(view);
     } catch (error) {

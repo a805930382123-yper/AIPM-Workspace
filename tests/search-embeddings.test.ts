@@ -280,6 +280,20 @@ async function fixture(t: TestContext) {
   };
 }
 
+test('restored canonical pages rebuild FTS before explicit embedding backfill', async (t) => {
+  const f = await fixture(t);
+  const page = await f.wiki.create(wikiInput('Restored title', 'Restored canonical evidence.'));
+  await f.index.close();
+  await rm(f.index.databaseFile);
+  f.enable();
+  await f.index.reconcileOnStartup();
+  assert((await f.rows())?.some((row) => row.pageId === page.id && row.vector === null));
+  assert.equal(f.wire.requests.length, 0);
+  await f.index.backfillMissingEmbeddings();
+  assert(f.wire.requests.length > 0);
+  assert((await f.rows())?.some((row) => row.pageId === page.id && row.vector !== null));
+});
+
 test('memory dot products keep the best 30 after intersecting source, allow and exclude filters', () => {
   const cache = new WikiVectorCache();
   cache.upsertChunks(
@@ -833,7 +847,7 @@ test('hybrid cache follows edits, deletions, reopen, rebuild and dimensions obse
   await f.index.backfillMissingEmbeddings();
   assert.equal((await f.retrieve(query)).chunks[0].pageId, page.id);
   f.wire.handle((res, req) => reply(res, req, 3));
-  const changedDimension = await f.retrieve(query);
+  const changedDimension = await f.retrieve(query + ' uncached');
   assert.equal(changedDimension.engine, 'sqlite_fts');
   assert.equal(changedDimension.degradeReason, 'embedding_version_changed');
   await f.index.backfillMissingEmbeddings();
@@ -1424,3 +1438,22 @@ test(
     assert.equal(f.wire.requests.length, 0);
   },
 );
+test('CORE02 FTS first query and cached low-confidence vectors use only the required loopback requests', async (t) => {
+  const f = await fixture(t);
+  f.enable();
+  for (let i = 0; i < 12; i++) await f.wiki.create(wikiInput('fixture' + i, 'shared note ' + i));
+  await f.index.backfillMissingEmbeddings();
+  const start = f.wire.requests.length;
+  const timed = async (q: string) => {
+    const t0 = performance.now();
+    await f.retrieve(q);
+    return +(performance.now() - t0).toFixed(2);
+  };
+  const firstMs = await timed('fixture3');
+  assert.equal(f.wire.requests.length, start);
+  const loopbackMs = await timed('unlisted semantics');
+  assert.equal(f.wire.requests.length, start + 1);
+  const cachedMs = await timed('unlisted semantics');
+  assert.equal(f.wire.requests.length, start + 1);
+  console.log(JSON.stringify({ firstMs, loopbackMs, cachedMs }));
+});

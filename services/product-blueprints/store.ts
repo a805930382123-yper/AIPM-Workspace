@@ -1,3 +1,4 @@
+import type { WorkspaceMetadata } from '../search/metadata.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, rename } from 'node:fs/promises';
 import path from 'node:path';
@@ -7,7 +8,7 @@ import type { WikiStore } from '../wiki/store.ts';
 import { assertWikiSourcesAllowed } from '../wiki/source-lineage.ts';
 import type { WorkItemStore } from '../work-items/store.ts';
 import { isUuid } from '../storage/record-validators.ts';
-import { readJsonRecord, scanJsonRecords, SerialQueue, StorageError, writeJsonAtomic } from '../storage/files.ts';
+import { readJsonRecord, scanProjectedRecords, SerialQueue, StorageError, writeJsonAtomic } from '../storage/files.ts';
 import { applyProposal, remapDesign, validateDesign } from './design.ts';
 import type { BlueprintProposal } from './types.ts';
 import { checksFor } from './checks.ts';
@@ -288,9 +289,10 @@ export class ProductBlueprintStore {
   private readonly queue = new SerialQueue();
   constructor(
     private readonly root: string,
-    private readonly raws: Pick<RawStore, 'get' | 'list'>,
-    private readonly wiki: Pick<WikiStore, 'get' | 'list'>,
+    private readonly raws: Pick<RawStore, 'get' | 'list'> & Partial<Pick<RawStore, 'listSummaries'>>,
+    private readonly wiki: Pick<WikiStore, 'get' | 'list'> & Partial<Pick<WikiStore, 'visibleCatalog'>>,
     private readonly work: Pick<WorkItemStore, 'get' | 'list'>,
+    private readonly metadata?: WorkspaceMetadata,
   ) {
     this.dir = path.join(root, 'product-blueprints');
   }
@@ -311,15 +313,36 @@ export class ProductBlueprintStore {
   private async save(b: Blueprint) {
     this.assertSize(b);
     await writeJsonAtomic(this.file(b.id), b);
+    this.metadata?.invalidate('blueprint_meta');
   }
   private scanBlueprints() {
-    return scanJsonRecords(
-      this.dir,
-      (v, file): v is Blueprint => validStored(v, path.basename(file, '.json')),
-      this.root,
-    );
+    const load = () =>
+      scanProjectedRecords(
+        this.dir,
+        (v, file): v is Blueprint => validStored(v, path.basename(file, '.json')),
+        this.root,
+        (file, stamp, read) => {
+          const project = async () => {
+            const b = await read();
+            return {
+              id: b.id,
+              title: b.title,
+              oneLiner: b.oneLiner,
+              status: b.status,
+              updatedAt: b.updatedAt,
+              revision: b.revision,
+              batchAdoptions: b.batchAdoptions?.filter((x) => x.sources).map(({ sources }) => ({ sources })),
+              weekly: weeklyBlueprintSummary(b),
+              wikiIds: this.wikiSourceIds(b),
+              workIds: b.links.workItemIds,
+            };
+          };
+          return this.metadata?.project('blueprint_meta', file, stamp, project) ?? project();
+        },
+      );
+    return this.metadata?.list('blueprint_meta', [this.dir], load) ?? load();
   }
-  private async checkStudioSources(b: Blueprint) {
+  private async checkStudioSources(b: { batchAdoptions?: { sources?: Blueprint['links'] }[] }) {
     const sources = b.batchAdoptions?.flatMap((r) => (r.sources ? [r.sources] : []));
     if (!sources?.length) return;
     const rawIds = new Set(sources.flatMap((s) => s.rawIds));
@@ -417,17 +440,17 @@ export class ProductBlueprintStore {
       try {
         await this.checkStudioSources(b);
         // Raw availability only affects evidence display, which weekly plans do not expose.
-        for (const id of this.wikiSourceIds(b))
+        for (const id of b.wikiIds)
           if (!checkedWiki.has(id)) {
             await this.wikiDisplay(id);
             checkedWiki.add(id);
           }
-        for (const id of b.links.workItemIds)
+        for (const id of b.workIds)
           if (!checkedWork.has(id)) {
             await this.workDisplay(id);
             checkedWork.add(id);
           }
-        blueprints.push(weeklyBlueprintSummary(b));
+        blueprints.push(b.weekly);
       } catch {
         errors.push({ id: b.id, message: '产品详情读取失败，无法全面评估风险。' });
       }
@@ -504,7 +527,7 @@ export class ProductBlueprintStore {
   }
   async candidates(includeRestricted = false) {
     const restrictedRawIds: string[] = [];
-    const raw = (await this.raws.list({ strictScan: true }))
+    const raw = (await (this.raws.listSummaries?.({ strictScan: true }) ?? this.raws.list({ strictScan: true })))
       .filter((item) => {
         try {
           assertRawNotMeeting(item);
@@ -519,15 +542,18 @@ export class ProductBlueprintStore {
       })
       .map(({ id, title }) => ({ id, title }));
     const wiki: { id: string; title: string }[] = [];
-    for (const page of await this.wiki.list()) {
-      try {
-        await assertWikiSourcesAllowed(this.wiki, this.raws, page);
-        wiki.push({ id: page.id, title: page.title });
-      } catch (error) {
-        if (!(error instanceof SourcePolicyError) && (error as { code?: string }).code !== 'KNOWLEDGE_SOURCE_MISSING')
-          throw error;
+    if (this.wiki.visibleCatalog) {
+      for (const { page } of await this.wiki.visibleCatalog(true, true)) wiki.push({ id: page.id, title: page.title });
+    } else
+      for (const page of await this.wiki.list()) {
+        try {
+          await assertWikiSourcesAllowed(this.wiki, this.raws, page);
+          wiki.push({ id: page.id, title: page.title });
+        } catch (error) {
+          if (!(error instanceof SourcePolicyError) && (error as { code?: string }).code !== 'KNOWLEDGE_SOURCE_MISSING')
+            throw error;
+        }
       }
-    }
     const workItems = (await this.work.list()).map(({ id, title }) => ({ id, title }));
     return { raw, wiki, workItems, ...(includeRestricted ? { restrictedRawIds } : {}) };
   }
@@ -576,6 +602,7 @@ export class ProductBlueprintStore {
       await this.revision(id, base);
       await mkdir(path.join(this.dir, 'recycle'), { recursive: true });
       await rename(this.file(id), path.join(this.dir, 'recycle', `${id}.json`));
+      this.metadata?.invalidate('blueprint_meta');
     });
   }
   private async assertFactEvidence(b: Blueprint, evidence: NonNullable<Blueprint['pains'][number]['evidence']>) {

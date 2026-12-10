@@ -85,7 +85,11 @@ export async function readWikiFreshness(wiki: WikiStore, raws: RawSources, recor
 export async function wikiReviewQueue(wiki: WikiStore, raws: RawSources, view: ReviewQueueView) {
   const asOf = wikiReviewDate();
   const state = await wiki.reviewTriggers.read();
-  const pages = (await wiki.allVisibleRecords()).map((page) => ({ ...page, pageId: page.id }));
+  const records =
+    wiki.searchIndex && process.env.SEARCH_ENGINE !== 'legacy_scan'
+      ? (await wiki.visibleCatalog(true)).map(({ page }) => page)
+      : await wiki.allVisibleRecords();
+  const pages = records.map((page) => ({ ...page, pageId: page.id }));
   const allowedRawIds = await allowedReminderSources(
     raws,
     pages.map((page) => page.pageId),

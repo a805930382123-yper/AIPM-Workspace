@@ -1,6 +1,6 @@
 import dictionary from '../../config/fmcg-synonyms.json' with { type: 'json' };
 
-export const TOKENIZER_VERSION = 'intl-zh-v2';
+export const TOKENIZER_VERSION = 'intl-zh-v3';
 const segmenter = new Intl.Segmenter('zh-CN', { granularity: 'word' });
 const stopWords = new Set('的 了 在 是 和 与 吗 呢 怎么 如何 什么 请问 有 哪些 以及 根据 关于'.split(' '));
 const generic = new Set(
@@ -41,9 +41,16 @@ function tokenize(text: string, protectedPattern: RegExp): string[] {
     .split(protectedPattern)
     .flatMap((part, index) => {
       if (index % 2) return isCompound.test(part) ? [part, ...part.split('-')] : [part];
-      return Array.from(segmenter.segment(part), ({ segment, isWordLike }) =>
-        isWordLike && !stopWords.has(segment) ? segment : '',
-      ).filter(Boolean);
+      const words = [];
+      let previous = '';
+      for (const { segment, isWordLike } of segmenter.segment(part)) {
+        if (/^\p{Script=Han}$/u.test(segment) && isWordLike && !stopWords.has(segment)) {
+          if (previous) words.push(previous + segment);
+          previous = segment;
+        } else previous = '';
+        if (isWordLike && !stopWords.has(segment)) words.push(segment);
+      }
+      return words;
     });
 }
 export function tokenizeForFts(text: string) {
@@ -52,16 +59,17 @@ export function tokenizeForFts(text: string) {
 
 // Limit expression depth for long extracts while keeping titles and tags ahead of body text.
 const MAX_GROUPS = 72;
-export function buildFtsQuery(inputs: string[]) {
+export function buildFtsQuery(inputs: string[], names: string[] = []) {
   const groups = new Map<string, { terms: string[]; generic: boolean; coverageWeight: number }>();
+  const pattern = names.length ? protect(new Set([...names, ...synonyms.keys(), ...generic])) : queryPattern;
   for (const text of inputs) {
-    for (const token of tokenize(text, queryPattern)) {
+    for (const token of tokenize(text, pattern)) {
       const alternatives = synonyms.get(token);
       const key = alternatives?.[0] ?? token;
       if (!groups.has(key)) {
         const isGeneric = !alternatives && generic.has(token);
         groups.set(key, {
-          terms: alternatives ?? [token],
+          terms: [token, ...(alternatives ?? []).filter((t) => t !== token)],
           generic: isGeneric,
           coverageWeight: isGeneric || questionFillers.has(token) ? 0 : token.length,
         });

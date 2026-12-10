@@ -12,6 +12,7 @@ import test, { type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import yaml from 'js-yaml';
 import { RawStore } from '../services/raw/store.ts';
+import { WikiSearchIndexer } from '../services/search/indexer.ts';
 import { openSearchDatabase } from '../services/search/sqlite-store.ts';
 import { wikiReviewDate } from '../services/wiki/freshness.ts';
 import { parseWikiMarkdown, WikiStore, type WikiInput } from '../services/wiki/store.ts';
@@ -585,6 +586,10 @@ test(
   { timeout: 45_000 },
   async (t) => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'aipm-wiki-review-embedding-'));
+    // An existing workspace resumes its background embeddings on startup.
+    const index = new WikiSearchIndexer(root);
+    await index.reconcileOnStartup();
+    await index.close();
     const raws = new RawStore(root);
     const wiki = new WikiStore(root, raws);
     await raws.initialize();

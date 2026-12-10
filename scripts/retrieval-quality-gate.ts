@@ -17,19 +17,28 @@ export function judgeRetrievalQuality(
   sqlite: Scorecard,
   hybrid: (Scorecard & { vectorChecks: number }) | undefined,
   requestedLive: boolean,
-  sqliteReference: '1a' | 'fts-repair' = '1a',
+  sqliteReference: 'core02' | '1a' | 'fts-repair' = '1a',
 ) {
   const requiredLocations = [...FROZEN_FTS.a, ...FROZEN_FTS.c, ...FROZEN_FTS.d];
   const frozenHits = [...requiredLocations, ...FROZEN_FTS.b];
   const sqliteProblems: string[] = [];
   for (const id of [...frozenHits, ...FROZEN_FTS.bMisses, ...FROZEN_FTS.negativeCases]) {
     const grade = sqlite.grades.get(id);
+    if (sqliteReference === 'core02') {
+      if (!grade || (!id.startsWith('E') && (!grade.hit || !grade.heading))) sqliteProblems.push(id + ' 缺少有效定位');
+      continue;
+    }
     const positive =
       frozenHits.some((expected) => expected === id) || (sqliteReference === 'fts-repair' && id === 'B1');
     const falseRecall = FROZEN_FTS.falseRecalls.some((expected) => expected === id);
     if (!grade || grade.hit !== positive || grade.heading !== positive || grade.falseRecall !== falseRecall)
       sqliteProblems.push(`${id} 与${sqliteReference === '1a' ? '冻结结果' : 'FTS 修复预期'}不同`);
   }
+  if (
+    sqliteReference === 'core02' &&
+    FROZEN_FTS.negativeCases.filter((id) => sqlite.grades.get(id)?.falseRecall).length > 1
+  )
+    sqliteProblems.push('E 类误召回超过 1/5');
   if (sqlite.longAnchors !== FROZEN_FTS.longAnchors) sqliteProblems.push('长页定位未达 9/9');
 
   let hybridProblems: string[] | undefined;

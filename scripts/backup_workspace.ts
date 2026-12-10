@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, readFile, readdir, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { renameAtomic } from '../services/storage/files.ts';
 
 const FORMAT = 'fmcg-workspace-backup';
 const VERSION = 1;
@@ -30,6 +31,7 @@ function checkSeparated(a: string, b: string, description: string) {
 }
 type ArchiveFile = { path: string; size: number; sha256: string; base64: string };
 type Archive = { format: string; version: number; createdAt: string; files: ArchiveFile[] };
+const searchProjection = /^state\/search-index\.sqlite(?:-wal|-shm|-journal)?$/iu;
 
 async function walk(root: string): Promise<string[]> {
   const found: string[] = [];
@@ -40,6 +42,7 @@ async function walk(root: string): Promise<string[]> {
     });
     for (const entry of entries) {
       const full = path.join(dir, entry.name);
+      if (searchProjection.test(path.relative(root, full).split(path.sep).join('/'))) continue;
       const info = await lstat(full);
       if (info.isSymbolicLink()) throw new Error(`拒绝符号链接：${full}`);
       if (info.isDirectory()) await descend(full);
@@ -188,7 +191,7 @@ export async function restoreWorkspace(inputArg: string, dataRootArg: string) {
     target = path.resolve(dataRootArg);
   if (inside(target, input)) throw new Error('恢复目标不能包含归档输入文件。');
   const raw = JSON.parse(await readFile(input, 'utf8')) as unknown;
-  const files = validateArchive(raw);
+  const files = validateArchive(raw).filter((file) => !searchProjection.test(file.path));
   const targetStat = await lstat(target).catch((error) =>
     (error as NodeJS.ErrnoException).code === 'ENOENT' ? undefined : Promise.reject(error),
   );
@@ -211,7 +214,7 @@ export async function restoreWorkspace(inputArg: string, dataRootArg: string) {
         if ((await readdir(empty)).length !== 0)
           throw new Error('恢复提交时目标目录已出现新文件；未恢复，原有文件已保留。');
         await rmdir(empty);
-        await rename(temp, target);
+        await renameAtomic(temp, target);
       } catch (error) {
         const hasOriginal = await lstat(empty).then(
           () => true,
@@ -226,7 +229,7 @@ export async function restoreWorkspace(inputArg: string, dataRootArg: string) {
         await rm(temp, { recursive: true, force: true }).catch(() => undefined);
         throw error;
       }
-    } else await rename(temp, target);
+    } else await renameAtomic(temp, target);
   } catch (error) {
     await rm(temp, { recursive: true, force: true }).catch(() => undefined);
     throw error;

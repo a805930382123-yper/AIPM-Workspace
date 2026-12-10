@@ -14,14 +14,14 @@ export function openSearchDatabase(filename: string, options?: Database.Options)
 }
 
 const versions = {
-  schema_version: '5',
+  schema_version: '6',
   chunking_version: '1',
   tokenizer_version: TOKENIZER_VERSION,
 };
 
 const reviewQueueView = `CREATE VIEW review_queue AS
   SELECT page_id, title, wiki_type, category, last_verified_at, source_published_at, review_cycle_days,
-    review_trigger_checkpoint FROM pages`;
+    review_trigger_checkpoint, revision FROM pages`;
 
 const wikiCatalogSchema = `CREATE TABLE wiki_catalog (
   page_id TEXT PRIMARY KEY REFERENCES pages(page_id) ON DELETE CASCADE,
@@ -29,6 +29,15 @@ const wikiCatalogSchema = `CREATE TABLE wiki_catalog (
   record_json TEXT NOT NULL,
   created_text TEXT
 )`;
+
+const metadataSchema = ['raw_meta', 'meeting_meta', 'blueprint_meta', 'weekly_plan_meta', 'prompt_meta']
+  .map(
+    (table) => `CREATE TABLE IF NOT EXISTS ${table} (
+    file_path TEXT PRIMARY KEY, file_stamp TEXT NOT NULL, summary_json TEXT NOT NULL
+    ${table === 'raw_meta' ? ", body_length INTEGER GENERATED ALWAYS AS (json_extract(summary_json, '$.bodyLength')) STORED, origin_restricted INTEGER GENERATED ALWAYS AS (json_type(summary_json, '$.origin') IS NOT NULL) STORED" : ''}
+  );`,
+  )
+  .join('\n');
 
 const relationSchema = `
   CREATE INDEX idx_pages_link_title ON pages(link_title);
@@ -53,6 +62,9 @@ export function openSearchIndex(filename: string, fileMustExist = false): Search
   try {
     if (db.pragma('journal_mode = WAL', { simple: true }) !== 'wal')
       throw new Error('Search index could not enable WAL');
+    db.pragma('mmap_size = 67108864');
+    db.pragma('cache_size = -8192');
+    db.pragma('temp_store = MEMORY');
     db.pragma('synchronous = NORMAL');
     db.pragma('foreign_keys = ON');
     return db;
@@ -78,6 +90,7 @@ export function initSearchSchema(db: SearchDatabase) {
     CREATE TABLE pages (
       page_id TEXT PRIMARY KEY,
       file_path TEXT NOT NULL UNIQUE,
+      revision INTEGER NOT NULL DEFAULT 1,
       title TEXT NOT NULL,
       link_title TEXT NOT NULL,
       aliases_json TEXT NOT NULL DEFAULT '[]',
@@ -113,9 +126,11 @@ export function initSearchSchema(db: SearchDatabase) {
       chunk_id UNINDEXED, page_id UNINDEXED, title_tokens, meta_tokens, body_tokens,
       tokenize = "unicode61 remove_diacritics 0 tokenchars '-'"
     );
+    CREATE VIRTUAL TABLE chunks_vocab USING fts5vocab(chunks_fts, row);
     ${reviewQueueView};
     ${relationSchema}
     ${wikiCatalogSchema};
+    ${metadataSchema}
   `);
   setIndexMeta(db, {
     ...versions,
@@ -146,7 +161,7 @@ export function searchIndexState(db: SearchDatabase): 'current' | 'upgrade' | 'r
   const schemaVersion = current.get('schema_version');
   return schemaVersion === versions.schema_version
     ? 'current'
-    : schemaVersion && ['1', '2', '3', '4'].includes(schemaVersion)
+    : schemaVersion && ['1', '2', '3', '4', '5'].includes(schemaVersion)
       ? 'upgrade'
       : 'rebuild';
 }
@@ -159,14 +174,58 @@ export function readIndexedFiles(db: SearchDatabase) {
     .all();
 }
 
+type CatalogRow = {
+  filePath: string;
+  fileStamp: string;
+  recordJson: string;
+  createdText: string | null;
+  revision: number;
+};
+const catalogStatements = new WeakMap<SearchDatabase, Database.Statement<[], CatalogRow>>();
 export function readWikiCatalog(db: SearchDatabase) {
-  return db
-    .prepare<[], { filePath: string; fileStamp: string; recordJson: string; createdText: string | null }>(
-      `SELECT pages.file_path AS filePath, wiki_catalog.file_stamp AS fileStamp,
-        wiki_catalog.record_json AS recordJson, wiki_catalog.created_text AS createdText
-       FROM pages JOIN wiki_catalog USING (page_id)`,
+  let query = catalogStatements.get(db);
+  if (!query) {
+    query = db.prepare<[], CatalogRow>(`SELECT pages.file_path AS filePath, wiki_catalog.file_stamp AS fileStamp,
+        wiki_catalog.record_json AS recordJson, wiki_catalog.created_text AS createdText, review_queue.revision AS revision
+       FROM wiki_catalog JOIN pages USING(page_id) JOIN review_queue USING(page_id)`);
+    catalogStatements.set(db, query);
+  }
+  return query.all();
+}
+
+export function readCatalogBodies(db: SearchDatabase, ids: string[]) {
+  const bodies = new Map<string, string>();
+  const rows = db
+    .prepare<[string], { id: string; length: number; start: number; end: number; text: string | null }>(
+      `
+    SELECT p.page_id AS id,p.char_count AS length,c.start_offset AS start,c.end_offset AS end,c.raw_text AS text
+    FROM json_each(?) ids JOIN pages p ON p.page_id=ids.value LEFT JOIN chunks c ON c.page_id=p.page_id
+    ORDER BY p.page_id,c.chunk_index`,
     )
-    .all();
+    .iterate(JSON.stringify(ids));
+  let id = '',
+    body = '',
+    length = 0,
+    complete = false;
+  for (const row of rows) {
+    if (row.id !== id) {
+      if (complete && body.length === length) bodies.set(id, body);
+      id = row.id;
+      body = '';
+      length = row.length;
+      complete = true;
+    }
+    if (row.text === null) continue;
+    if (
+      row.start > body.length ||
+      row.end - row.start !== row.text.length ||
+      body.slice(row.start) !== row.text.slice(0, body.length - row.start)
+    )
+      complete = false;
+    if (complete) body += row.text.slice(body.length - row.start);
+  }
+  if (complete && body.length === length) bodies.set(id, body);
+  return bodies;
 }
 
 export function readBacklinkIds(db: SearchDatabase, pageId: string) {
@@ -402,14 +461,16 @@ export function writeIndexedPages(
       }
       if (previous?.value === '1' || previous?.value === '2') {
         db.exec(`DROP VIEW IF EXISTS review_queue;
-        ALTER TABLE pages ADD COLUMN review_trigger_checkpoint INTEGER;
-        ${reviewQueueView};`);
+        ALTER TABLE pages ADD COLUMN review_trigger_checkpoint INTEGER;`);
       }
-      if (previous?.value !== '4') {
+      if (Number(previous?.value) < 4) {
         db.exec(`ALTER TABLE pages ADD COLUMN link_title TEXT NOT NULL DEFAULT '';
           ${relationSchema}`);
       }
-      db.exec(wikiCatalogSchema);
+      if (Number(previous?.value) < 5) db.exec(wikiCatalogSchema);
+      if (!db.prepare("SELECT 1 FROM pragma_table_info('pages') WHERE name='revision'").get())
+        db.exec('ALTER TABLE pages ADD COLUMN revision INTEGER NOT NULL DEFAULT 1');
+      db.exec(`DROP VIEW IF EXISTS review_queue; ${reviewQueueView}; ${metadataSchema}`);
       setIndexMeta(db, { schema_version: versions.schema_version });
     }
     if (reconcile?.unchangedFiles.size) {
@@ -440,11 +501,12 @@ export function writeIndexedPages(
         string | null,
         number | null,
         number | null,
+        number,
       ]
     >(
       `INSERT INTO pages (page_id, file_path, title, link_title, aliases_json, tags_json, wiki_type, category, source_grade,
       file_hash, char_count, updated_at, indexed_at, last_verified_at, source_published_at,
-      review_cycle_days, review_trigger_checkpoint) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      review_cycle_days, review_trigger_checkpoint, revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const putCatalog = db.prepare<[string, string, string, string | null]>(
       'INSERT INTO wiki_catalog (page_id, file_stamp, record_json, created_text) VALUES (?, ?, ?, ?)',
@@ -473,8 +535,8 @@ export function writeIndexedPages(
     if (lock.identity && lock.version && removeIds.length && pages.length) {
       const prior = db.prepare<
         { ids: string; version: string; bytes: number },
-        { pageId: string; title: string; heading: string; kind: string; text: string; embedding: Buffer }
-      >(`SELECT c.page_id AS pageId, p.title, c.heading_path AS heading, c.section_kind AS kind, c.raw_text AS text, c.embedding
+        { pageId: string; title: string; heading: string; kind: string; hash: string; embedding: Buffer }
+      >(`SELECT c.page_id AS pageId, p.title, c.heading_path AS heading, c.section_kind AS kind, c.raw_hash AS hash, c.embedding
         FROM chunks c JOIN pages p ON p.page_id = c.page_id
         WHERE c.page_id IN (SELECT value FROM json_each(@ids)) AND ${validEmbedding}`);
       for (const row of prior.all({
@@ -484,7 +546,7 @@ export function writeIndexedPages(
       })) {
         if (!decodeEmbedding(row.embedding, lock.dimensions)) continue;
         const page = reusable.get(row.pageId) ?? new Map<string, Buffer>();
-        page.set(embeddingInput(row.title, row.heading, row.kind, row.text), row.embedding);
+        page.set(embeddingInput(row.title, row.heading, row.kind, row.hash), row.embedding);
         reusable.set(row.pageId, page);
       }
     }
@@ -514,9 +576,11 @@ export function writeIndexedPages(
         page.source_published_at ?? null,
         page.review_cycle_days === null ? 0 : (page.review_cycle_days ?? null),
         page.review_trigger_checkpoint ?? null,
+        page.revision ?? 1,
       );
-      putCatalog.run(page.id, fileStamp, JSON.stringify(page), createdText ?? null);
-      for (const target of wikiLinkTitles(page.body)) {
+      const { body, ...summary } = page;
+      putCatalog.run(page.id, fileStamp, JSON.stringify(summary), createdText ?? null);
+      for (const target of wikiLinkTitles(body)) {
         putMention.run(page.id, target);
         affected.add(target);
       }
@@ -525,7 +589,7 @@ export function writeIndexedPages(
       const prior = reusable.get(page.id);
       for (const chunk of chunks) {
         const embedding =
-          prior?.get(embeddingInput(page.title, chunk.headingPath, chunk.sectionKind, chunk.rawText)) ?? null;
+          prior?.get(embeddingInput(page.title, chunk.headingPath, chunk.sectionKind, chunk.rawHash)) ?? null;
         putChunk.run({ ...chunk, embedding, embeddingVer: embedding ? lock.version : null });
         putFts.run(chunk.chunkId, page.id, title, meta, tokenizeForFts(chunk.rawText).join(' '));
       }

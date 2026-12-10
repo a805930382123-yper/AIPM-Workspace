@@ -1,0 +1,32 @@
+.source-inspector {
+  position: fixed;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 100;
+  width: min(490px, 100%);
+  background: white;
+  color: #182720;
+  border-left: 1px solid #ccd6ce;
+  box-shadow: -8px 0 30px #162c201c;
+  padding: 20px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.source-inspector header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.source-inspector pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+}
+.source-inspector > button,
+.source-inspector > input {
+  display: block;
+  margin: 6px 0;
+  width: 100%;
+  text-align: left;
+}

@@ -1,5 +1,6 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
+import type { WorkspaceMetadata } from '../search/metadata.ts';
 import { stat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import yaml from 'js-yaml';
@@ -174,6 +175,7 @@ export class RawStore {
   constructor(
     public readonly root: string,
     private readonly onSaved?: (kind: 'new_source' | 'source_changed', raw: RawRecord) => Promise<void>,
+    private readonly metadata?: WorkspaceMetadata,
   ) {}
 
   private notifySaved(kind: 'new_source' | 'source_changed', record: RawRecord) {
@@ -240,6 +242,7 @@ export class RawStore {
     try {
       await writeFile(temp, serialize(expected), { encoding: 'utf8', flag: 'wx' });
       await rename(temp, target);
+      this.metadata?.invalidate('raw_meta');
     } catch (error) {
       await rm(temp, { force: true }).catch(() => undefined);
       throw error;
@@ -294,6 +297,7 @@ export class RawStore {
     try {
       await writeFile(temp, serialize(record), { encoding: 'utf8', flag: 'wx' });
       await rename(temp, target);
+      this.metadata?.invalidate('raw_meta');
     } catch (error) {
       await rm(temp, { force: true }).catch(() => undefined);
       throw error;
@@ -334,27 +338,70 @@ export class RawStore {
     return items.sort((a, b) => b.importedAt.localeCompare(a.importedAt));
   }
 
-  async listSummaries(): Promise<RawListSummary[]> {
+  async listSummaries(options: { strictScan?: boolean } = {}) {
+    return (await this.readCatalog(options)).items;
+  }
+
+  async catalogSources() {
+    if (!this.metadata) return undefined;
+    return (await this.readCatalog({ strictScan: true })).byFileId;
+  }
+
+  private readCatalog(options: { strictScan?: boolean }) {
+    const dirs = [...new Set(Object.values(folderFor))].map((folder) =>
+      path.join(this.root, 'knowledge', 'raw', folder),
+    );
+    const load = () => this.scanSummaries(options);
+    return this.metadata?.list('raw_meta', dirs, load, options.strictScan) ?? load();
+  }
+  private async scanSummaries(options: { strictScan?: boolean }) {
+    const byFileId = new Map<string, RawListSummary>();
     const items: RawListSummary[] = [];
     const current = new Set<string>();
     for (const folder of new Set(Object.values(folderFor))) {
       const dir = path.join(this.root, 'knowledge', 'raw', folder);
-      for (const name of await readdir(dir).catch(() => [])) {
-        if (!/^[0-9a-f-]{36}\.md$/i.test(name)) continue;
-        const file = path.join(dir, name);
-        current.add(file);
-        const { dev, ino, size, mtimeNs, ctimeNs } = await stat(file, { bigint: true });
-        const stamp = [dev, ino, size, mtimeNs, ctimeNs].join(':');
-        let cached = this.summaries.get(file);
-        if (cached?.stamp !== stamp) {
-          cached = { stamp, summary: await readSummary(file) };
-          this.summaries.set(file, cached);
+      const names = await readdir(dir).catch((error) => {
+        if (options.strictScan && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        return [];
+      });
+      const files = names.filter((name) => /^[0-9a-f-]{36}\.md$/i.test(name)).map((name) => path.join(dir, name));
+      for (let start = 0; start < files.length; start += 64) {
+        const batch = files.slice(start, start + 64);
+        for (const file of batch) current.add(file);
+        const summaries = await Promise.all(batch.map((file) => this.summaryAt(file)));
+        for (const [i, summary] of summaries.entries()) {
+          const id = path.basename(batch[i], '.md');
+          if (!byFileId.has(id)) byFileId.set(id, summary);
         }
-        items.push(cached.summary);
+        items.push(...summaries);
       }
     }
     for (const key of this.summaries.keys()) if (!current.has(key)) this.summaries.delete(key);
-    return items.sort((a, b) => b.importedAt.localeCompare(a.importedAt));
+    return { items: items.sort((a, b) => b.importedAt.localeCompare(a.importedAt)), byFileId };
+  }
+
+  private async summaryAt(file: string) {
+    const { dev, ino, size, mtimeNs, ctimeNs } = await stat(file, { bigint: true });
+    const stamp = [dev, ino, size, mtimeNs, ctimeNs].join(':');
+    if (this.metadata) return this.metadata.project('raw_meta', file, stamp, () => readSummary(file));
+    let cached = this.summaries.get(file);
+    if (cached?.stamp !== stamp) {
+      cached = { stamp, summary: await readSummary(file) };
+      this.summaries.set(file, cached);
+    }
+    return cached.summary;
+  }
+
+  async sourceSummary(id: string) {
+    if (!rawIdPattern.test(id)) return undefined;
+    for (const folder of new Set(Object.values(folderFor))) {
+      try {
+        return await this.summaryAt(path.join(this.root, 'knowledge', 'raw', folder, id + '.md'));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+    }
+    return undefined;
   }
 
   async get(id: string): Promise<RawRecord | undefined> {
@@ -511,6 +558,7 @@ export class RawStore {
       await writeFileAtomic(file, serialize(updated));
       if (updated.bodySha256 !== record.bodySha256) this.notifySaved('source_changed', updated);
     }
+    this.metadata?.invalidate('raw_meta');
     await this.saveImportedMedia(updated, webImageArtifacts);
     return updated;
   }
@@ -527,6 +575,7 @@ export class RawStore {
       const { file, record } = current;
       await rm(this.mediaDirectory(id), { recursive: true, force: true });
       await rm(file);
+      this.metadata?.invalidate('raw_meta');
       return record;
     });
   }

@@ -22,7 +22,7 @@ const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  * target file. Retrying the same atomic rename keeps that transient lock from failing a real
  * operation, while a genuine permission error still surfaces after the last attempt.
  */
-async function renameAtomic(from: string, to: string, attempts = 5): Promise<void> {
+export async function renameAtomic(from: string, to: string, attempts = 5): Promise<void> {
   for (let attempt = 0; ; attempt++) {
     try {
       await rename(from, to);
@@ -137,15 +137,25 @@ export async function scanJsonRecords<T>(
   dir: string,
   validate?: (value: unknown, file: string) => value is T,
   root = dir,
+) {
+  return scanProjectedRecords<T, T>(dir, validate, root, (_file, _stamp, read) => read());
+}
+
+export async function scanProjectedRecords<T, R>(
+  dir: string,
+  validate: ((value: unknown, file: string) => value is T) | undefined,
+  root: string,
+  project: (file: string, stamp: string, read: () => Promise<T>) => Promise<R>,
 ): Promise<{
-  records: Array<{ file: string; value: T }>;
+  records: Array<{ file: string; value: R }>;
   issues: StorageScanIssue[];
   partial: boolean;
   overflow: boolean;
   scannedFiles: number;
   scannedBytes: number;
 }> {
-  const records: Array<{ file: string; value: T }> = [],
+  const records: Array<{ file: string; value: R }> = [],
+    invalidShape = Symbol(),
     issues: StorageScanIssue[] = [];
   let handle;
   try {
@@ -176,40 +186,45 @@ export async function scanJsonRecords<T>(
         let fh;
         try {
           fh = await open(file, 'r');
-          const before = await fh.stat();
+          const handle = fh;
+          const before = await handle.stat({ bigint: true });
+          const size = Number(before.size);
           const remaining = JSON_SCAN_BUDGET.totalBytes - scannedBytes;
-          if (before.size > JSON_SCAN_BUDGET.fileBytes || before.size > remaining) {
+          if (size > JSON_SCAN_BUDGET.fileBytes || size > remaining) {
             issues.push({ file, reason: 'read' });
             reportStorageIssue(root, file, 'read');
             partial = true;
             overflow = true;
             return;
           }
-          const buffer = Buffer.alloc(before.size);
-          let position = 0;
-          while (position < buffer.length) {
-            const read = await fh.read(buffer, position, buffer.length - position, position);
-            if (!read.bytesRead) break;
-            position += read.bytesRead;
-          }
-          const after = await fh.stat();
-          if (after.size !== before.size || position !== before.size) {
-            issues.push({ file, reason: 'read' });
-            reportStorageIssue(root, file, 'read');
-            partial = true;
-            overflow = true;
-            return;
-          }
-          scannedBytes += position;
-          const parsed: unknown = JSON.parse(buffer.toString('utf8'));
-          if (validate && !validate(parsed, file)) {
-            issues.push({ file, reason: 'shape' });
-            reportStorageIssue(root, file, 'shape');
-            return;
-          }
-          records.push({ file, value: parsed as T });
+          const stamp = [before.dev, before.ino, before.size, before.mtimeNs, before.ctimeNs].join(':');
+          scannedBytes += size;
+          const value = await project(file, stamp, async () => {
+            const buffer = Buffer.alloc(size);
+            let position = 0;
+            while (position < buffer.length) {
+              const read = await handle.read(buffer, position, buffer.length - position, position);
+              if (!read.bytesRead) break;
+              position += read.bytesRead;
+            }
+            const after = await handle.stat();
+            if (after.size !== size || position !== size) {
+              partial = true;
+              overflow = true;
+              throw Error('File changed during scan');
+            }
+            const parsed: unknown = JSON.parse(buffer.toString('utf8'));
+            if (validate && !validate(parsed, file)) throw invalidShape;
+            return parsed as T;
+          });
+          records.push({ file, value });
         } catch (error) {
-          const reason = error instanceof SyntaxError ? ('parse' as const) : ('read' as const);
+          const reason =
+            error === invalidShape
+              ? ('shape' as const)
+              : error instanceof SyntaxError
+                ? ('parse' as const)
+                : ('read' as const);
           issues.push({ file, reason });
           reportStorageIssue(root, file, reason);
         } finally {

@@ -1,3 +1,5 @@
+import type { SerialQueue } from '../services/storage/files.ts';
+import type { WorkItemStore } from '../services/work-items/store.ts';
 import type { Express, Request, Response, NextFunction } from 'express';
 import express from 'express';
 import multer from 'multer';
@@ -53,7 +55,12 @@ function wrap(work: (req: Request, res: Response) => Promise<void>) {
   };
 }
 
-export function registerMeetingRoutes(app: Express, store: MeetingStore, bridge?: MeetingRawBridge): void {
+export function registerMeetingRoutes(
+  app: Express,
+  store: MeetingStore,
+  bridge?: MeetingRawBridge,
+  work?: { store: WorkItemStore; meetingQueue: SerialQueue },
+): void {
   app.get(
     '/api/meeting-catalog',
     wrap(async (_req, res) => {
@@ -116,6 +123,45 @@ export function registerMeetingRoutes(app: Express, store: MeetingStore, bridge?
       res.json({ deleted: true, ...(await store.delete(req.params.id, req.body)) });
     }),
   );
+  if (bridge && work) {
+    app.post(
+      '/api/meetings/:id/minute-work',
+      wrap(async (req, res) => {
+        const itemId = requireUuid(req.body.itemId, 'itemId'),
+          versionId = requireUuid(req.body.versionId, 'versionId');
+        const result = await work.meetingQueue.run(async () => {
+          const meeting = await store.get(req.params.id);
+          if (!meeting || !capabilities(meeting).canRegisterRaw)
+            throw new MeetingError('RAW_AUTHORIZATION_REQUIRED', '请先核对本机登记授权。', 403);
+          if (meeting.revision !== req.body.baseRevision)
+            throw new MeetingError('REVISION_CONFLICT', '纪要已变化，请刷新后重试。', 409);
+          const item = presentMinuteItems(meeting, false).items.find(
+            (x) => x.item_id === itemId && x.current_version_id === versionId,
+          );
+          const link = meeting.raw_links.find(
+            (x) => x.status === 'linked' && x.raw_id === item?.current_version.raw_record_id,
+          );
+          if (!link) throw new MeetingError('RAW_REGISTRATION_REQUIRED', '请先登记当前纪要版本。', 409);
+          await bridge.readLinked(meeting, link);
+          const hex = createHash('sha256')
+            .update('minute-work:' + meeting.meeting_id + ':' + itemId + ':' + versionId)
+            .digest('hex');
+          const id = [
+            hex.slice(0, 8),
+            hex.slice(8, 12),
+            '4' + hex.slice(13, 16),
+            'a' + hex.slice(17, 20),
+            hex.slice(20, 32),
+          ].join('-');
+          return work.store.create(
+            { kind: 'product_analysis', title: '会议纪要跟进', goal: '请在本机打开关联 Raw 核对纪要并填写跟进行动。' },
+            { id, rawIds: [link.raw_id] },
+          );
+        });
+        res.json({ id: result.id });
+      }),
+    );
+  }
   if (bridge) {
     app.post(
       '/api/meetings/:id/raw/register',

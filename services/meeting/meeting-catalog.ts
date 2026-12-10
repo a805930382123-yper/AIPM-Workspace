@@ -229,7 +229,7 @@ export async function readMeetingRecord(paths: MeetingStorePaths, idValue: unkno
   return value;
 }
 
-export async function readAllMeetingRecords(paths: MeetingStorePaths): Promise<Meeting[]> {
+export async function listMeetingIds(paths: MeetingStorePaths) {
   await ensureMeetingPaths(paths, false);
   let names: string[];
   try {
@@ -245,8 +245,12 @@ export async function readAllMeetingRecords(paths: MeetingStorePaths): Promise<M
       throw new MeetingError('CORRUPT_MEETING', '会议记录目录包含无效 JSON 文件名，原文件已保留。', 409);
     ids.push(id.toLowerCase());
   }
+  return [...new Set(ids)].sort();
+}
+
+export async function readAllMeetingRecords(paths: MeetingStorePaths): Promise<Meeting[]> {
   const result: Meeting[] = [];
-  for (const id of [...new Set(ids)].sort()) {
+  for (const id of await listMeetingIds(paths)) {
     const record = await readMeetingRecord(paths, id);
     if (!record) throw new MeetingError('CORRUPT_MEETING', '会议记录在读取期间消失，请重试。', 409, { meeting_id: id });
     result.push(record);

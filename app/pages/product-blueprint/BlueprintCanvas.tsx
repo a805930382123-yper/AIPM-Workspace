@@ -1,3 +1,4 @@
+import { inspectSource } from '../../components/InspectorDrawer';
 import { useState } from 'react';
 import type { Blueprint, BlueprintFlow } from '../../../services/product-blueprints/types';
 import { Field } from './Fields';
@@ -103,7 +104,15 @@ export function BlueprintCanvas({ draft: b, change }: { draft: Blueprint; change
                   change({ ...b, pains: b.pains.map((row) => (row.id === p.id ? { ...row, text } : row)) })
                 }
               />
-              {p.evidence?.quote && <blockquote>{p.evidence.quote}</blockquote>}
+              {p.evidence?.quote && (
+                <blockquote>
+                  <button
+                    onClick={() => inspectSource({ kind: 'raw', id: p.evidence!.rawId, quote: p.evidence!.quote })}
+                  >
+                    {p.evidence.quote}
+                  </button>
+                </blockquote>
+              )}
             </div>
           ))}
           {b.values.map((v) => (

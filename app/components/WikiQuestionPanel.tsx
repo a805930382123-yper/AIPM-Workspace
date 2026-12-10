@@ -1,3 +1,4 @@
+import { inspectSource } from './InspectorDrawer';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import {
   answerCitation,
@@ -57,6 +58,7 @@ export function WikiQuestionPanel({
     [saveKey, setSaveKey] = useState('');
   const [openTrace, setOpenTrace] = useState('');
   const [askedId, setAskedId] = useState('');
+  const [incoming, setIncoming] = useState<string[]>([]);
   const prose = useRef<HTMLDivElement>(null),
     generation = useRef(0),
     typed = useRef(false);
@@ -97,6 +99,7 @@ export function WikiQuestionPanel({
     const id = retry && attempt ? attempt.id : crypto.randomUUID(),
       turn = ++generation.current;
     setAskedId(id);
+    setIncoming([]);
     setOpenTrace('');
     setBusy('ask');
     setActivity(null);
@@ -105,7 +108,9 @@ export function WikiQuestionPanel({
     setPreview(null);
     const timer = polling(id, turn);
     try {
-      const result = await askKnowledge({ requestId: id, question: text, retry });
+      const result = await askKnowledge({ requestId: id, question: text, retry }, (part) => {
+        if (turn === generation.current) setIncoming((previous) => [...previous, part]);
+      });
       if (turn !== generation.current) return;
       setAttempt(result);
       setActivity(result);
@@ -198,6 +203,7 @@ export function WikiQuestionPanel({
     setError('');
     try {
       const ref = await answerCitation(answer.id, id);
+      if (inspectSource({ kind: ref.kind, id: ref.recordId, quote: ref.quote, start: ref.start })) return;
       if (ref.kind === 'wiki')
         onOpenWiki(
           ref.recordId,
@@ -419,6 +425,14 @@ export function WikiQuestionPanel({
           <p className="notice-success" role="status">
             {notice}
           </p>
+        )}
+        {busy === 'ask' && incoming.length > 0 && (
+          <section aria-label="正在生成的回答">
+            <h3>回答草稿 · 引用核对中</h3>
+            {incoming.map((text, i) => (
+              <p key={i}>{text}</p>
+            ))}
+          </section>
         )}
         {answer && (
           <>

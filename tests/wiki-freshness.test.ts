@@ -174,7 +174,7 @@ test('schema 1 upgrades cached records, embedding vectors and UTF-16 coordinates
   assert.equal(await index.reconcileOnStartup(), true);
   assert.equal(
     index.read((db) => db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").pluck().get()),
-    '5',
+    '6',
   );
   assert.deepEqual(indexedContent(), before);
   assert.deepEqual(await readFile(file(first)), bytes);

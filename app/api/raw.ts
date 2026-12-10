@@ -132,6 +132,7 @@ export type PdfPageSummary = PdfTextRange & { imageUrl: string; status: 'pending
 
 export type PdfPage = PdfPageSummary & {
   text: string;
+  method?: 'text_layer';
   understanding?: { blank: boolean; content: string; visuals: string; inference: string; questions: string[] };
 };
 
@@ -163,8 +164,11 @@ async function pdfSummary(url: string, init?: RequestInit): Promise<RawPdf> {
 
 export const getRawPdf = (rawId: string) => pdfSummary(rawPdfUrl(rawId));
 export const getRawPdfPage = (rawId: string, page: number) => api<PdfPage>(`${rawPdfUrl(rawId)}/pages/${page}`);
-export const changeRawPdfJob = (rawId: string, action: 'understand' | 'cancel') =>
-  pdfSummary(`${rawPdfUrl(rawId)}/${action}`, { method: 'POST', body: '{}' });
+export const changeRawPdfJob = (rawId: string, action: 'understand' | 'cancel', forcePage?: number) =>
+  pdfSummary(`${rawPdfUrl(rawId)}/${action}`, {
+    method: 'POST',
+    body: JSON.stringify(action === 'understand' ? { mode: 'auto', forcePage } : {}),
+  });
 
 export type PdfCleanupRange = { startPage: number; endPage: number };
 

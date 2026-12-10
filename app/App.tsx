@@ -1,3 +1,5 @@
+import { InspectorDrawer } from './components/InspectorDrawer';
+import './inspector.css';
 import type { RawCitationTarget } from './components/WikiQuestionPanel';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type { HomeAction } from '../services/home/actions';
@@ -409,6 +411,7 @@ export function App() {
   );
   return (
     <div className="shell">
+      <InspectorDrawer />
       <aside className="sidebar">
         <Brand />
         <div className="nav-caption">工作空间</div>

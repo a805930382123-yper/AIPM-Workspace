@@ -69,8 +69,8 @@ export async function getStats(
   prompts?: { count(): Promise<number> },
   wiki?: Pick<WikiStore, 'visibleCatalog'>,
 ): Promise<Stats> {
-  const raw = await rawStore.list();
-  const visibleWiki = await wiki?.visibleCatalog();
+  const raw = await rawStore.listSummaries();
+  const visibleWiki = await wiki?.visibleCatalog(true);
   const visibleWikiById = visibleWiki && new Map(visibleWiki.map(({ page }) => [page.id, page]));
   const wikiFiles = visibleWiki
     ? []
@@ -92,17 +92,22 @@ export async function getStats(
   // file found under prompts/. The previous recursive scan is deliberately gone.
   const promptCount = prompts ? await prompts.count() : await countActivePrompts(root);
   const { start, end } = weekRange(now);
-  const rawWeekCount = raw.filter((r) => {
-    const date = shanghaiDate(new Date(r.importedAt));
-    return date >= start && date < end;
-  }).length;
-  const thisWeek = (value: string | undefined) => {
-    if (!value) return false;
-    const date = shanghaiDate(new Date(value));
-    return date >= start && date < end;
+  const weekDates = new Map<string, boolean>();
+  const thisWeek = (value: string) => {
+    let inside = weekDates.get(value);
+    if (inside === undefined) {
+      const date = shanghaiDate(new Date(value));
+      inside = date >= start && date < end;
+      weekDates.set(value, inside);
+    }
+    return inside;
   };
-  let wikiWeekCount = visibleWiki?.filter(({ createdText }) => thisWeek(createdText)).length ?? 0;
-  for (const file of wikiFiles) if (thisWeek(wikiCreatedText(await readFile(file, 'utf8')))) wikiWeekCount++;
+  const rawWeekCount = raw.filter((r) => thisWeek(r.importedAt)).length;
+  let wikiWeekCount = visibleWiki?.filter(({ createdText }) => createdText && thisWeek(createdText)).length ?? 0;
+  for (const file of wikiFiles) {
+    const created = wikiCreatedText(await readFile(file, 'utf8'));
+    if (created && thisWeek(created)) wikiWeekCount++;
+  }
   let openAuditCount = 0;
   for (const file of auditFiles) {
     const text = await readFile(file, 'utf8');

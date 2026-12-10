@@ -37,6 +37,9 @@ export async function rankHybridChunks(
   const minVectorOnlyScore = Math.min(1, minScore + VECTOR_GREY_MARGIN);
   const configuredRrfK = Number(process.env.SEARCH_RRF_K);
   const rrfK = Number.isFinite(configuredRrfK) && configuredRrfK > 0 ? configuredRrfK : DEFAULT_RRF_K;
+  const fts = rankWikiChunks(index, queries, options);
+  if (fts[0]?.exactName && fts[0].chunk.score >= 1.35)
+    return fts.map((item, i) => ({ ...item, chunk: { ...item.chunk, hitSource: 'fts' as const, ftsRank: i + 1 } }));
   let vectors: RankedWikiChunk[] = [];
   if (/[\p{L}\p{N}]/u.test(input)) {
     try {
@@ -60,7 +63,6 @@ export async function rankHybridChunks(
       return rankWikiChunks(index, queries, options);
     }
   }
-  const fts = rankWikiChunks(index, queries, options);
   const candidates = new Map<
     string,
     { item: RankedWikiChunk; ftsRank?: number; vectorRank?: number; vectorScore?: number }

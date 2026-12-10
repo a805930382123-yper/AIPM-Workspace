@@ -89,9 +89,9 @@ test('clean and deleted indexes rebuild identical content, hashes, body coordina
   const { last_reconciled_at, ...versions } = meta();
   assert.equal(new Date(last_reconciled_at).toISOString(), last_reconciled_at);
   assert.deepEqual(versions, {
-    schema_version: '5',
+    schema_version: '6',
     chunking_version: '1',
-    tokenizer_version: 'intl-zh-v2',
+    tokenizer_version: 'intl-zh-v3',
     embedding_provider: '',
     embedding_model: '',
     embedding_dimensions: '0',
@@ -167,7 +167,7 @@ test('startup reconciles metadata-only changes with unchanged mtime, disk additi
       db.prepare('INSERT INTO meta VALUES (?, ?)').run('old_generation', 'true');
     });
     assert.equal(await index.reconcileOnStartup(), true);
-    assert.equal(meta()[key], key === 'tokenizer_version' ? 'intl-zh-v2' : key === 'schema_version' ? '5' : '1');
+    assert.equal(meta()[key], key === 'tokenizer_version' ? 'intl-zh-v3' : key === 'schema_version' ? '6' : '1');
     assert.equal(meta().old_generation, undefined);
   }
 });
@@ -194,7 +194,7 @@ test('schema 4 adds Wiki catalogue records without losing the existing vector or
   const beforeFile = await readFile(file(FIRST));
   await index.close();
   assert.equal(await index.reconcileOnStartup(), true);
-  assert.equal(meta().schema_version, '5');
+  assert.equal(meta().schema_version, '6');
   const entries = await index.catalogEntries();
   assert.equal(entries?.length, 1);
   assert.equal(entries?.[0].page.body, body);
@@ -228,7 +228,7 @@ test('schema 3 upgrade, deletion and clean rebuild derive the same relations wit
   );
   await index.close();
   assert.equal(await index.reconcileOnStartup(), true);
-  assert.equal(meta().schema_version, '5');
+  assert.equal(meta().schema_version, '6');
   assert.deepEqual(index.backlinkIds(SECOND), [FIRST]);
   assert.deepEqual(query('startingterm'), expected);
   assert.deepEqual(await readFile(file(FIRST)), original);

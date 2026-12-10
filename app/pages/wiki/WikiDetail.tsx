@@ -1,3 +1,4 @@
+import { inspectSource } from '../../components/InspectorDrawer';
 import { useRef, useState } from 'react';
 import type { AnswerCitation } from '../../../services/wiki/question-input';
 import type { RawSummary, Wiki, WikiSchema } from '../../api';
@@ -200,7 +201,11 @@ export function WikiDetail({
             {item.sources.map((id) => {
               const raw = raws.find((value) => value.id === id);
               return (
-                <button className="source-card" key={id} onClick={() => onOpenRaw(id)}>
+                <button
+                  className="source-card"
+                  key={id}
+                  onClick={() => inspectSource({ kind: 'raw', id }) || onOpenRaw(id)}
+                >
                   <span className="source-card-icon">原</span>
                   <span>
                     <b>

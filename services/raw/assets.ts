@@ -73,7 +73,7 @@ export class AssetStore {
     }
   }
 
-  async readBoundPdf(raw: RawRecord): Promise<{ asset: AssetRecord; bytes: Buffer }> {
+  async readBoundPdf(raw: RawRecord, previous?: { assetSha256: string; fileStamp: string; bytes: Buffer }) {
     if (raw.assetFormat !== 'pdf' || !raw.assetId)
       throw new StorageError('PDF_ASSET_REQUIRED', '这条 Raw 没有关联 PDF 原件。', 404);
     const asset = await this.get(raw.assetId);
@@ -92,13 +92,16 @@ export class AssetStore {
       throw new StorageError('PDF_ASSET_CHANGED', 'PDF 原件或其关联记录已变化，不能读取或继续。', 409);
     }
     const file = path.join(this.directory(), asset.storedFile);
-    const info = await stat(file).catch(() => undefined);
-    if (!info?.isFile() || info.size !== asset.byteSize)
+    const info = await stat(file, { bigint: true }).catch(() => undefined);
+    if (!info?.isFile() || info.size !== BigInt(asset.byteSize))
       throw new StorageError('PDF_ASSET_CHANGED', 'PDF 原件缺失或大小已变化。', 409);
+    const fileStamp = [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':');
+    if (previous?.assetSha256 === asset.sha256 && previous.fileStamp === fileStamp)
+      return { asset, bytes: previous.bytes, fileStamp };
     const bytes = await readFile(file);
     if (bytes.length !== asset.byteSize || AssetStore.hash(bytes) !== asset.sha256)
       throw new StorageError('PDF_ASSET_CHANGED', 'PDF 原件校验值已变化。', 409);
-    return { asset, bytes };
+    return { asset, bytes, fileStamp };
   }
 
   private async writeRecord(record: AssetRecord): Promise<void> {

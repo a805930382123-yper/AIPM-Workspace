@@ -3,6 +3,7 @@ import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { RawIntegrityError, type RawStore } from '../raw/store.ts';
 import { assertRawNotMeeting, assertRawsNotMeeting, SourcePolicyError } from '../meeting/source-policy.ts';
+import { assertWikiSourcesAllowed } from '../wiki/source-lineage.ts';
 import type { LlmProvider } from '../llm/provider.ts';
 import { sanitizeProviderText } from '../llm/provider.ts';
 import type { WikiStore } from '../wiki/store.ts';
@@ -350,6 +351,7 @@ export class AuditService {
     if (rawPages.some((item) => !item.raw))
       throw new AuditError('RAW_MISSING', 'Wiki 来源缺失，不能生成 Audit 建议。', 409);
     const raws = rawPages.map((item) => item.raw!);
+    await assertWikiSourcesAllowed(this.wiki, this.raws, page);
     const system =
       '你是知识库纠错助手。只输出符合以下 JSON Schema 的 JSON：{"type":"object","additionalProperties":false,"required":["replacement","rationale","evidence"],"properties":{"replacement":{"type":"string","minLength":1,"maxLength":200000},"rationale":{"type":"string","maxLength":4000},"evidence":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["rawId","quote"],"properties":{"rawId":{"type":"string"},"quote":{"type":"string","minLength":1,"maxLength":2000}}}}}}。不得杜撰来源事实；每条 quote 必须逐字来自对应 Raw 正文；没有证据时 evidence 可为空。';
     const payload = {
@@ -361,7 +363,13 @@ export class AuditService {
         body: page.body,
         target: page.body.slice(location.start, location.end),
       },
-      raws: raws.map((raw) => ({ id: raw.id, title: raw.title, body: raw.body, bodySha256: raw.bodySha256 })),
+      raws: raws.map((raw) => {
+        const limit = Math.max(1, Math.floor(24000 / raws.length));
+        const target = page.body.slice(location.start, location.end).trim().slice(0, 160);
+        const hit = target ? raw.body.indexOf(target) : -1;
+        const start = Math.max(0, Math.min(raw.body.length - limit, hit - Math.floor(limit / 3)));
+        return { id: raw.id, title: raw.title, body: raw.body.slice(start, start + limit), bodySha256: raw.bodySha256 };
+      }),
     };
     let completion;
     try {
@@ -406,7 +414,12 @@ export class AuditService {
     const evidence = result.evidence;
     for (const item of evidence) {
       const raw = raws.find((x) => x.id === item.rawId);
-      if (!raw || typeof item.quote !== 'string' || !item.quote || !raw.body.includes(item.quote))
+      if (
+        !raw ||
+        typeof item.quote !== 'string' ||
+        !item.quote ||
+        !payload.raws.find((r) => r.id === item.rawId)?.body.includes(item.quote)
+      )
         throw new AuditError('LLM_EVIDENCE_INVALID', 'Provider 引用无法在对应 Raw 正文中验证。', 502);
     }
     return this.withLock(async () => {
@@ -421,6 +434,7 @@ export class AuditService {
         throw new AuditError('WIKI_REVISION_CONFLICT', '生成建议期间 Wiki 已变化；未保存过期建议。', 409, {
           currentRevision: currentPage?.revision ?? null,
         });
+      await assertWikiSourcesAllowed(this.wiki, this.raws, currentPage);
       for (const snapshot of raws) {
         const currentRaw = await this.raws.get(snapshot.id);
         if (!currentRaw || sha(currentRaw.body) !== sha(snapshot.body))
@@ -584,6 +598,7 @@ export class AuditService {
       throw new AuditError('WIKI_REVISION_CONFLICT', 'Wiki 已变化，请重新定位并生成建议。', 409, {
         currentRevision: page.revision,
       });
+    await assertWikiSourcesAllowed(this.wiki, this.raws, page);
     const raws = await Promise.all(
       draft.rawSnapshots.map(async (snap) => ({ snap, raw: await this.raws.get(snap.rawId) })),
     );

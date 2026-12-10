@@ -399,8 +399,40 @@ export const draftInspection = (
     { method: 'POST', body: JSON.stringify(input) },
   );
 
-export const askKnowledge = (input: { requestId: string; question: string; retry?: boolean }) =>
-  api<KnowledgeAnswer>('/api/knowledge/answers', { method: 'POST', body: JSON.stringify(input) });
+export async function askKnowledge(
+  input: { requestId: string; question: string; retry?: boolean },
+  section?: (text: string) => void,
+) {
+  const response = await fetch('/api/knowledge/answers', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson' },
+    body: JSON.stringify(input),
+  });
+  if (!response.ok) throw new Error((await response.json()).error?.message ?? '问答请求失败。');
+  if (!response.headers?.get('content-type')?.includes('application/x-ndjson'))
+    return (await response.json()) as KnowledgeAnswer;
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = '';
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      buffer += value ?? '';
+      const lines = buffer.split('\n');
+      buffer = lines.pop()!;
+      if (done && buffer.trim()) lines.push(buffer);
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const event = JSON.parse(line);
+        if (event.type === 'done') return event.answer as KnowledgeAnswer;
+        if (event.type === 'error') throw new Error(event.message);
+        if (event.type === 'section') section?.(event.text);
+      }
+      if (done) throw new Error('回答流已中断。');
+    }
+  } finally {
+    await reader.cancel();
+  }
+}
 
 export const knowledgeAnswer = (id: string) => api<KnowledgeAnswer>('/api/knowledge/answers/' + encodeURIComponent(id));
 

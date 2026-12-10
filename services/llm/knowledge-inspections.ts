@@ -92,7 +92,7 @@ const evidence: JsonSchemaNode = {
   items: {
     type: 'object',
     additionalProperties: false,
-    required: ['wikiId', 'quote', 'start', 'end'],
+    required: ['wikiId', 'quote'],
     properties: {
       wikiId: text,
       quote: text,
@@ -545,7 +545,7 @@ export class KnowledgeInspectionService {
         'knowledge_inspection',
         { wiki: wikiContext, scope, lint: r.lint, audits: r.audits },
         schema,
-        '只在本次实读范围提出待核建议：重复主题须对照两页，不因相似标题/同年份合并；冲突区分主体/区域/年份/定义/目标与实际，保留双方不裁错。可能过时必须有明确新旧更新依据，旧年份本身不是失效；没有新依据不要输出outdated。证据不足明确不发现而不是编造。来源变化仅由系统快照比较，不自行输出。每条wikiIds及精确证据都来自输入wiki，重复和过时至少两条独立原句。只建议保留差异/补说明/改主题/暂缓，绝不删除合并或自动修正。' +
+        '只在本次实读范围提出待核建议：重复主题须对照两页，不因相似标题/同年份合并；冲突区分主体/区域/年份/定义/目标与实际，保留双方不裁错。可能过时必须有明确新旧更新依据，旧年份本身不是失效；没有新依据不要输出outdated。证据不足明确不发现而不是编造。来源变化仅由系统快照比较，不自行输出。每条wikiIds及逐字引文都来自输入wiki，服务端负责定位引文坐标；重复和过时至少两条独立原句。只建议保留差异/补说明/改主题/暂缓，绝不删除合并或自动修正。' +
           WIKI_CHUNK_INSTRUCTIONS,
         signal,
       );
@@ -559,9 +559,11 @@ export class KnowledgeInspectionService {
         const refs = f.evidence.map((e: any, i: number) => {
           const p = r.readWiki.find((p) => p.id === e.wikiId);
           if (!p || !f.wikiIds.includes(p.id)) this.error('INSPECTION_UNREAD_EVIDENCE', '问题引用未实读成员。', 502);
-          if (!quoteInWikiContext(wikiContext, p.id, e.start, e.end, e.quote))
-            this.error('INSPECTION_EVIDENCE_INVALID', '引用必须完整落在本次发送的知识片段。', 502);
-          return this.cite(p, e.start, e.end, e.quote, 'finding-' + r.findings.length + '-e' + i);
+          const span = resolveQuoteRange(p.body, 0, e.quote, e.start, (start, end) =>
+            quoteInWikiContext(wikiContext, p.id, start, end, e.quote),
+          );
+          if (!span) this.error('INSPECTION_EVIDENCE_INVALID', '引用必须完整落在本次发送的知识片段。', 502);
+          return this.cite(p, span.start, span.end, e.quote, 'finding-' + r.findings.length + '-e' + i);
         });
         if (f.wikiIds.some((id: string) => !refs.some((c: AnswerCitation) => c.recordId === id)))
           this.error('INSPECTION_EVIDENCE_MISSING', '每个涉及页都需要精确证据。', 502);
@@ -837,3 +839,4 @@ export class KnowledgeInspectionService {
     });
   }
 }
+import { resolveQuoteRange } from './quote-range.ts';

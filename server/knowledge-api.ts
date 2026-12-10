@@ -129,10 +129,27 @@ export function registerKnowledgeRoutes(
     }
   });
   app.post('/api/knowledge/answers', async (req, res, next) => {
+    const cancel = new AbortController();
+    res.once('close', () => cancel.abort());
     try {
       await ready;
+      if (req.get('accept') === 'application/x-ndjson') {
+        res.type('application/x-ndjson').set('Cache-Control', 'no-store');
+        res.write(JSON.stringify({ type: 'start' }) + '\n');
+        const result = await answers.ask(req.body, {
+          signal: cancel.signal,
+          section: (text) => res.write(JSON.stringify({ type: 'section', text }) + '\n'),
+        });
+        res.end(JSON.stringify({ type: 'done', answer: await displayAnswer(result) }) + '\n');
+        return;
+      }
       res.json(await displayAnswer(await answers.ask(req.body)));
     } catch (error) {
+      if (res.headersSent) {
+        if (!res.destroyed)
+          res.end(JSON.stringify({ type: 'error', message: '问答未能完成，请重新核对来源。' }) + '\n');
+        return;
+      }
       next(error);
     }
   });

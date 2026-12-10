@@ -1,3 +1,4 @@
+import { inspectSource } from '../../components/InspectorDrawer';
 import type { Blueprint, BlueprintDetail } from '../../../services/product-blueprints/types';
 import { Card, Field, Multi, Select, key } from './Fields';
 
@@ -259,7 +260,13 @@ export function Users({ draft: d, saved, detail, choices, change, onOpenRaw }: P
               {p.evidence?.rawId &&
                 !p.evidenceRedacted &&
                 detail.sources.raw.some((s) => s.id === p.evidence?.rawId && s.available) && (
-                  <button type="button" onClick={() => onOpenRaw(p.evidence!.rawId)}>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      inspectSource({ kind: 'raw', id: p.evidence!.rawId, quote: p.evidence!.quote }) ||
+                      onOpenRaw(p.evidence!.rawId)
+                    }
+                  >
                     打开原文
                   </button>
                 )}

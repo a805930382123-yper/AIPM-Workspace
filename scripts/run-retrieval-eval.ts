@@ -41,17 +41,20 @@ const outputs = args.filter((arg) => !arg.startsWith('--'));
 const thresholds = args.filter((arg) => arg.startsWith('--threshold=')).map((arg) => arg.slice(12));
 assert(
   args.every(
-    (arg) => !arg.startsWith('--') || ['--live', '--fts-repair'].includes(arg) || arg.startsWith('--threshold='),
+    (arg) =>
+      !arg.startsWith('--') || ['--live', '--fts-repair', '--core02'].includes(arg) || arg.startsWith('--threshold='),
   ),
 );
 assert(outputs.length <= 1 && thresholds.length <= 1);
 const requestedLive = args.includes('--live');
-const sqliteReference = args.includes('--fts-repair') ? 'fts-repair' : '1a';
+const sqliteReference = args.includes('--core02') ? 'core02' : args.includes('--fts-repair') ? 'fts-repair' : '1a';
 const report = path.resolve(
   outputs[0] ??
-    (sqliteReference === 'fts-repair'
-      ? `evals/results/batch-1b-fts-repair${requestedLive ? '-live' : ''}.md`
-      : 'evals/reports/batch-1b-hybrid.md'),
+    (sqliteReference === 'core02'
+      ? 'evals/results/core02.md'
+      : sqliteReference === 'fts-repair'
+        ? `evals/results/batch-1b-fts-repair${requestedLive ? '-live' : ''}.md`
+        : 'evals/reports/batch-1b-hybrid.md'),
 );
 const threshold = thresholds.length ? Number(thresholds[0] || NaN) : 0.42;
 assert(Number.isFinite(threshold) && threshold >= -1 && threshold <= 1, '阈值必须为 -1 至 1 的数字');
@@ -575,7 +578,7 @@ try {
     '',
     embeddings ? `真实 Hybrid 质量门槛${quality.exitCode === 0 ? '通过' : '未通过'}。` : skip,
     '',
-    `SQLite ${sqliteReference === '1a' ? '1A 历史冻结基线' : '本轮 FTS 修复预期（B1 新增命中及定位，其余沿用 1A）'}核对${quality.sqliteProblems.length ? '未通过' : '通过'}。`,
+    `SQLite ${sqliteReference === 'core02' ? 'CORE-02 门禁（A–D 20/20，E 误召回 ≤1/5）' : sqliteReference === '1a' ? '1A 历史冻结基线' : '本轮 FTS 修复预期（B1 新增命中及定位，其余沿用 1A）'}核对${quality.sqliteProblems.length ? '未通过' : '通过'}。`,
     ...quality.sqliteProblems.map((problem) => `- SQLite ${problem}。`),
     ...(quality.hybridProblems ?? []).map((problem) => `- Hybrid ${problem}。`),
     '',

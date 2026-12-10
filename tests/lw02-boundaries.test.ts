@@ -354,7 +354,7 @@ test('LW02 Source and derived topic share one Raw root; known inference cannot b
   assert.equal(again.independentRawIds.length, 1);
 });
 
-test('LW02 wrong Raw offsets and requests outside actual Wiki roots are rejected; public QA unassignment still blocks commit', async () => {
+test('LW02 repairs shifted Raw offsets, rejects invented quotes and foreign roots, and blocks unassigned QA commits', async () => {
   const f = await lw02Fixture(),
     raw = await f.rawStore.create({
       title: 'A',
@@ -373,6 +373,18 @@ test('LW02 wrong Raw offsets and requests outside actual Wiki roots are rejected
     return { ...response, text: JSON.stringify(v) };
   };
   let r = await f.ask();
+  assert.equal(r.status, 'completed');
+  const citation = r.citations.find((c) => c.kind === 'raw')!;
+  assert.equal(citation.start, 0);
+  assert.equal(raw.body.slice(citation.start, citation.end), citation.quote);
+  f.provider.complete = async (request) => {
+    const response = await original(request),
+      v = JSON.parse(response.text);
+    const rawQuote = v.citations?.find((c: { kind: string }) => c.kind === 'raw');
+    if (rawQuote) rawQuote.quote = '材料中没有的句子';
+    return { ...response, text: JSON.stringify(v) };
+  };
+  r = await f.ask();
   assert.equal(r.status, 'failed');
   assert.equal(r.error!.code, 'ANSWER_CITATION_INVALID');
   f.provider.complete = async (request) => {

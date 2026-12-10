@@ -592,6 +592,66 @@ export function MeetingMinutes({ meeting, onRefresh }: Props) {
             <span className={`meeting-minute-raw-status${current.raw_registered ? ' registered' : ''}`}>
               {current.raw_registered ? '已登记 Raw' : '未登记 Raw'}
             </span>
+            <button
+              type="button"
+              disabled={
+                busy || !view || meeting.confidentiality === 'Restricted' || meeting.storage_mode !== 'local_archive'
+              }
+              onClick={() =>
+                void operate(async () => {
+                  if (!view) return;
+                  let revision = view.revision;
+                  const base = '/api/meetings/' + meeting.meeting_id;
+                  if (!current.raw_registered) {
+                    if (
+                      !window.confirm(
+                        'M04 本机授权：允许将本次纪要登记为仅限本机的 Raw，并关联到工作事项？会议内容不可发送到外部 AI。',
+                      )
+                    )
+                      return;
+                    if (!meeting.raw_transfer_authorized) {
+                      revision = (
+                        await api<Meeting>(base + '/policy', {
+                          method: 'PATCH',
+                          body: JSON.stringify({
+                            baseRevision: revision,
+                            raw_transfer_authorized: true,
+                            confirm_raw_transfer: true,
+                          }),
+                        })
+                      ).revision;
+                    }
+                    const result = await api<import('./api/meeting').MeetingRawBatchResult>(base + '/raw/register', {
+                      method: 'POST',
+                      body: JSON.stringify({
+                        baseRevision: revision,
+                        requestId: crypto.randomUUID(),
+                        confirm: true,
+                        force_reregister: false,
+                        mode: 'separate',
+                        targets: [{ item_id: item.item_id, version_id: current.version_id }],
+                      }),
+                    });
+                    if (!result.results[0]?.raw_record_id)
+                      throw new Error(result.results[0]?.message ?? 'Raw 登记失败。');
+                    revision = result.meeting.revision;
+                  }
+                  await api(base + '/minute-work', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      itemId: item.item_id,
+                      versionId: current.version_id,
+                      baseRevision: revision,
+                    }),
+                  });
+                  await load();
+                  onRefresh();
+                  setNotice('已创建或找回关联工作事项。');
+                })
+              }
+            >
+              转为工作事项
+            </button>
             <span className="meeting-minute-digest">
               <button
                 className="text-button"

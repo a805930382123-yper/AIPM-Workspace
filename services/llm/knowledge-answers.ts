@@ -170,7 +170,7 @@ const answerSchema: JsonSchemaNode = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['id', 'kind', 'recordId', 'quote', 'start', 'end'],
+        required: ['id', 'kind', 'recordId', 'quote'],
         properties: {
           id: { type: 'string', minLength: 1, maxLength: 160 },
           kind: { type: 'string', enum: ['wiki', 'raw'] },
@@ -419,8 +419,57 @@ export class KnowledgeAnswerService {
     stage: string,
     payload: unknown,
     system: string,
+    stream?: { section: (text: string) => Promise<void>; signal: AbortSignal },
   ) {
     assertNoKnownSecret(payload, provider.secrets);
+    if (stream && provider.stream) {
+      const output: { version: number; sections: unknown[]; citations: unknown[]; needsRaw: unknown[] } = {
+        version: 1,
+        sections: [],
+        citations: [],
+        needsRaw: [],
+      };
+      let buffer = '';
+      const line = async (value: string) => {
+        if (!value.trim()) return;
+        const row = JSON.parse(value);
+        assertNoKnownSecret(row, provider.secrets);
+        if (row.version === 1 && !validateSchema(row, schema).length) {
+          Object.assign(output, row);
+          return;
+        }
+        const field = Object.keys(row)[0] as 'sections' | 'citations' | 'needsRaw';
+        if (
+          Object.keys(row).length !== 1 ||
+          !['sections', 'citations', 'needsRaw'].includes(field) ||
+          validateSchema(row[field], schema.properties![field].items!).length
+        )
+          throw new LlmError('LLM_SCHEMA_INVALID', '回答流的条目格式无效。');
+        output[field].push(row[field]);
+        if (field === 'sections') await stream.section(row.sections.text);
+      };
+      for await (const chunk of provider.stream({
+        purpose: 'knowledge',
+        system:
+          system +
+          '\n输出 NDJSON。每行仅含一个字段 sections、citations 或 needsRaw，字段值为该数组中的单个对象。需要补读时仅输出 needsRaw。无需计算引文坐标，请逐字复制 quote。各数组条目遵照此结构：' +
+          JSON.stringify(schema),
+        user: JSON.stringify({ stage, ...(payload as object) }),
+        signal: stream.signal,
+        timeoutMs: 120000,
+        maxOutputBytes: 3 * 1024 * 1024,
+      })) {
+        buffer += chunk;
+        let end;
+        while ((end = buffer.indexOf('\n')) >= 0) {
+          await line(buffer.slice(0, end));
+          buffer = buffer.slice(end + 1);
+        }
+      }
+      await line(buffer);
+      if (validateSchema(output, schema).length) throw new LlmError('LLM_SCHEMA_INVALID', '问答流未通过校验。');
+      return output;
+    }
     const structuredOutput = kb02StructuredOutput(stage, schema),
       r = await provider.complete({
         purpose: 'knowledge',
@@ -446,7 +495,10 @@ export class KnowledgeAnswerService {
     if (validateSchema(v, schema).length) throw new LlmError('LLM_SCHEMA_INVALID', '问答响应未通过结构校验。');
     return v as any;
   }
-  async ask(input: { requestId: string; question: string; retry?: boolean }): Promise<KnowledgeAnswer> {
+  async ask(
+    input: { requestId: string; question: string; retry?: boolean },
+    stream?: { section: (text: string) => void; signal: AbortSignal },
+  ): Promise<KnowledgeAnswer> {
     if (
       !uuid(input.requestId) ||
       typeof input.question !== 'string' ||
@@ -552,8 +604,21 @@ export class KnowledgeAnswerService {
               rawFragments: r.readRaw,
               availableRawIds: r.rawSnapshots.map((s) => s.id),
             },
-            '直接简洁回答问题，只据实际读取材料。区分来源事实、综合推断、建议、分歧、依据不足。年份/主体/门店统计口径不能混同，冲突保留双方不裁定。同Raw的多页不是独立多源，人工知识页无Raw时如实标识。关键事实及综合依据必须有本次实际读取的精确引用。citations.kind为wiki/raw，quote必须等于对应文本[start,end)；Raw正文位置为全原文UTF-16偏移。引用rawFragments.images时使用kind=raw、recordId=该图片的mediaId、位置为图片解析文本内UTF-16偏移，不可用Raw ID替代图片ID。若Wiki不足且确需原始细节/冲突核对，可needsRaw列已有底源rawId、必要原因及定位query；最多3份，总片段24000字符，仅一次补读。已有rawFragments后不得继续请求。没有依据就明确不足，不编造事实或引用。' +
+            '直接简洁回答问题，只据实际读取材料。区分来源事实、综合推断、建议、分歧、依据不足。年份/主体/门店统计口径不能混同，冲突保留双方不裁定。同Raw的多页不是独立多源，人工知识页无Raw时如实标识。关键事实及综合依据必须有本次实际读取的精确引用。citations.kind为wiki/raw，quote逐字复制实际读取的原文；服务端会在已读片段中定位UTF-16坐标。重复原句可提供start作为定位提示。引用rawFragments.images时使用kind=raw、recordId=该图片的mediaId、quote来自图片解析文本，不可用Raw ID替代图片ID。若Wiki不足且确需原始细节/冲突核对，可needsRaw列已有底源rawId、必要原因及定位query；最多3份，总片段24000字符，仅一次补读。已有rawFragments后不得继续请求。没有依据就明确不足，不编造事实或引用。' +
               WIKI_CHUNK_INSTRUCTIONS,
+            stream && {
+              signal: stream.signal,
+              section: async (text) => {
+                for (const page of r!.readWiki) await this.readCurrentWiki(page, indexed);
+                for (const snapshot of r!.rawSnapshots) {
+                  const raw = await this.deps.raws.get(snapshot.id);
+                  assertRawNotMeeting(raw);
+                  if (raw?.bodySha256 !== snapshot.bodySha256)
+                    throw new KnowledgeAnswerError('ANSWER_BASIS_CHANGED', '回答原文已变化。');
+                }
+                stream.section(text);
+              },
+            },
           );
           const currentWiki: WikiRecord[] = [];
           for (const page of r.readWiki) currentWiki.push(await this.readCurrentWiki(page, indexed));
@@ -635,13 +700,16 @@ export class KnowledgeAnswerService {
               throw new KnowledgeAnswerError('ANSWER_CITATION_UNREAD', '回答引用了本次未实际读取的资料。');
             const body = p?.body ?? picture?.quote ?? raw!.quote,
               offset = p ? 0 : (picture?.start ?? raw!.start);
-            if (
-              c.start < offset ||
-              c.end > offset + body.length ||
-              body.slice(c.start - offset, c.end - offset) !== c.quote ||
-              (p && !quoteInWikiContext(wikiContext, p.id, c.start, c.end, c.quote))
-            )
+            const span = resolveQuoteRange(
+              body,
+              offset,
+              c.quote,
+              c.start,
+              (start, end) => !p || quoteInWikiContext(wikiContext, p.id, start, end, c.quote),
+            );
+            if (!span)
               throw new KnowledgeAnswerError('ANSWER_CITATION_INVALID', '引用原句或位置不匹配，未生成假链接。');
+            Object.assign(c, span);
             const roots = p ? knowledgeRoots(p) : { rawIds: [raw!.rawId], manualWikiIds: [] };
             let media: MediaEvidenceSource | undefined;
             if (raw && !picture && currentRaw.get(raw.rawId)?.body.slice(c.start, c.end) !== c.quote)
@@ -1054,3 +1122,4 @@ export async function markAnswerCommitted(
   r.updatedAt = new Date().toISOString();
   await writeJsonAtomic(file, r);
 }
+import { resolveQuoteRange } from './quote-range.ts';

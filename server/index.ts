@@ -1,3 +1,7 @@
+import { assertRawNotMeeting } from '../services/meeting/source-policy.ts';
+import { SerialQueue } from '../services/storage/files.ts';
+import { meetingProjection } from '../services/search/meeting-metadata.ts';
+import { WorkspaceMetadata } from '../services/search/metadata.ts';
 import express from 'express';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
@@ -119,8 +123,11 @@ const assertSafeEmbeddingQuery = async (query: unknown) => {
   ];
   assertNoKnownSecret(query, secrets);
 };
-const store: RawStore = new RawStore(root, (kind, raw) =>
-  recordRawReview(wikiStore, store, kind, raw, assertSafeEmbeddingQuery),
+const metadata = new WorkspaceMetadata(root, () => wikiSearch);
+const store: RawStore = new RawStore(
+  root,
+  (kind, raw) => recordRawReview(wikiStore, store, kind, raw, assertSafeEmbeddingQuery),
+  metadata,
 );
 const assetStore = new AssetStore(root);
 const wikiSearch: WikiSearchIndexer | undefined =
@@ -166,12 +173,13 @@ const commits = new WikiCommitService({ root, wikiStore, drafts, rawStates, rawS
 const audits = new AuditService(root, wikiStore, store);
 // B07: the Prompt Library reads Wiki titles for its "related Wiki" column and never writes
 // to knowledge/, so it cannot affect the knowledge assets or the knowledge log.
-const prompts = new PromptStore(root, wikiStore, rulesDir);
+const prompts = new PromptStore(root, wikiStore, rulesDir, metadata);
 const providerContext = new AsyncLocalStorage<{ provider: LlmProvider | undefined }>();
 const activeProvider = () => providerContext.getStore()?.provider;
 const promptAi = new PromptAiService(root, wikiStore, prompts, activeProvider, store);
 const demo = new DemoService(root, store, wikiStore, prompts);
-const meetings = new MeetingStore(root);
+const meetingQueue = new SerialQueue();
+const meetings = new MeetingStore(root, meetingProjection(metadata), meetingQueue);
 const meetingRawBridge = new MeetingRawBridge(meetings, store);
 const recovery = new RecoveryRegistry(root);
 const loadConfig = () => loadLlmConfig({ filePath: configFile });
@@ -317,8 +325,8 @@ const knowledgeInspections = new KnowledgeInspectionService({
 const lintSnapshots = new WikiLintSnapshots(root);
 const wikiHealth = new WikiHealth(root, lintSnapshots, knowledgeInspections);
 const workItems = new WorkItemStore(root, store);
-const productBlueprints = new ProductBlueprintStore(root, store, wikiStore, workItems);
-const weeklyPlans = new WeeklyPlanStore(root, productBlueprints, workItems);
+const productBlueprints = new ProductBlueprintStore(root, store, wikiStore, workItems, metadata);
+const weeklyPlans = new WeeklyPlanStore(root, productBlueprints, workItems, metadata);
 const blueprintAiRuns = new BlueprintAiRuns(root, (id) => productBlueprints.getForAi(id), store, providerFactory);
 const blueprintStudio = new BlueprintStudioRuns(
   root,
@@ -408,6 +416,35 @@ app.use((...args) => {
 });
 registerNewsRoutes(app, news);
 app.get('/api/health', (_req, res) => res.json({ ok: true }));
+app.get('/api/workspace/search-summary', async (_req, res) => {
+  const [sources, blueprints, minutes, templates, weeks] = await Promise.all([
+    productBlueprints.candidates(),
+    productBlueprints.list(),
+    meetings.list(),
+    prompts.quickSearchSummary(),
+    weeklyPlans.quickSearchSummary(),
+  ]);
+  const allowedRaw = new Set(sources.raw.map((row) => row.id));
+  const work = (await workItems.scanForReminders()).items.filter((row) => row.rawIds.every((id) => allowedRaw.has(id)));
+  const kinds = {
+    raw: sources.raw,
+    wiki: sources.wiki,
+    work,
+    blueprint: blueprints.items,
+    meeting: minutes.map((m) => ({ id: m.meeting_id, title: m.title })),
+    prompt: templates,
+    week: weeks,
+  };
+  res.json(Object.entries(kinds).flatMap(([kind, rows]) => rows.map(({ id, title }) => ({ kind, id, title }))));
+});
+app.get('/api/workspace/inspect-work/:id', async (req, res) => {
+  const item = await workItems.get(req.params.id);
+  for (const rawId of item.rawIds) assertRawNotMeeting(await store.get(rawId));
+  res.json({
+    title: item.title,
+    ...(item.kind === 'product_analysis' ? { analysis: { goal: item.analysis.goal } } : { feedback: item.feedback }),
+  });
+});
 app.get('/api/stats', async (_req, res, next) => {
   try {
     res.json(await getStats(root, store, new Date(), prompts, wikiStore));
@@ -480,6 +517,7 @@ app.get('/api/raw/:id', async (req, res, next) => {
       res.status(404).json({ error: { code: 'NOT_FOUND', message: '没有找到这条原始资料。' } });
       return;
     }
+    if (req.query.inspector === 'true') assertRawNotMeeting(item);
     res.json(item);
   } catch (error) {
     next(error);
@@ -802,7 +840,7 @@ registerKnowledgeRoutes(app, {
 registerAuditRoutes(app, { root, audits, wiki: wikiStore, raws: store, provider: activeProvider });
 registerPromptRoutes(app, { store: prompts });
 registerPromptAiRoutes(app, promptAi);
-registerMeetingRoutes(app, meetings, meetingRawBridge);
+registerMeetingRoutes(app, meetings, meetingRawBridge, { store: workItems, meetingQueue });
 
 if (production) {
   app.use('/api', (_req, res) => {

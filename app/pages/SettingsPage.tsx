@@ -446,6 +446,7 @@ npm run dev`}</pre>
           )}
           <details className="settings-backup">
             <summary>本地备份与恢复</summary>
+            <p>恢复后首次启动会从原件自动重建全文索引。离线使用全文检索；配置 Embedding 后可按需补算向量。</p>
             <p>停止本地服务写入后导出。恢复只写入一个不存在或空的新数据根目录；CLI 会验证文件长度与 SHA-256。</p>
             <pre>{`node --import tsx scripts/backup_workspace.ts export --data-root <root> --output <file>\nnode --import tsx scripts/backup_workspace.ts restore --input <file> --data-root <new-root>`}</pre>
           </details>

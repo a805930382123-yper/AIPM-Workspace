@@ -35,14 +35,17 @@ import {
 } from './meeting-raw-links.ts';
 
 export class MeetingStore {
-  private readonly queue = new SerialQueue();
   private readonly paths: MeetingStorePaths;
-  constructor(public readonly root: string) {
+  constructor(
+    public readonly root: string,
+    private readonly projection?: { list(paths: MeetingStorePaths): Promise<MeetingSummary[]>; invalidate(): void },
+    private readonly queue = new SerialQueue(),
+  ) {
     const base = path.join(root, 'meetings');
     this.paths = { root, base, records: path.join(base, 'records'), catalogFile: path.join(base, 'catalog.json') };
   }
   private serialized<T>(work: () => Promise<T>): Promise<T> {
-    return this.queue.run(work);
+    return this.queue.run(work).finally(() => this.projection?.invalidate());
   }
   private async save(record: Meeting): Promise<void> {
     await saveMeetingRecord(this.paths, record);
@@ -63,7 +66,9 @@ export class MeetingStore {
     return cleanClone(await readAllMeetingRecords(this.paths));
   }
   async list(): Promise<MeetingSummary[]> {
-    return (await readAllMeetingRecords(this.paths)).map(toMeetingSummary);
+    return this.projection
+      ? this.projection.list(this.paths)
+      : (await readAllMeetingRecords(this.paths)).map(toMeetingSummary);
   }
   async create(value: unknown): Promise<{ meeting: Meeting; reused: boolean }> {
     return this.serialized(async () => {

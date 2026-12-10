@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { fork, spawn, type ChildProcess } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import net, { type AddressInfo } from 'node:net';
 import os from 'node:os';
@@ -164,6 +164,31 @@ async function pixels(bytes: Buffer): Promise<{ width: number; height: number; c
       colors.add(`${rgba[i]},${rgba[i + 1]},${rgba[i + 2]}`);
   return { width: image.width, height: image.height, colors };
 }
+
+test('smart PDF reading uses zero model calls for plain pages, restores a missing PNG and explicitly reinterprets one page', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'core02-pdf-'));
+  for (const key of Object.keys(process.env)) if (/^(FMCG_LLM_|EMBEDDING_)/.test(key)) delete process.env[key];
+  process.env.FMCG_DATA_DIR = root;
+  process.env.FMCG_LLM_CONFIG_FILE = path.join(root, 'absent.env');
+  const fake = await fakeProvider();
+  const api = await local(root, provider(fake.url));
+  t.after(async () => {
+    await api.close();
+    await fake.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const { raw } = (await api.upload(pdfFixture(['text', 'blank']))).json;
+  const route = '/api/raw/' + raw.id + '/pdf';
+  await api.request(route + '/understand', { mode: 'auto' });
+  await api.wait(route, 'completed');
+  assert.equal(fake.calls.length, 0);
+  assert.equal((await api.request(route + '/pages/2')).json.understanding.blank, true);
+  const png = (await api.request(route + '/pages/1/image')).bytes!;
+  await rm(path.join(root, 'state', 'raw-pdf', raw.id, 'page-1-' + sha(png) + '.png'));
+  assert.deepEqual((await api.request(route + '/pages/1/image')).bytes, png);
+  assert.equal((await api.request(route + '/understand', { forcePage: 1 })).status, 200);
+  assert.equal(fake.calls.length, 1);
+});
 
 test('PDF mixed pages retain exact bytes, text offsets, embedded image and vectors; the model receives the actual page PNG', async () => {
   const fake = await fakeProvider();

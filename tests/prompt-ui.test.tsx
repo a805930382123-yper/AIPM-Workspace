@@ -415,7 +415,17 @@ test('B07 UI：未填变量时不能复制、不出现成功提示，剪贴板�
     // 填写后生成
     const field = required(window.document.querySelector('.prompt-fields input')) as HTMLInputElement;
     await type(field, '华东商超');
+    assert.equal(
+      required(window.document.querySelector('[aria-label="本地即时预览"] pre')).textContent,
+      '请总结 华东商超。',
+    );
+    assert.equal(harness.calls.filter((call) => call.url.endsWith('/render')).length, 0);
+    assert.equal(copy.disabled, true);
     await click(required(byText('生成最终正文'), '生成按钮'));
+    assert.deepEqual(
+      harness.calls.filter((call) => call.url.endsWith('/render')).map((call) => call.body),
+      [{ baseVersion: promptA.version, values: { 甲变量: '华东商超' } }],
+    );
     await settle(30);
     const final = required(window.document.querySelector('[data-testid="prompt-final"]'));
     assert.equal(final.textContent, '请总结 华东商超。');

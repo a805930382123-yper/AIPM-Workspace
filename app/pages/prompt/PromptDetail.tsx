@@ -1,3 +1,4 @@
+import { renderTemplate } from '../../../services/prompt/variables';
 import type { RefObject } from 'react';
 import type { Prompt, PromptCategory, PromptVersion, PromptWikiLink } from '../../api';
 import { dateText, promptChangeSourceLabels, promptExportUrl, promptSourceLabels } from '../../api';
@@ -118,6 +119,12 @@ export function PromptDetail({
               </label>
             ))}
           </div>
+        )}
+        {variables.length > 0 && !missingLive.length && finalBody === undefined && (
+          <section aria-label="本地即时预览">
+            <h4>本地即时预览 · v{prompt.version}</h4>
+            <pre>{renderTemplate(prompt.body, values).body}</pre>
+          </section>
         )}
         {missingLive.length > 0 && (
           <p className="prompt-missing-note" role="status">

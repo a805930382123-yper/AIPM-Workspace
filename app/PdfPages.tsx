@@ -73,11 +73,12 @@ export function PdfPages({ rawId, onOpenDraft }: { rawId: string; onOpenDraft?: 
     setPageNumber(number);
     setImageError(false);
   };
-  const updateJob = async (command: 'understand' | 'cancel') => {
+  const updateJob = async (command: 'understand' | 'cancel', forcePage?: number) => {
     setAction(command);
     setActionError('');
     try {
-      setPdf(await changeRawPdfJob(rawId, command));
+      setPdf(await changeRawPdfJob(rawId, command, forcePage));
+      if (forcePage) setPageVersion((value) => value + 1);
     } catch (problem) {
       setActionError(problem instanceof Error ? problem.message : '无法更新 PDF 页理解任务。');
     } finally {
@@ -143,16 +144,21 @@ export function PdfPages({ rawId, onOpenDraft }: { rawId: string; onOpenDraft?: 
               </button>
             ) : (
               job?.status !== 'completed' && (
-                <button
-                  className="primary-button"
-                  disabled={!!action || !!modelDisabled}
-                  onClick={() => void updateJob('understand')}
-                >
+                <button className="primary-button" disabled={!!action} onClick={() => void updateJob('understand')}>
                   {job ? '继续 AI 页理解' : '开始 AI 页理解'}
                 </button>
               )
             )}
           </div>
+          {understanding && !running && (
+            <button
+              type="button"
+              disabled={!!action || !!modelDisabled}
+              onClick={() => void updateJob('understand', pageNumber)}
+            >
+              强制图像理解当前页
+            </button>
+          )}
           {actionError && (
             <p className="form-error" role="alert">
               {actionError}
@@ -248,10 +254,14 @@ export function PdfPages({ rawId, onOpenDraft }: { rawId: string; onOpenDraft?: 
                     )}
                   </section>
                   <section className="pdf-understanding" aria-label="本页 AI 理解">
-                    <h4>AI 页理解 · 第 {pageNumber} 页</h4>
+                    <h4>
+                      {currentPage.method === 'text_layer' ? '本地文字层' : 'AI 页理解'} · 第 {pageNumber} 页
+                    </h4>
                     {understanding ? (
                       <>
-                        {understanding.blank && <p>AI 将本页标记为空白。</p>}
+                        {understanding.blank && (
+                          <p>{currentPage.method === 'text_layer' ? '该页没有绘制内容。' : 'AI 将本页标记为空白。'}</p>
+                        )}
                         {understanding.content && (
                           <>
                             <h5>页面内容</h5>
