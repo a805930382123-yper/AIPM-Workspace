@@ -3,6 +3,8 @@ import { MAX_BODY_CHARS } from '../../services/raw/limits';
 import { api, sourceLabels, type Raw, type RawTranslation, type RawUrlImportResult, type SourceType } from '../api';
 import { useDialogFocus } from './useDialogFocus';
 
+import { BlurSwap, MotionDialog, SlidingTabs, SmoothCollapse, useToast } from '../motion';
+
 export type QuickCaptureDialogProps = {
   onClose: () => void;
   onCaptured: (raw: Raw) => Promise<void>;
@@ -32,6 +34,7 @@ export function deriveQuickCaptureTitle(body: string): string {
 
 export function QuickCaptureDialog({ onClose, onCaptured, onOpenRaw }: QuickCaptureDialogProps) {
   const dialogRef = useDialogFocus<HTMLElement>();
+  const toast = useToast();
   const savingRef = useRef(false);
   const [mode, setMode] = useState<CaptureMode>('note');
   const [form, setForm] = useState(initialForm);
@@ -88,7 +91,9 @@ export function QuickCaptureDialog({ onClose, onCaptured, onOpenRaw }: QuickCapt
         });
       }
       await onCaptured(captured.raw);
+      toast({ message: '已保存到 Raw', tone: 'success' });
     } catch (problem) {
+      if (captured) toast({ message: 'Raw 已保存，列表未能刷新。' });
       setError(
         captured ? 'Raw 已保存，列表未能刷新。' : problem instanceof Error ? problem.message : '保存失败，请重试。',
       );
@@ -100,37 +105,34 @@ export function QuickCaptureDialog({ onClose, onCaptured, onOpenRaw }: QuickCapt
   };
 
   return (
-    <div
-      className="modal-scrim"
-      role="presentation"
-      onMouseDown={(event) => {
+    <MotionDialog
+      onScrimMouseDown={(event) => {
         if (event.target !== event.currentTarget) return;
         // Keep the browser from taking focus back after the dialog restores it.
         event.preventDefault();
         close();
       }}
+      ref={dialogRef}
+      className="import-dialog quick-capture-dialog"
+      tabIndex={-1}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="quick-capture-title"
+      aria-busy={saving}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          event.stopPropagation();
+          close();
+        }
+      }}
     >
-      <section
-        ref={dialogRef}
-        className="import-dialog quick-capture-dialog"
-        tabIndex={-1}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="quick-capture-title"
-        aria-busy={saving}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') {
-            event.stopPropagation();
-            close();
-          }
-        }}
-      >
-        <header className="dialog-header">
-          <h2 id="quick-capture-title">快速记一条</h2>
-          <button type="button" className="icon-button" aria-label="关闭" disabled={saving} onClick={close}>
-            ×
-          </button>
-        </header>
+      <header className="dialog-header">
+        <h2 id="quick-capture-title">快速记一条</h2>
+        <button type="button" className="icon-button" aria-label="关闭" disabled={saving} onClick={close}>
+          ×
+        </button>
+      </header>
+      <BlurSwap swapKey={result ? 'result' : 'form'} block>
         {result ? (
           <div className="quick-capture-result">
             <h3 tabIndex={-1} data-autofocus>
@@ -176,35 +178,17 @@ export function QuickCaptureDialog({ onClose, onCaptured, onOpenRaw }: QuickCapt
           </div>
         ) : (
           <form onSubmit={(event) => void submit(event)}>
-            <div
+            <SlidingTabs
+              tabs={modes}
+              value={mode}
+              onChange={changeMode}
+              label="捕获方式"
               className="quick-capture-tabs"
-              role="tablist"
-              aria-label="捕获方式"
-              onKeyDown={(event) => {
-                if (saving || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-                const next =
-                  event.key === 'Home' ? 'note' : event.key === 'End' ? 'url' : mode === 'note' ? 'url' : 'note';
-                event.preventDefault();
-                changeMode(next);
-                event.currentTarget.querySelector<HTMLButtonElement>(`#quick-capture-tab-${next}`)?.focus();
-              }}
-            >
-              {modes.map(({ id, label }) => (
-                <button
-                  key={id}
-                  type="button"
-                  id={`quick-capture-tab-${id}`}
-                  role="tab"
-                  aria-controls="quick-capture-fields"
-                  aria-selected={id === mode}
-                  tabIndex={id === mode ? 0 : -1}
-                  disabled={saving}
-                  onClick={() => changeMode(id)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+              controls="quick-capture-fields"
+              idPrefix="quick-capture-tab"
+              layoutId="quick-capture-mode-pill"
+              disabled={saving}
+            />
             <div id="quick-capture-fields" role="tabpanel" aria-labelledby={`quick-capture-tab-${mode}`}>
               <fieldset className="quick-capture-fields" disabled={saving}>
                 {mode === 'note' ? (
@@ -232,7 +216,7 @@ export function QuickCaptureDialog({ onClose, onCaptured, onOpenRaw }: QuickCapt
                         }}
                       />
                     </label>
-                    {hasLink && (
+                    <SmoothCollapse open={hasLink}>
                       <div className="quick-capture-link-hint">
                         <span>检测到公开网页链接，是否直接抓取网页原文？</span>
                         <button
@@ -246,7 +230,7 @@ export function QuickCaptureDialog({ onClose, onCaptured, onOpenRaw }: QuickCapt
                           切到网页链接模式
                         </button>
                       </div>
-                    )}
+                    </SmoothCollapse>
                   </>
                 ) : (
                   <label className="field">
@@ -333,12 +317,14 @@ export function QuickCaptureDialog({ onClose, onCaptured, onOpenRaw }: QuickCapt
                 className="primary-button"
                 disabled={saving || (mode === 'note' ? !form.body.trim() : !form.url.trim())}
               >
-                {saving ? '正在保存…' : mode === 'note' ? '保存速记' : '抓取并保存'}
+                <BlurSwap swapKey={saving ? 'busy' : mode}>
+                  {saving ? '正在保存…' : mode === 'note' ? '保存速记' : '抓取并保存'}
+                </BlurSwap>
               </button>
             </footer>
           </form>
         )}
-      </section>
-    </div>
+      </BlurSwap>
+    </MotionDialog>
   );
 }

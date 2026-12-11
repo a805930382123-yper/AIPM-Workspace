@@ -2,13 +2,33 @@
   font-family: 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
-  --surface: #fff;
-  --canvas: #f6f7fb;
-  --ink: #172033;
-  --muted: #667085;
-  --line: #e7eaf3;
+  --canvas: #f4f3ef;
+  --surface: #ffffff;
+  --surface-subtle: #f7f6f2;
+  --surface-hover: #efeee8;
+  --ink: #18181b;
+  --ink-soft: #27272a;
+  --muted: #6b7280;
+  --muted-soft: #9ca3af;
+  --line: rgba(24, 24, 27, 0.085);
+  --line-strong: rgba(24, 24, 27, 0.14);
+  --shadow-surface: 0 1px 2px rgba(24, 24, 27, 0.04), 0 8px 24px rgba(24, 24, 27, 0.035);
+  --shadow-elevated: 0 16px 42px rgba(24, 24, 27, 0.14), 0 2px 8px rgba(24, 24, 27, 0.06);
+  --cta: #18181b;
+  --cta-hover: #27272a;
   --accent: #5b42f5;
-  --accent-soft: #f0edff;
+  --accent-soft: #f2efff;
+  --ok: #10b981;
+  --ok-soft: #ecfdf5;
+  --danger: #dc2626;
+  --danger-soft: #fef2f2;
+  --radius-card: 16px;
+  --radius-dialog: 18px;
+  --radius-control: 10px;
+  --radius-pill: 999px;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 150ms;
+  --dur-base: 220ms;
   color: var(--ink);
   background: var(--canvas);
 }
@@ -34,7 +54,7 @@ input:focus-visible,
 textarea:focus-visible,
 select:focus-visible,
 a:focus-visible {
-  outline: 3px solid #9ab7e7;
+  outline: 3px solid var(--accent);
   outline-offset: 2px;
 }
 .shell {
@@ -53,7 +73,8 @@ a:focus-visible {
   height: calc(100vh - 24px);
   padding: 20px 14px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-surface);
 }
 .brand {
   display: flex;
@@ -112,8 +133,8 @@ a:focus-visible {
   border-radius: 8px;
 }
 .nav-item:hover:not(:disabled) {
-  background: #f3f6fa;
-  color: #213c62;
+  background: var(--surface-hover);
+  color: var(--ink-soft);
 }
 .nav-item.active {
   font-weight: 650;
@@ -247,31 +268,29 @@ h1 {
     border-color 0.15s ease;
 }
 .primary-button {
-  border: 1px solid #244b7d;
+  border: 1px solid var(--cta);
   color: #fff;
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--cta);
 }
 .primary-button:hover:not(:disabled) {
-  background: #4931db;
+  background: var(--cta-hover);
 }
 .primary-button:disabled {
-  opacity: 0.65;
-  cursor: wait;
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 .primary-button span {
   font-size: 16px;
   line-height: 1;
 }
 .secondary-button {
-  border: 1px solid #d9e0e9;
-  background: #fff;
-  border-color: #dce1ec;
-  color: #34435e;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-soft);
 }
 .secondary-button:hover:not(:disabled) {
-  background: #f5f7fa;
-  border-color: #c8d2df;
+  background: var(--surface-hover);
+  border-color: var(--line-strong);
 }
 :is(.primary-button, .secondary-button, .text-button, .raw-list-item):disabled[title] {
   opacity: 0.55;
@@ -293,7 +312,9 @@ h1 {
   flex-direction: column;
   align-items: flex-start;
   min-height: 90px;
-  border-radius: 10px;
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-surface);
+  transition: transform var(--dur-fast) var(--ease-out);
 }
 button.stat-card {
   cursor: default;
@@ -306,7 +327,10 @@ button.stat-card {
   cursor: pointer;
 }
 .stat-card:not(:disabled):hover {
-  border-color: #b9c9dc;
+  border-color: var(--line-strong);
+}
+button.stat-card:not(:disabled):hover {
+  transform: translateY(-2px);
 }
 .stat-primary {
   border-top: 2px solid #446b9b;
@@ -335,10 +359,10 @@ button.stat-card {
   gap: 14px;
 }
 .panel {
-  border: 1px solid #e4e8ef;
-  background: #fff;
-  border-color: var(--line);
-  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-surface);
 }
 .recent-panel,
 .next-panel {
@@ -756,16 +780,17 @@ button.stat-card {
   display: grid;
   place-items: center;
   padding: 20px;
-  background: rgba(22, 34, 49, 0.34);
+  background: rgba(24, 24, 27, 0.34);
+  backdrop-filter: blur(4px);
 }
 .import-dialog {
   width: min(730px, 100%);
   max-height: calc(100vh - 40px);
   overflow: auto;
   border: 1px solid #dde3eb;
-  border-radius: 9px;
-  background: #fff;
-  box-shadow: 0 18px 60px rgba(27, 42, 62, 0.18);
+  border-radius: var(--radius-dialog);
+  background: var(--surface);
+  box-shadow: var(--shadow-elevated);
 }
 .dialog-header {
   display: flex;
@@ -825,8 +850,11 @@ button.stat-card {
 .field select,
 .field textarea {
   width: 100%;
-  border: 1px solid #dce2e9;
-  border-radius: 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  transition:
+    box-shadow var(--dur-fast),
+    border-color var(--dur-fast);
   outline: 0;
   color: #344255;
   background: #fff;
@@ -851,8 +879,8 @@ button.stat-card {
 .field input:focus,
 .field select:focus,
 .field textarea:focus {
-  border-color: #7796bb;
-  box-shadow: 0 0 0 2px rgba(74, 115, 164, 0.1);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .field-hint {
   color: #9ba5b1;
@@ -1031,6 +1059,7 @@ button.stat-card {
   *::after {
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
   }
 }
 .demo-badge {
@@ -1207,7 +1236,7 @@ input:focus-visible,
 textarea:focus-visible,
 select:focus-visible,
 a:focus-visible {
-  outline: 3px solid #a99bff;
+  outline: 3px solid var(--accent);
   outline-offset: 2px;
 }
 .local-state,
@@ -1219,7 +1248,10 @@ a:focus-visible {
 .secondary-button {
   min-height: 38px;
   font-size: 13px;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
+  transition:
+    background var(--dur-fast),
+    transform var(--dur-fast) var(--ease-out);
 }
 .panel-heading h2 {
   font-size: 18px;
@@ -1416,7 +1448,7 @@ a:focus-visible {
 }
 .nav-item.active,
 .nav-item.active:hover:not(:disabled) {
-  background: var(--accent-soft);
+  background: transparent;
   color: var(--accent);
 }
 
@@ -2133,10 +2165,9 @@ a:focus-visible {
   cursor: pointer;
 }
 .quick-capture-tabs button[aria-selected='true'] {
-  background: var(--surface);
+  background: transparent;
   color: var(--accent);
   font-weight: 650;
-  box-shadow: 0 1px 3px #22154b1a;
 }
 .quick-capture-fields {
   display: grid;
@@ -2226,4 +2257,14 @@ a:focus-visible {
   .quick-capture-result {
     padding-inline: 18px;
   }
+}
+
+:is(.primary-button, .secondary-button, button.stat-card):active:not(:disabled) {
+  transform: scale(0.985);
+}
+.breadcrumb .blur-swap-inline,
+.primary-button .blur-swap-inline {
+  font: inherit;
+  color: inherit;
+  margin: 0;
 }

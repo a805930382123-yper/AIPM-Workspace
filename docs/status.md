@@ -3,6 +3,8 @@
 <!-- ENG03 inserted:start -->
 ## 当前状态摘要
 
+- **UX01 整体 PASS（2026-12-11）**：暖石 Token、Motion 原语与壳层通过，30/30、1,327/1,327、双视口 Edge 达标，待授权 UX02。[卡](handoffs/UX01-20261210-task.md)·[验收](reports/UX01-20261210-review.md)
+
 - **会议纪要阅读重构整体 PASS**（产品 `bc74721`）：添加、替换、历史抽屉、双尺寸 Edge 与定向 65/65 通过。软删后旧下载返回 404，Raw 独立保留，彻底清空移除原件；删除与清空回归 21/21，全量 1,298/1,298。[重构验收](reports/MEETING-REFACTOR-review.md) · [上一轮多分场验收](reports/MEETING-MULTI-3-review.md)。
 
 - **PB05 假设验证、产品模板与阶段评审整体 PASS（2026-12-01）**。价值假设、待验证痛点均可创建分析事项，已确认结论可凭共同关联 Raw 的逐字引文回填事实。模板库提供两份产品模板，构想详情可保存阶段快照。双尺寸 Edge、新旧备份恢复、独立定向 42/42、全量 1,282/1,282、三项离线评测通过。产品提交 `44e7c0e` 的 Windows Node 22/24 CI 通过，真实模型请求 0。[任务卡](handoffs/PB05-20261201-task.md) · [施工记录](reports/PB05-20261201-builder.md) · [独立验收](reports/PB05-20261201-review.md) · [产品 CI](https://github.com/a805930382123-yper/AIPM-Workspace/actions/runs/46565347884)。

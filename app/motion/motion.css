@@ -1,0 +1,114 @@
+.nav-item,
+.sliding-tabs button,
+.quick-capture-tabs button {
+  position: relative;
+  isolation: isolate;
+}
+.nav-item-pill,
+.sliding-indicator {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: var(--accent-soft);
+}
+.nav-icon,
+.nav-label,
+.tab-label {
+  position: relative;
+  z-index: 1;
+}
+.sliding-tabs {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-subtle);
+}
+.sliding-tabs button {
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+.sliding-indicator {
+  background: var(--surface);
+  box-shadow: var(--shadow-surface);
+}
+.animated-number,
+.blur-swap-inline {
+  display: inline-block;
+}
+.animated-number {
+  font-variant-numeric: tabular-nums;
+}
+.smooth-collapse {
+  overflow: hidden;
+}
+@keyframes workspace-route-enter {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.workspace-route {
+  animation: workspace-route-enter 180ms var(--ease-out);
+}
+.motion-drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: min(30rem, 100%);
+  overflow: auto;
+  z-index: 10;
+  background: var(--surface);
+  box-shadow: var(--shadow-elevated);
+}
+.floating-toast-viewport {
+  position: fixed;
+  z-index: 110;
+  inset-inline: 52px;
+  top: max(14px, env(safe-area-inset-top));
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.floating-toast {
+  pointer-events: auto;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  max-width: min(100%, 32rem);
+  border-radius: var(--radius-control);
+  padding: 8px 12px;
+  background: var(--cta);
+  color: white;
+  box-shadow: var(--shadow-elevated);
+}
+.floating-toast[data-tone='success']::before,
+.floating-toast[data-tone='danger']::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--ok);
+}
+.floating-toast[data-tone='danger']::before {
+  background: var(--danger);
+}
+.floating-toast button {
+  background: transparent;
+  color: inherit;
+  border: 0;
+  cursor: pointer;
+  padding: 4px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .workspace-route {
+    animation: none;
+  }
+}
