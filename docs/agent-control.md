@@ -4,7 +4,7 @@
 ## 现行总控入口
 
 - **当前阶段与批次状态**：以 [status.md](status.md#当前状态摘要) 与[工程整固路线图](batches/ENG-HYGIENE-ROADMAP-20261122.md)为准；不再在本文件重复堆叠逐批执行日志。
-- **现行调度与协作规则**：按 [coordination.md#agent-router-现行规则](coordination.md#agent-router-现行规则) 读取 Codex 用户级 `$agent-router` 执行评分（0–2 轻量 A / 3–4 标准 A 由验收者先审计划 / 5–8 B）、角色选型、施工/验收分离与范围内返修；证据门槛见[证据存放规范](evidence-policy.md)。
+- **现行调度与协作规则**：跨平台总控按 [coordination.md#跨平台协作机制](coordination.md#跨平台协作机制) 与 [`.agents/skills/orca-agent-router/SKILL.md`](../.agents/skills/orca-agent-router/SKILL.md) 执行 Agent Router V2（Antigravity 主协调 ↔ Orca 编排 ↔ Hermes 常规施工 / Codex 复杂施工与技术审查 / Antigravity 产品审查，采用 L1–L4 四级任务路由）；Codex 工程侧内部调度继续按 [coordination.md#agent-router-现行规则](coordination.md#agent-router-现行规则) 读取用户级 `$agent-router` 执行评分、角色选型、施工/验收分离与范围内返修；证据门槛见[证据存放规范](evidence-policy.md)。
 - **历史总控日志归档**：[2026 年 10 月](archive/agent-control-2026-10.md) · [2026 年 11 月初](archive/agent-control-2026-11a.md) · [2026 年 11 月中（2026-11-05 至 11-17 全部批次日志）](archive/agent-control-2026-11b.md)。
 
 下方保留 `2026-10-27` 与 `2026-10-22` 原始调度基线规则原文（历史 KB02 阶段快照仅作基线对照）。
