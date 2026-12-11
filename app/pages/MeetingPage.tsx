@@ -1,3 +1,4 @@
+import { SlidingIndicator } from '../motion';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, type Meeting, type MeetingCatalog, type MeetingSummary } from '../api';
 import { MeetingMinutes } from '../MeetingMinutes';
@@ -343,6 +344,7 @@ export function MeetingPage({
                   className={`meeting-row ${selectedId === m.meeting_id ? 'selected' : ''}`}
                   onClick={() => void select(m.meeting_id)}
                 >
+                  {selectedId === m.meeting_id && <SlidingIndicator layoutId="meeting-selection" />}
                   <b>{m.title}</b>
                   <span>
                     {m.meeting_date}

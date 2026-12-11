@@ -1,3 +1,6 @@
+import { Fragment } from 'react';
+import { AnimatePresence, m } from 'motion/react';
+import { isMotionDisabled, useToast } from '../../motion';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ApiError, dateText } from '../../api/client';
 import {
@@ -64,6 +67,11 @@ export function BlueprintAiPanel({
   const [selected, setSelected] = useState<BlueprintAiRun | null>(null);
   const [pending, setPending] = useState<'history' | 'generate' | 'adopt' | 'refresh' | null>('history');
   const [error, setError] = useState('');
+  const toast = useToast();
+  const [ignored, setIgnored] = useState<string[]>([]);
+  const animate = !isMotionDisabled() && selected?.status === 'completed' && selected.items.length <= 50;
+  const Row = animate ? m.div : 'div';
+  const Presence = animate ? AnimatePresence : Fragment;
   const active = useRef(false);
 
   useEffect(() => {
@@ -166,6 +174,7 @@ export function BlueprintAiPanel({
       const result = await adoptBlueprintAiItem(id, run.id, itemId, blueprint.revision);
       remember(result.run);
       onDetailChange(result.detail);
+      toast({ message: '已采纳到' + (result.receipt.week ? '周计划' : '产品构想'), tone: 'success' });
     });
   };
   const refresh = () =>
@@ -335,19 +344,37 @@ export function BlueprintAiPanel({
               {selected.provider.model}
             </p>
             {selected.status === 'completed' ? (
-              selected.items.map((item) => (
-                <AiDraftResult
-                  key={item.id}
-                  item={item}
-                  input={selected.input}
-                  receipt={selected.receipts?.find((receipt) => receipt.itemId === item.id)}
-                  disabled={!!pending}
-                  dirty={dirty}
-                  onAdopt={() => adopt(selected, item.id)}
-                  onOpenRaw={onOpenRaw}
-                  onOpenTarget={onOpenTarget}
-                />
-              ))
+              <Presence>
+                {selected.items
+                  .filter((item) => !ignored.includes(selected.id + '/' + item.id))
+                  .map((item) => (
+                    <Row
+                      key={item.id}
+                      {...(animate
+                        ? {
+                            layout: true,
+                            exit: { height: 0, opacity: 0, filter: 'blur(3px)' },
+                            transition: { duration: 0.18 },
+                          }
+                        : {})}
+                    >
+                      <AiDraftResult
+                        onIgnore={() => {
+                          setIgnored((ids) => [...ids, selected.id + '/' + item.id]);
+                          toast({ message: '本次已忽略此条草稿' });
+                        }}
+                        item={item}
+                        input={selected.input}
+                        receipt={selected.receipts?.find((receipt) => receipt.itemId === item.id)}
+                        disabled={!!pending}
+                        dirty={dirty}
+                        onAdopt={() => adopt(selected, item.id)}
+                        onOpenRaw={onOpenRaw}
+                        onOpenTarget={onOpenTarget}
+                      />
+                    </Row>
+                  ))}
+              </Presence>
             ) : 'error' in selected ? (
               <div className="global-error" role="alert">
                 {selected.error.message}

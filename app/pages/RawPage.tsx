@@ -1,3 +1,4 @@
+import { SlidingIndicator } from '../motion';
 import type { RawStatus } from '../api';
 import { dateText, rawStatusLabels, sourceLabels } from '../api';
 import { useRawSelection } from './raw/useRawSelection';
@@ -196,6 +197,7 @@ export function RawPage({
                     className={`raw-list-item ${summary?.id === item.id ? 'selected' : ''}`}
                     onClick={() => onSelected(item.id)}
                   >
+                    {summary?.id === item.id && <SlidingIndicator layoutId="raw-selection" />}
                     <span className="file-icon">文</span>
                     <span className="recent-copy">
                       <b>

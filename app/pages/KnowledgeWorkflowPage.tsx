@@ -1,3 +1,4 @@
+import { BlurSwap, useToast } from '../motion';
 import { useEffect, useState } from 'react';
 import type { KnowledgeWorkflow } from '../api';
 import {
@@ -23,6 +24,7 @@ export function KnowledgeWorkflowPage({
   onBack: () => void;
   onDone: () => Promise<void>;
 }) {
+  const toast = useToast();
   const [workflow, setWorkflow] = useState<KnowledgeWorkflow | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -115,6 +117,7 @@ export function KnowledgeWorkflowPage({
     try {
       if (dirty || !reviewed) throw new Error('请先保存并审查当前完整预览，解决所有未解决项。');
       await confirmKnowledgeWorkflow(workflow.id, { baseRevision: workflow.revision, idempotencyKey: key });
+      toast({ message: '已确认写入正式 Wiki', tone: 'success' });
       await onDone();
     } catch (e) {
       setError(e instanceof Error ? e.message : '确认失败。');
@@ -205,11 +208,13 @@ export function KnowledgeWorkflowPage({
       <div className="review-overview" role="status">
         <b>审查状态</b>
         <span>
-          {dirty
-            ? '有未保存修改，保存后需重新审查'
-            : reviewed
-              ? '本页审查已完成，正式写入仍需明确确认'
-              : '本页尚未完成审查'}
+          <BlurSwap swapKey={workflow.status}>
+            {dirty
+              ? '有未保存修改，保存后需重新审查'
+              : reviewed
+                ? '本页审查已完成，正式写入仍需明确确认'
+                : '本页尚未完成审查'}
+          </BlurSwap>
         </span>
         <span>
           版本 {workflow.revision} ·{' '}

@@ -1,3 +1,4 @@
+import { MotionDialog, MotionDrawer, SlidingIndicator } from './motion';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   api,
@@ -40,28 +41,23 @@ function MinuteOverlay({
   drawer?: boolean;
   getReturnFocus: () => HTMLElement | null;
 }) {
-  const focus = useDialogFocus<HTMLDivElement>(getReturnFocus);
-  return (
-    <div
-      className="meeting-minute-backdrop"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !busy) onClose();
-      }}
-    >
-      <div
-        ref={focus}
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        tabIndex={-1}
-        className={`meeting-minute-dialog${drawer ? ' meeting-minute-history' : ''}`}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape' && !busy) {
-            event.stopPropagation();
-            onClose();
-          }
-        }}
-      >
+  const focus = useDialogFocus<HTMLElement>(getReturnFocus);
+  const closeOnScrim = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (event.target === event.currentTarget && !busy) onClose();
+  };
+  const panel = {
+    ref: focus,
+    'aria-modal': true,
+    'aria-label': title,
+    tabIndex: -1,
+    onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => {
+      if (event.key === 'Escape' && !busy) {
+        event.stopPropagation();
+        onClose();
+      }
+    },
+    children: (
+      <>
         <header>
           <h3>{title}</h3>
           <button className="text-button" disabled={busy} onClick={onClose}>
@@ -69,8 +65,20 @@ function MinuteOverlay({
           </button>
         </header>
         {children}
-      </div>
+      </>
+    ),
+  };
+  return drawer ? (
+    <div className="meeting-minute-backdrop" onMouseDown={closeOnScrim}>
+      <MotionDrawer className="meeting-minute-dialog meeting-minute-history" {...panel} />
     </div>
+  ) : (
+    <MotionDialog
+      scrimClassName="meeting-minute-backdrop"
+      className="meeting-minute-dialog"
+      onScrimMouseDown={closeOnScrim}
+      {...panel}
+    />
   );
 }
 
@@ -548,7 +556,8 @@ export function MeetingMinutes({ meeting, onRefresh }: Props) {
                   setOverlay({ type: 'rename', targetMinuteId: entry.item_id });
                 }}
               >
-                {entry.label}
+                {!merged && item?.item_id === entry.item_id && <SlidingIndicator layoutId="minutes-tab" />}
+                <span className="tab-label">{entry.label}</span>
               </button>
             ))}
             {mayImport && (

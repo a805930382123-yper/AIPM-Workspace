@@ -1,3 +1,4 @@
+import { SlidingIndicator } from '../motion';
 import { useState } from 'react';
 import { promptSourceLabels } from '../api';
 import '../prompt.css';
@@ -237,6 +238,7 @@ export function PromptLibraryPage({
                       className={`prompt-list-item ${selectedId === item.id ? 'selected' : ''}`}
                       onClick={() => selectId(item.id)}
                     >
+                      {selectedId === item.id && <SlidingIndicator layoutId="prompt-selection" />}
                       <span className="prompt-list-mark">{item.favorite ? '★' : '✳'}</span>
                       <span className="prompt-list-copy">
                         <b>

@@ -1971,3 +1971,28 @@
   padding: 0;
   white-space: nowrap;
 }
+
+.wiki-page .panel {
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-surface);
+}
+.wiki-view-tabs button {
+  position: relative;
+  isolation: isolate;
+}
+.wiki-view-tabs .sliding-indicator {
+  background: var(--wiki-active);
+}
+.answer-inline-citations a,
+.answer-source-tag {
+  display: inline-block;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface-subtle);
+  color: var(--ink);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .answer-inline-citations a:hover {
+    transform: translateY(-1px);
+  }
+}

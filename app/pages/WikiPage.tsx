@@ -1,3 +1,4 @@
+import { SlidingIndicator } from '../motion';
 import { WikiInspectionPanel } from '../components/WikiInspectionPanel';
 import { WikiQuestionPanel, type RawCitationTarget } from '../components/WikiQuestionPanel';
 import { WikiLintPanel } from '../components/WikiLintPanel';
@@ -120,7 +121,8 @@ export function WikiPage({
                 tabIndex={activeSubView === key ? 0 : -1}
                 onClick={() => switchSubView(key)}
               >
-                {label}
+                {activeSubView === key && <SlidingIndicator layoutId="wiki-view" />}
+                <span className="tab-label">{label}</span>
               </button>
             ))}
           </div>

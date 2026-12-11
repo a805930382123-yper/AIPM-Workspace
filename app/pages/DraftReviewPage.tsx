@@ -1,3 +1,5 @@
+import { useEffect, useRef } from 'react';
+import { BlurSwap, useToast } from '../motion';
 import { KnowledgeMaintenanceReview } from './KnowledgeMaintenanceReview';
 import { RawOutcomeReview } from './RawOutcomeReview';
 import { StructuredNoteEditor } from '../components/StructuredNoteEditor';
@@ -49,6 +51,14 @@ function DraftReviewPageContent({
     discard,
     confirm,
   } = state;
+  const toast = useToast();
+  const reported = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (commit?.status === 'completed' && result && reported.current !== result.operationId) {
+      reported.current = result.operationId;
+      toast({ message: '已确认写入正式 Wiki', tone: 'success' });
+    }
+  }, [commit, result, toast]);
   if (!view)
     return (
       <div className="page draft-page">
@@ -68,12 +78,17 @@ function DraftReviewPageContent({
       </div>
     );
 
+  const applyMaintenance = (next: typeof view) => {
+    applyView(next);
+    if (next.status === 'confirmed' && view.status !== next.status)
+      toast({ message: '已确认写入正式 Wiki', tone: 'success' });
+  };
   if (view.input)
     return (
       <KnowledgeMaintenanceReview
         view={view}
         body={body}
-        onView={applyView}
+        onView={applyMaintenance}
         onBack={onBack}
         backLabel={backLabel}
         onOpenRaw={onOpenRaw}
@@ -142,7 +157,7 @@ function DraftReviewPageContent({
       <KnowledgeMaintenanceReview
         view={view}
         body={body}
-        onView={applyView}
+        onView={applyMaintenance}
         onBack={onBack}
         backLabel={backLabel}
         onOpenRaw={onOpenRaw}
@@ -214,17 +229,19 @@ function DraftReviewPageContent({
       <div className="review-overview" role="status">
         <b>审核状态</b>
         <span>
-          {view.status === 'confirmed'
-            ? '已确认写入'
-            : view.status === 'discarded'
-              ? '草稿已放弃'
-              : view.status === 'committing'
-                ? '正在提交'
-                : dirty
-                  ? '有未保存修改，需保存后重新审查'
-                  : reviewComplete
-                    ? '归属审查已完成，正式写入仍需明确确认'
-                    : '归属审查尚未完成'}
+          <BlurSwap swapKey={view.status}>
+            {view.status === 'confirmed'
+              ? '已确认写入'
+              : view.status === 'discarded'
+                ? '草稿已放弃'
+                : view.status === 'committing'
+                  ? '正在提交'
+                  : dirty
+                    ? '有未保存修改，需保存后重新审查'
+                    : reviewComplete
+                      ? '归属审查已完成，正式写入仍需明确确认'
+                      : '归属审查尚未完成'}
+          </BlurSwap>
         </span>
         <span>
           草稿状态：

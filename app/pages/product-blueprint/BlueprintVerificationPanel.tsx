@@ -1,3 +1,4 @@
+import { SmoothCollapse } from '../../motion';
 import { useId, useRef, useState } from 'react';
 import { confirmVerification, createVerification, verificationQuotes } from '../../api/blueprint-verification';
 import { ApiError } from '../../api/client';
@@ -190,83 +191,85 @@ export function BlueprintVerificationPanel({
               </>
             )}
             {entry?.result && (result ? <p>已回填事实痛点：{result.text}</p> : <p>事实痛点已移除。</p>)}
-            {review && review.entry.source.id === id && (
-              <fieldset className="pb-form" disabled={disabled}>
-                <p>选择构想和工作事项均已关联的 Raw，粘贴逐字引文。</p>
-                {!availableRaw.length && <p>请在构想背景和工作事项资料区关联同一份可用 Raw。</p>}
-                {review.candidates?.map(({ rawId, quote }, index) => (
-                  <label key={index}>
-                    <input
-                      type="radio"
-                      name={heading}
-                      checked={review.rawId === rawId && review.quote === quote}
-                      onChange={() => setReview({ ...review, rawId, quote })}
-                    />
-                    {availableRaw.find((raw) => raw.id === rawId)?.title} · {quote}
+            <SmoothCollapse open={review?.entry.source.id === id}>
+              {review && review.entry.source.id === id && (
+                <fieldset className="pb-form" disabled={disabled}>
+                  <p>选择构想和工作事项均已关联的 Raw，粘贴逐字引文。</p>
+                  {!availableRaw.length && <p>请在构想背景和工作事项资料区关联同一份可用 Raw。</p>}
+                  {review.candidates?.map(({ rawId, quote }, index) => (
+                    <label key={index}>
+                      <input
+                        type="radio"
+                        name={heading}
+                        checked={review.rawId === rawId && review.quote === quote}
+                        onChange={() => setReview({ ...review, rawId, quote })}
+                      />
+                      {availableRaw.find((raw) => raw.id === rawId)?.title} · {quote}
+                    </label>
+                  ))}
+                  <label className="pb-field">
+                    <span>已保存的已确认结论</span>
+                    <textarea rows={3} value={review.conclusion} readOnly />
                   </label>
-                ))}
-                <label className="pb-field">
-                  <span>已保存的已确认结论</span>
-                  <textarea rows={3} value={review.conclusion} readOnly />
-                </label>
-                <label className="pb-field">
-                  <span>回填内容（全文或逐字节选）</span>
-                  <textarea
-                    rows={3}
-                    maxLength={4000}
-                    value={review.text}
-                    onChange={(event) => setReview({ ...review, text: event.target.value })}
+                  <label className="pb-field">
+                    <span>回填内容（全文或逐字节选）</span>
+                    <textarea
+                      rows={3}
+                      maxLength={4000}
+                      value={review.text}
+                      onChange={(event) => setReview({ ...review, text: event.target.value })}
+                    />
+                  </label>
+                  <Select
+                    label="依据 Raw"
+                    value={review.rawId}
+                    options={[
+                      ['', '请选择已关联的 Raw'],
+                      ...availableRaw.map((raw): [string, string] => [raw.id, raw.title || raw.id]),
+                    ]}
+                    onChange={(rawId) => setReview({ ...review, rawId })}
                   />
-                </label>
-                <Select
-                  label="依据 Raw"
-                  value={review.rawId}
-                  options={[
-                    ['', '请选择已关联的 Raw'],
-                    ...availableRaw.map((raw): [string, string] => [raw.id, raw.title || raw.id]),
-                  ]}
-                  onChange={(rawId) => setReview({ ...review, rawId })}
-                />
-                <Select
-                  label="事实痛点严重程度"
-                  value={review.severity}
-                  options={severityOptions}
-                  onChange={(value) => {
-                    const option = severityOptions.find(([severity]) => severity === value);
-                    if (option) setReview({ ...review, severity: option[0] });
-                  }}
-                />
-                <label className="pb-field">
-                  <span>Raw 原文引文</span>
-                  <textarea
-                    rows={3}
-                    maxLength={500}
-                    value={review.quote}
-                    onChange={(event) => setReview({ ...review, quote: event.target.value })}
-                  />
-                </label>
-                <div className="pb-presets">
-                  <button
-                    type="button"
-                    className="primary-button"
-                    disabled={!canConfirm}
-                    onClick={() => void confirm(review)}
-                  >
-                    确认回填为事实痛点
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setReview(null);
-                      setError('');
-                      setConflict(false);
+                  <Select
+                    label="事实痛点严重程度"
+                    value={review.severity}
+                    options={severityOptions}
+                    onChange={(value) => {
+                      const option = severityOptions.find(([severity]) => severity === value);
+                      if (option) setReview({ ...review, severity: option[0] });
                     }}
-                  >
-                    取消回填
-                  </button>
-                </div>
-              </fieldset>
-            )}
+                  />
+                  <label className="pb-field">
+                    <span>Raw 原文引文</span>
+                    <textarea
+                      rows={3}
+                      maxLength={500}
+                      value={review.quote}
+                      onChange={(event) => setReview({ ...review, quote: event.target.value })}
+                    />
+                  </label>
+                  <div className="pb-presets">
+                    <button
+                      type="button"
+                      className="primary-button"
+                      disabled={!canConfirm}
+                      onClick={() => void confirm(review)}
+                    >
+                      确认回填为事实痛点
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReview(null);
+                        setError('');
+                        setConflict(false);
+                      }}
+                    >
+                      取消回填
+                    </button>
+                  </div>
+                </fieldset>
+              )}
+            </SmoothCollapse>
           </article>
         );
       })}

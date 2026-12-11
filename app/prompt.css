@@ -776,3 +776,28 @@
 .prompt-page .page-heading .primary-button {
   white-space: nowrap;
 }
+
+.prompt-page .panel,
+.prompt-detail .prompt-section {
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-surface);
+}
+.prompt-actions .primary-button .prompt-copy-ok {
+  color: inherit;
+  font: inherit;
+  margin: 0;
+}
+.prompt-page .prompt-list-item.selected {
+  background: var(--surface-subtle);
+  box-shadow: var(--shadow-surface);
+  border-radius: var(--radius-card);
+}
+
+.prompt-list-item {
+  position: relative;
+  isolation: isolate;
+}
+.prompt-list-item .sliding-indicator {
+  z-index: -1;
+  background: var(--accent-soft);
+}

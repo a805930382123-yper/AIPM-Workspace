@@ -1260,3 +1260,28 @@
   text-align: center;
   color: var(--muted);
 }
+
+.meeting-page .panel {
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-surface);
+}
+.meeting-minute-pill {
+  position: relative;
+  isolation: isolate;
+}
+.meeting-minute-dialog,
+.meeting-dialog {
+  border-radius: var(--radius-dialog);
+}
+.meeting-minute-pill .sliding-indicator {
+  background: var(--accent-soft);
+}
+
+.meeting-row {
+  position: relative;
+  isolation: isolate;
+}
+.meeting-row .sliding-indicator {
+  z-index: -1;
+  background: var(--accent-soft);
+}

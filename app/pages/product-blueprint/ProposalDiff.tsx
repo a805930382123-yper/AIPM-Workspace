@@ -105,22 +105,27 @@ export function ProposalDiff({ row, b }: { row: BlueprintProposal; b?: Blueprint
         ? groups[row.kind]?.find((x) => x.id === row.data.id)
         : undefined;
   return (
-    <dl>
+    <dl className="pb-proposal-diff">
       {Object.entries(row.data)
         .filter(([k]) => k !== 'id')
-        .map(([k, v]) => (
-          <div key={k}>
-            <dt>{labels[k] ?? k}</dt>
-            <dd>
-              {current && Object.hasOwn(current, k) && !equalFields(Reflect.get(current, k), v) && (
-                <div>
-                  原值：<del>{display(Reflect.get(current, k))}</del>
-                </div>
-              )}
-              {display(v)}
-            </dd>
-          </div>
-        ))}
+        .map(([k, v]) => {
+          const hasOriginal = !!current && Object.hasOwn(current, k);
+          const original = hasOriginal ? Reflect.get(current, k) : undefined;
+          const changed = !hasOriginal || !equalFields(original, v);
+          return (
+            <div key={k}>
+              <dt>{labels[k] ?? k}</dt>
+              <dd>
+                {hasOriginal && changed && (
+                  <div>
+                    原值：<del>{display(original)}</del>
+                  </div>
+                )}
+                {changed ? <ins>{display(v)}</ins> : display(v)}
+              </dd>
+            </div>
+          );
+        })}
     </dl>
   );
 }

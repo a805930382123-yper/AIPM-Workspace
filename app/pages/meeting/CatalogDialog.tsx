@@ -1,3 +1,4 @@
+import { MotionDialog } from '../../motion';
 import { useRef, useState } from 'react';
 import { api, ApiError, type MeetingCatalog, type MeetingCatalogEntry } from '../../api';
 import { useDialogFocus } from '../../components/useDialogFocus';
@@ -48,79 +49,72 @@ export function CatalogDialog({ kind, catalog, token, onClose, onReload, onSaved
     }
   };
   return (
-    <div
-      className="modal-scrim"
-      role="presentation"
-      onMouseDown={(e) => {
+    <MotionDialog
+      onScrimMouseDown={(e) => {
         if (e.target === e.currentTarget && !busy) onClose();
       }}
+      ref={dialog}
+      tabIndex={-1}
+      className="import-dialog meeting-dialog"
+      aria-labelledby="catalog-title"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && !busy) onClose();
+      }}
     >
-      <section
-        ref={dialog}
-        tabIndex={-1}
-        className="import-dialog meeting-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="catalog-title"
-        onKeyDown={(e) => {
-          if (e.key === 'Escape' && !busy) onClose();
-        }}
-      >
-        <header className="dialog-header">
-          <div>
-            <h2 id="catalog-title">管理{kind === 'types' ? '会议类型' : '业务标签'}</h2>
-            <p>改名和停用沿用稳定 ID；历史会议会显示最新名称并可筛选。</p>
-          </div>
-          <button type="button" className="icon-button" onClick={onClose} disabled={busy} aria-label="关闭">
-            ×
-          </button>
-        </header>
-        <div className="catalog-content">
-          <form
-            className="catalog-add"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void mutate();
-            }}
-          >
-            <label className="field">
-              新增名称
-              <input maxLength={100} value={name} onChange={(e) => setName(e.target.value)} />
-            </label>
-            <button className="primary-button" disabled={busy || !name.trim()}>
-              新增
-            </button>
-          </form>
-          <div className="catalog-items">
-            {list.map((item) => (
-              <CatalogItem
-                key={item.id}
-                entry={item}
-                busy={busy}
-                onRename={(next) => mutate(item, { name: next })}
-                onActive={(active) => void mutate(item, { active })}
-              />
-            ))}
-          </div>
-          {error && (
-            <div className="meeting-error" role="alert">
-              {error}
-              {isConflict && (
-                <button className="text-button" onClick={onReload}>
-                  载入最新目录
-                </button>
-              )}
-            </div>
-          )}
+      <header className="dialog-header">
+        <div>
+          <h2 id="catalog-title">管理{kind === 'types' ? '会议类型' : '业务标签'}</h2>
+          <p>改名和停用沿用稳定 ID；历史会议会显示最新名称并可筛选。</p>
         </div>
-        <footer className="dialog-footer">
-          <span>目录版本 rev {catalog.revision}</span>
-          <button type="button" className="secondary-button" onClick={onClose} disabled={busy}>
-            完成
+        <button type="button" className="icon-button" onClick={onClose} disabled={busy} aria-label="关闭">
+          ×
+        </button>
+      </header>
+      <div className="catalog-content">
+        <form
+          className="catalog-add"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void mutate();
+          }}
+        >
+          <label className="field">
+            新增名称
+            <input maxLength={100} value={name} onChange={(e) => setName(e.target.value)} />
+          </label>
+          <button className="primary-button" disabled={busy || !name.trim()}>
+            新增
           </button>
-        </footer>
-      </section>
-    </div>
+        </form>
+        <div className="catalog-items">
+          {list.map((item) => (
+            <CatalogItem
+              key={item.id}
+              entry={item}
+              busy={busy}
+              onRename={(next) => mutate(item, { name: next })}
+              onActive={(active) => void mutate(item, { active })}
+            />
+          ))}
+        </div>
+        {error && (
+          <div className="meeting-error" role="alert">
+            {error}
+            {isConflict && (
+              <button className="text-button" onClick={onReload}>
+                载入最新目录
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+      <footer className="dialog-footer">
+        <span>目录版本 rev {catalog.revision}</span>
+        <button type="button" className="secondary-button" onClick={onClose} disabled={busy}>
+          完成
+        </button>
+      </footer>
+    </MotionDialog>
   );
 }
 

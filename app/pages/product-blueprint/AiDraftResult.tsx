@@ -113,6 +113,7 @@ export function AiDraftResult({
   disabled,
   dirty,
   onAdopt,
+  onIgnore,
   onOpenRaw,
   onOpenTarget,
 }: {
@@ -122,6 +123,7 @@ export function AiDraftResult({
   disabled: boolean;
   dirty: boolean;
   onAdopt: () => void;
+  onIgnore: () => void;
   onOpenRaw: (id: string) => void;
   onOpenTarget: (receipt: BlueprintAiReceipt) => void;
 }) {
@@ -137,59 +139,68 @@ export function AiDraftResult({
   return (
     <article className="pb-card pb-ai-result">
       <h4>{title}</h4>
-      <p>
-        采纳目标 · {destinations[item.type]}
-        {item.type === 'weekly_task' && ' · ' + item.data.week}
-      </p>
-      {fields.length > 0 && (
-        <dl className="pb-ai-fields">
-          {fields
-            .filter(([, value]) => value)
-            .map(([label, value]) => (
-              <div key={label}>
-                <dt>{label}</dt>
-                <dd>{value}</dd>
+      {!receipt && (
+        <>
+          <p>
+            采纳目标 · {destinations[item.type]}
+            {item.type === 'weekly_task' && ' · ' + item.data.week}
+          </p>
+          {fields.length > 0 && (
+            <dl className="pb-ai-fields">
+              {fields
+                .filter(([, value]) => value)
+                .map(([label, value]) => (
+                  <div key={label}>
+                    <dt>{label}</dt>
+                    <dd>{value}</dd>
+                  </div>
+                ))}
+            </dl>
+          )}
+          {changes &&
+            (changes.length ? (
+              <div className="pb-ai-changes">
+                {changes.map(({ label, before, after }) => (
+                  <div key={label}>
+                    <strong>{label}</strong>
+                    <dl className="pb-ai-fields">
+                      <div>
+                        <dt>生成时原值</dt>
+                        <dd>{before || '（空白）'}</dd>
+                      </div>
+                      <div>
+                        <dt>采纳后的值</dt>
+                        <dd>{after || '（空白）'}</dd>
+                      </div>
+                    </dl>
+                  </div>
+                ))}
               </div>
+            ) : (
+              <p>这份草稿与生成时的构想字段一致。</p>
             ))}
-        </dl>
+          {item.type === 'value_challenge' && <p>采纳后可在风险区查看待验证内容。原价值的确认级别仍由你决定。</p>}
+          <strong>来源</strong>
+          <ul className="pb-ai-sources">
+            {item.references.map((source, index) => (
+              <li key={index}>
+                {referenceLabel(source, input)}
+                {source.kind === 'raw' && (
+                  <button
+                    type="button"
+                    className="text-button"
+                    disabled={disabled}
+                    onClick={() => onOpenRaw(source.id)}
+                  >
+                    打开原文
+                  </button>
+                )}
+                {source.quote && <blockquote>{source.quote}</blockquote>}
+              </li>
+            ))}
+          </ul>
+        </>
       )}
-      {changes &&
-        (changes.length ? (
-          <div className="pb-ai-changes">
-            {changes.map(({ label, before, after }) => (
-              <div key={label}>
-                <strong>{label}</strong>
-                <dl className="pb-ai-fields">
-                  <div>
-                    <dt>生成时原值</dt>
-                    <dd>{before || '（空白）'}</dd>
-                  </div>
-                  <div>
-                    <dt>采纳后的值</dt>
-                    <dd>{after || '（空白）'}</dd>
-                  </div>
-                </dl>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p>这份草稿与生成时的构想字段一致。</p>
-        ))}
-      {item.type === 'value_challenge' && <p>采纳后可在风险区查看待验证内容。原价值的确认级别仍由你决定。</p>}
-      <strong>来源</strong>
-      <ul className="pb-ai-sources">
-        {item.references.map((source, index) => (
-          <li key={index}>
-            {referenceLabel(source, input)}
-            {source.kind === 'raw' && (
-              <button type="button" className="text-button" disabled={disabled} onClick={() => onOpenRaw(source.id)}>
-                打开原文
-              </button>
-            )}
-            {source.quote && <blockquote>{source.quote}</blockquote>}
-          </li>
-        ))}
-      </ul>
       {receipt ? (
         <div className="pb-ai-adopted">
           <strong>已采纳</strong>
@@ -198,9 +209,14 @@ export function AiDraftResult({
           </button>
         </div>
       ) : (
-        <button type="button" disabled={disabled || dirty || changes?.length === 0} onClick={onAdopt}>
-          采纳此条
-        </button>
+        <>
+          <button type="button" disabled={disabled || dirty || changes?.length === 0} onClick={onAdopt}>
+            采纳此条
+          </button>
+          <button type="button" disabled={disabled} onClick={onIgnore}>
+            本次忽略
+          </button>
+        </>
       )}
     </article>
   );

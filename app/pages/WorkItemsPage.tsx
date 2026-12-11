@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { BlurSwap } from '../motion';
 import type { RawListItem, WorkItemKind } from '../api';
 import { WorkItemDetail } from './work-items/WorkItemDetail';
 import { WorkItemForm } from './work-items/WorkItemForm';
@@ -18,6 +20,7 @@ export function WorkItemsPage({
   onOpenRaw: (id: string) => void;
   onChanged: () => void;
 }) {
+  const [lastOpened, setLastOpened] = useState(initialId);
   const state = useWorkItemsState({ initialId, initialFocusMaterials, onChanged });
   const {
     mode,
@@ -43,15 +46,17 @@ export function WorkItemsPage({
   } = state;
   if (mode === 'detail' && item?.id === id && item) {
     return (
-      <WorkItemDetail
-        key={item.id}
-        item={item}
-        focusMaterials={focusMaterials}
-        raws={raws}
-        onBack={back}
-        onOpenRaw={onOpenRaw}
-        onChanged={onChanged}
-      />
+      <BlurSwap block swapKey={item.id}>
+        <WorkItemDetail
+          key={item.id}
+          item={item}
+          focusMaterials={focusMaterials}
+          raws={raws}
+          onBack={back}
+          onOpenRaw={onOpenRaw}
+          onChanged={onChanged}
+        />
+      </BlurSwap>
     );
   }
   return (
@@ -151,7 +156,14 @@ export function WorkItemsPage({
               <ul className="work-list">
                 {filteredItems.map((entry) => (
                   <li key={entry.id}>
-                    <button className="work-list-row" onClick={() => open(entry.id)}>
+                    <button
+                      className="work-list-row"
+                      aria-current={lastOpened === entry.id ? 'true' : undefined}
+                      onClick={() => {
+                        setLastOpened(entry.id);
+                        open(entry.id);
+                      }}
+                    >
                       <span className="work-list-title">{entry.title}</span>
                       <span className="work-note">{workKindLabel(entry.kind)}</span>
                       {entry.followUpOn && (

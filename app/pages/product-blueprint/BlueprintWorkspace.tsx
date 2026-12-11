@@ -1,3 +1,4 @@
+import { BlurSwap, SlidingIndicator } from '../../motion';
 import { StudioPanel } from './StudioPanel';
 import { BlueprintCanvas } from './BlueprintCanvas';
 import { equalFields } from '../../equalFields';
@@ -476,8 +477,11 @@ export function BlueprintWorkspace({
                       selectTab(s);
                     }}
                   >
-                    {label}
-                    {dirty(s) ? ' •' : ''}
+                    {tab === s && <SlidingIndicator layoutId="blueprint-section-tabs" />}
+                    <span className="tab-label">
+                      {label}
+                      {dirty(s) ? ' •' : ''}
+                    </span>
                   </button>
                 ))}
                 {extraTabs.map(([key, label]) => (
@@ -492,101 +496,106 @@ export function BlueprintWorkspace({
                       selectTab(key);
                     }}
                   >
-                    {label}
-                    {key === 'snapshots' && review?.trim() ? ' •' : ''}
+                    {tab === key && <SlidingIndicator layoutId="blueprint-section-tabs" />}
+                    <span className="tab-label">
+                      {label}
+                      {key === 'snapshots' && review?.trim() ? ' •' : ''}
+                    </span>
                   </button>
                 ))}
               </nav>
-              {canvas ? (
-                <fieldset disabled={busy} className="pb-canvas-frame">
-                  <BlueprintCanvas draft={draft} change={setDraft} />
-                </fieldset>
-              ) : tab === 'ai' ? (
-                <BlueprintAiPanel
-                  key={detail.blueprint.id}
-                  detail={detail}
-                  dirty={anyDirty}
-                  onBusyChange={setBusy}
-                  onDetailChange={applyDetail}
-                  onRefreshDetail={async () => {
-                    const next = await getBlueprint(detail.blueprint.id);
-                    setDetail(next);
-                    setDraft(next.blueprint);
-                  }}
-                  onOpenRaw={onOpenRaw}
-                  onOpenTarget={(receipt) => {
-                    if (receipt.week) onOpenWeek(receipt.week);
-                    else if (receipt.target === 'blueprint') selectTab('concept');
-                    else locate(receipt.target, receipt.id);
-                  }}
-                />
-              ) : tab === 'verification' ? (
-                <BlueprintVerificationPanel
-                  key={detail.blueprint.id}
-                  detail={detail}
-                  dirty={anyDirty}
-                  onBusyChange={setBusy}
-                  onDetailChange={applyDetail}
-                  onOpenWorkItem={onOpenWorkItem}
-                />
-              ) : tab === 'snapshots' ? (
-                <BlueprintSnapshotsPanel
-                  key={detail.blueprint.id}
-                  blueprint={detail.blueprint}
-                  dirty={anyDirty}
-                  review={review}
-                  onReviewChange={setReview}
-                  onBusyChange={setBusy}
-                />
-              ) : (
-                <section className="pb-panel">
-                  <div className="pb-card-head">
-                    <h2>{tabs.find(([s]) => s === tab)?.[1]}</h2>
-                    <span>{dirty(tab) ? '未保存' : '已保存'}</span>
-                  </div>
-                  <fieldset className="pb-form" disabled={busy}>
-                    {tab === 'background' && (
-                      <Background
-                        draft={draft}
-                        saved={draft}
-                        detail={detail}
-                        choices={choices}
-                        change={setDraft}
-                        onOpenRaw={onOpenRaw}
-                      />
-                    )}
-                    {tab === 'users' && (
-                      <Users
-                        draft={draft}
-                        saved={draft}
-                        detail={detail}
-                        choices={choices}
-                        change={setDraft}
-                        onOpenRaw={onOpenRaw}
-                      />
-                    )}
-                    {tab === 'values' && (
-                      <Values draft={draft} saved={draft} detail={detail} change={setDraft} onOpenRaw={onOpenRaw} />
-                    )}
-                    {tab === 'features' && (
-                      <Features draft={draft} saved={draft} detail={detail} change={setDraft} onOpenRaw={onOpenRaw} />
-                    )}
-                    {tab === 'concept' && (
-                      <Concept draft={draft} saved={draft} detail={detail} change={setDraft} onOpenRaw={onOpenRaw} />
-                    )}
+              <BlurSwap block swapKey={canvas ? 'canvas' : tab}>
+                {canvas ? (
+                  <fieldset disabled={busy} className="pb-canvas-frame">
+                    <BlueprintCanvas draft={draft} change={setDraft} />
                   </fieldset>
-                  <div className="pb-save">
-                    <button
-                      type="button"
-                      className="primary-button"
-                      disabled={busy || !dirty(tab)}
-                      onClick={() => void save()}
-                    >
-                      保存{tabs.find(([s]) => s === tab)?.[1]}
-                    </button>
-                  </div>
-                </section>
-              )}
+                ) : tab === 'ai' ? (
+                  <BlueprintAiPanel
+                    key={detail.blueprint.id}
+                    detail={detail}
+                    dirty={anyDirty}
+                    onBusyChange={setBusy}
+                    onDetailChange={applyDetail}
+                    onRefreshDetail={async () => {
+                      const next = await getBlueprint(detail.blueprint.id);
+                      setDetail(next);
+                      setDraft(next.blueprint);
+                    }}
+                    onOpenRaw={onOpenRaw}
+                    onOpenTarget={(receipt) => {
+                      if (receipt.week) onOpenWeek(receipt.week);
+                      else if (receipt.target === 'blueprint') selectTab('concept');
+                      else locate(receipt.target, receipt.id);
+                    }}
+                  />
+                ) : tab === 'verification' ? (
+                  <BlueprintVerificationPanel
+                    key={detail.blueprint.id}
+                    detail={detail}
+                    dirty={anyDirty}
+                    onBusyChange={setBusy}
+                    onDetailChange={applyDetail}
+                    onOpenWorkItem={onOpenWorkItem}
+                  />
+                ) : tab === 'snapshots' ? (
+                  <BlueprintSnapshotsPanel
+                    key={detail.blueprint.id}
+                    blueprint={detail.blueprint}
+                    dirty={anyDirty}
+                    review={review}
+                    onReviewChange={setReview}
+                    onBusyChange={setBusy}
+                  />
+                ) : (
+                  <section className="pb-panel">
+                    <div className="pb-card-head">
+                      <h2>{tabs.find(([s]) => s === tab)?.[1]}</h2>
+                      <span>{dirty(tab) ? '未保存' : '已保存'}</span>
+                    </div>
+                    <fieldset className="pb-form" disabled={busy}>
+                      {tab === 'background' && (
+                        <Background
+                          draft={draft}
+                          saved={draft}
+                          detail={detail}
+                          choices={choices}
+                          change={setDraft}
+                          onOpenRaw={onOpenRaw}
+                        />
+                      )}
+                      {tab === 'users' && (
+                        <Users
+                          draft={draft}
+                          saved={draft}
+                          detail={detail}
+                          choices={choices}
+                          change={setDraft}
+                          onOpenRaw={onOpenRaw}
+                        />
+                      )}
+                      {tab === 'values' && (
+                        <Values draft={draft} saved={draft} detail={detail} change={setDraft} onOpenRaw={onOpenRaw} />
+                      )}
+                      {tab === 'features' && (
+                        <Features draft={draft} saved={draft} detail={detail} change={setDraft} onOpenRaw={onOpenRaw} />
+                      )}
+                      {tab === 'concept' && (
+                        <Concept draft={draft} saved={draft} detail={detail} change={setDraft} onOpenRaw={onOpenRaw} />
+                      )}
+                    </fieldset>
+                    <div className="pb-save">
+                      <button
+                        type="button"
+                        className="primary-button"
+                        disabled={busy || !dirty(tab)}
+                        onClick={() => void save()}
+                      >
+                        保存{tabs.find(([s]) => s === tab)?.[1]}
+                      </button>
+                    </div>
+                  </section>
+                )}
+              </BlurSwap>
             </div>
             <aside className="pb-panel pb-checks">
               <h2>追溯检查</h2>

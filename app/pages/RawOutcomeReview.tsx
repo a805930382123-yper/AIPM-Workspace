@@ -1,3 +1,6 @@
+import { Fragment } from 'react';
+import { AnimatePresence, m } from 'motion/react';
+import { BlurSwap, isMotionDisabled, useToast } from '../motion';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ApiError,
@@ -128,6 +131,7 @@ function RawOutcomeReviewContent({
   const [noteSaving, setNoteSaving] = useState(false);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+  const toast = useToast();
   const [notice, setNotice] = useState('');
   const [discarding, setDiscarding] = useState(false);
   const [operation, setOperation] = useState<WikiCommitStatus | null>(null);
@@ -423,13 +427,9 @@ function RawOutcomeReviewContent({
       if (!mounted.current) return;
       setOperation(committed);
       setSelection((ids) => ids.filter((id) => !chosen.includes(id)));
-      setNotice(
-        result.status === 'completed'
-          ? committed.noChanges
-            ? '已检查，无需变更。'
-            : '本次所选成果已确认入库。'
-          : '已收到本次提交状态。',
-      );
+      if (committed.status === 'completed')
+        toast({ message: committed.noChanges ? '已检查，无需变更。' : '本次所选成果已确认入库。', tone: 'success' });
+      else setNotice('已收到本次提交状态。');
       await onCommitted();
     });
 
@@ -484,6 +484,7 @@ function RawOutcomeReviewContent({
     run('finish', async () => {
       if (!view.maintenance) {
         await discardDraft(view.id, view.revision);
+        toast({ message: '本次成果已全部不采纳' });
         await onCommitted();
         if (mounted.current) onBack();
         return;
@@ -493,9 +494,10 @@ function RawOutcomeReviewContent({
       onView(next);
       setSelection([]);
       setDiscarding(false);
-      setNotice(
-        next.status === 'discarded' ? '本次成果全部不采纳，已保留整理历史。' : '选择已结束，未选成果保留在整理历史。',
-      );
+      toast({
+        message:
+          next.status === 'discarded' ? '本次成果全部不采纳，已保留整理历史。' : '选择已结束，未选成果保留在整理历史。',
+      });
       await onCommitted();
     });
 
@@ -587,6 +589,12 @@ function RawOutcomeReviewContent({
     </fieldset>
   );
 
+  const animateCards = !isMotionDisabled() && cards.length <= 50;
+  const Card = animateCards ? m.article : 'article';
+  const Presence = animateCards ? AnimatePresence : Fragment;
+  const cardMotion = animateCards
+    ? { layout: 'position' as const, exit: { opacity: 0 }, transition: { duration: 0.18 } }
+    : {};
   return (
     <div className="page draft-page raw-outcome" aria-busy={!!busy || advancedBusy || noteSaving}>
       <div className="page-heading">
@@ -942,381 +950,399 @@ function RawOutcomeReviewContent({
             没有符合当前筛选条件的主题成果。
           </p>
         )}
-        {filteredCards.map(({ page, change, topics, title, actionLabel, fullBody, excerpt, committed }) => {
-          const dismissible =
-            !readOnly && !committed && !recovering && !deferred && !(view.maintenance && view.discardedAt);
-          const dismissDisabled = disabled || editing || !!adjustment;
-          if (!committed && dismissedIds.includes(page.pageId)) {
+        <Presence>
+          {' '}
+          {filteredCards.map(({ page, change, topics, title, actionLabel, fullBody, excerpt, committed }) => {
+            const dismissible =
+              !readOnly && !committed && !recovering && !deferred && !(view.maintenance && view.discardedAt);
+            const dismissDisabled = disabled || editing || !!adjustment;
+            if (!committed && dismissedIds.includes(page.pageId)) {
+              return (
+                <Card
+                  {...cardMotion}
+                  className="panel draft-card-body outcome-card dismissed"
+                  key={page.pageId}
+                  aria-label={`成果 ${title}`}
+                >
+                  <div className="outcome-card-heading">
+                    <div>
+                      <span className="tag">
+                        <BlurSwap swapKey={actionLabel}>{actionLabel}</BlurSwap>
+                      </span>
+                      <h3>{title}</h3>
+                      <span className="tag outcome-dismissed-tag">已忽略</span>
+                    </div>
+                    {dismissible && (
+                      <button
+                        type="button"
+                        className="text-button"
+                        disabled={dismissDisabled}
+                        onClick={() => setDismissedIds((ids) => ids.filter((id) => id !== page.pageId))}
+                      >
+                        恢复待选
+                      </button>
+                    )}
+                  </div>
+                </Card>
+              );
+            }
+            const target = view.maintenance?.context.find((wiki) => wiki.id === change?.targetWikiId);
+            const conflicts = change
+              ? []
+              : (view.preview?.titleConflicts.filter((item) => item.title === page.title) ?? []);
+            const existing =
+              duplicates?.pageId === page.pageId
+                ? duplicates.candidates
+                : conflicts.map((c) => ({ id: c.existingId, title: c.existingTitle }));
+            const canSelect =
+              !disabled && !adjustment && !change?.committedOperationId && (change || page.reviewDecision !== 'update');
+            const result = change?.committedOperationId ? results[change.committedOperationId] : undefined;
+            const resultId =
+              change && result?.status === 'completed' ? result.changeResults?.[change.changeId] : undefined;
+            const evidence = [
+              ...new Map(topics.flatMap((topic) => topic.source_evidence).map((ref) => [ref.id, ref])).values(),
+            ];
+            const pdfEvidence = [
+              ...new Map(topics.flatMap((topic) => topic.pdfEvidence ?? []).map((ref) => [ref.unitId, ref])).values(),
+            ];
             return (
-              <article
-                className="panel draft-card-body outcome-card dismissed"
+              <Card
+                {...cardMotion}
+                className="panel draft-card-body outcome-card"
                 key={page.pageId}
                 aria-label={`成果 ${title}`}
               >
                 <div className="outcome-card-heading">
                   <div>
-                    <span className="tag">{actionLabel}</span>
+                    <span className="tag">
+                      <BlurSwap swapKey={actionLabel}>{actionLabel}</BlurSwap>
+                    </span>
                     <h3>{title}</h3>
-                    <span className="tag outcome-dismissed-tag">已忽略</span>
                   </div>
-                  {dismissible && (
+                  <div className="outcome-card-actions">
+                    {change?.committedOperationId ? (
+                      <span>
+                        {change.action === 'noop' ? '已检查，无需变更' : '已入库'}
+                        {resultId && (
+                          <button
+                            className="text-button"
+                            disabled={navigationDisabled}
+                            onClick={() => onOpenWiki?.(resultId)}
+                          >
+                            打开正式主题
+                          </button>
+                        )}
+                      </span>
+                    ) : view.maintenance && view.discardedAt ? (
+                      <span>未采纳</span>
+                    ) : (
+                      <label className="draft-select">
+                        <input
+                          type="checkbox"
+                          aria-label={`选择入库 ${title}`}
+                          checked={chosen.includes(page.pageId)}
+                          disabled={!canSelect || editing}
+                          onChange={(event) =>
+                            setSelection((ids) =>
+                              event.target.checked ? [...ids, page.pageId] : ids.filter((id) => id !== page.pageId),
+                            )
+                          }
+                        />
+                        {change?.action === 'noop' ? '确认检查' : '选择入库'}
+                      </label>
+                    )}
+                    {dismissible && (
+                      <button
+                        type="button"
+                        className="text-button outcome-dismiss-btn"
+                        disabled={dismissDisabled}
+                        onClick={() => {
+                          setDismissedIds((ids) => [...ids, page.pageId]);
+                          toast({ message: '已忽略此项成果' });
+                          setSelection((ids) => ids.filter((id) => id !== page.pageId));
+                        }}
+                      >
+                        暂不采纳
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {target && (
+                  <p>
+                    目标{' '}
                     <button
-                      type="button"
                       className="text-button"
-                      disabled={dismissDisabled}
-                      onClick={() => setDismissedIds((ids) => ids.filter((id) => id !== page.pageId))}
+                      disabled={navigationDisabled}
+                      onClick={() => onOpenWiki?.(target.id)}
                     >
-                      恢复待选
-                    </button>
-                  )}
-                </div>
-              </article>
-            );
-          }
-          const target = view.maintenance?.context.find((wiki) => wiki.id === change?.targetWikiId);
-          const conflicts = change
-            ? []
-            : (view.preview?.titleConflicts.filter((item) => item.title === page.title) ?? []);
-          const existing =
-            duplicates?.pageId === page.pageId
-              ? duplicates.candidates
-              : conflicts.map((c) => ({ id: c.existingId, title: c.existingTitle }));
-          const canSelect =
-            !disabled && !adjustment && !change?.committedOperationId && (change || page.reviewDecision !== 'update');
-          const result = change?.committedOperationId ? results[change.committedOperationId] : undefined;
-          const resultId =
-            change && result?.status === 'completed' ? result.changeResults?.[change.changeId] : undefined;
-          const evidence = [
-            ...new Map(topics.flatMap((topic) => topic.source_evidence).map((ref) => [ref.id, ref])).values(),
-          ];
-          const pdfEvidence = [
-            ...new Map(topics.flatMap((topic) => topic.pdfEvidence ?? []).map((ref) => [ref.unitId, ref])).values(),
-          ];
-          return (
-            <article className="panel draft-card-body outcome-card" key={page.pageId} aria-label={`成果 ${title}`}>
-              <div className="outcome-card-heading">
-                <div>
-                  <span className="tag">{actionLabel}</span>
-                  <h3>{title}</h3>
-                </div>
-                <div className="outcome-card-actions">
-                  {change?.committedOperationId ? (
-                    <span>
-                      {change.action === 'noop' ? '已检查，无需变更' : '已入库'}
-                      {resultId && (
+                      {target.title}
+                    </button>{' '}
+                    · v{change?.baseRevision}
+                  </p>
+                )}
+                {dismissible && duplicateCheck?.(page, disabled || editing || !!adjustment || noteDirty)}
+                {!!existing.length && page.reviewDecision !== 'create' && (
+                  <div className="notice-warn">
+                    <p>可能与已有主题重复。请选择保留独立主题、更新已有主题，或取消本次选择。</p>
+                    {existing.map((candidate) => (
+                      <div key={candidate.id} className="heading-actions">
                         <button
                           className="text-button"
                           disabled={navigationDisabled}
-                          onClick={() => onOpenWiki?.(resultId)}
+                          onClick={() => onOpenWiki?.(candidate.id)}
                         >
-                          打开正式主题
+                          {candidate.title}
                         </button>
-                      )}
-                    </span>
-                  ) : view.maintenance && view.discardedAt ? (
-                    <span>未采纳</span>
-                  ) : (
-                    <label className="draft-select">
-                      <input
-                        type="checkbox"
-                        aria-label={`选择入库 ${title}`}
-                        checked={chosen.includes(page.pageId)}
-                        disabled={!canSelect || editing}
-                        onChange={(event) =>
-                          setSelection((ids) =>
-                            event.target.checked ? [...ids, page.pageId] : ids.filter((id) => id !== page.pageId),
-                          )
-                        }
-                      />
-                      {change?.action === 'noop' ? '确认检查' : '选择入库'}
-                    </label>
-                  )}
-                  {dismissible && (
-                    <button
-                      type="button"
-                      className="text-button outcome-dismiss-btn"
-                      disabled={dismissDisabled}
-                      onClick={() => {
-                        setDismissedIds((ids) => [...ids, page.pageId]);
-                        setSelection((ids) => ids.filter((id) => id !== page.pageId));
-                      }}
-                    >
-                      暂不采纳
-                    </button>
-                  )}
-                </div>
-              </div>
-              {target && (
-                <p>
-                  目标{' '}
-                  <button className="text-button" disabled={navigationDisabled} onClick={() => onOpenWiki?.(target.id)}>
-                    {target.title}
-                  </button>{' '}
-                  · v{change?.baseRevision}
-                </p>
-              )}
-              {dismissible && duplicateCheck?.(page, disabled || editing || !!adjustment || noteDirty)}
-              {!!existing.length && page.reviewDecision !== 'create' && (
-                <div className="notice-warn">
-                  <p>可能与已有主题重复。请选择保留独立主题、更新已有主题，或取消本次选择。</p>
-                  {existing.map((candidate) => (
-                    <div key={candidate.id} className="heading-actions">
-                      <button
-                        className="text-button"
-                        disabled={navigationDisabled}
-                        onClick={() => onOpenWiki?.(candidate.id)}
-                      >
-                        {candidate.title}
-                      </button>
-                      {!view.structuredNote && onOpenWorkflow && (
-                        <button
-                          className="text-button"
-                          disabled={disabled || editing || !!modelDisabled}
-                          title={modelDisabled}
-                          onClick={() => void resolveDuplicate(page.pageId, candidate.id)}
-                        >
-                          生成更新预览
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                  <button
-                    className="secondary-button"
-                    disabled={disabled || editing}
-                    onClick={() => void resolveDuplicate(page.pageId)}
-                  >
-                    保留为独立主题
-                  </button>
-                </div>
-              )}
-              {!change && page.reviewDecision === 'update' && (
-                <div className="notice-warn">
-                  <p>此前选择了更新已有主题。可以继续更新，也可以改为独立主题。</p>
-                  <div className="heading-actions">
-                    {page.updateTargetWikiId && !view.structuredNote && onOpenWorkflow && (
-                      <button
-                        className="secondary-button"
-                        disabled={disabled || editing}
-                        onClick={() => void resolveDuplicate(page.pageId, page.updateTargetWikiId)}
-                      >
-                        继续已有主题更新
-                      </button>
-                    )}
+                        {!view.structuredNote && onOpenWorkflow && (
+                          <button
+                            className="text-button"
+                            disabled={disabled || editing || !!modelDisabled}
+                            title={modelDisabled}
+                            onClick={() => void resolveDuplicate(page.pageId, candidate.id)}
+                          >
+                            生成更新预览
+                          </button>
+                        )}
+                      </div>
+                    ))}
                     <button
                       className="secondary-button"
                       disabled={disabled || editing}
                       onClick={() => void resolveDuplicate(page.pageId)}
                     >
-                      改为独立主题
+                      保留为独立主题
                     </button>
                   </div>
-                </div>
-              )}
-              {!pdf && change && !change.committedOperationId && !readOnly && (
-                <div className="heading-actions">
-                  {!adjustment && (
-                    <button
-                      className="text-button"
-                      disabled={disabled || !!edit || noteDirty}
-                      onClick={() => void openAdjustment(change)}
-                    >
-                      调整动作或目标
-                    </button>
-                  )}
-                  {adjustment?.changeId === change.changeId && (
-                    <div className="outcome-edit">
-                      <label className="field">
-                        成果动作
-                        <select
-                          value={adjustment.action}
-                          disabled={disabled}
-                          onChange={(event) =>
-                            setAdjustment({ ...adjustment, action: event.target.value as KnowledgeChange['action'] })
-                          }
+                )}
+                {!change && page.reviewDecision === 'update' && (
+                  <div className="notice-warn">
+                    <p>此前选择了更新已有主题。可以继续更新，也可以改为独立主题。</p>
+                    <div className="heading-actions">
+                      {page.updateTargetWikiId && !view.structuredNote && onOpenWorkflow && (
+                        <button
+                          className="secondary-button"
+                          disabled={disabled || editing}
+                          onClick={() => void resolveDuplicate(page.pageId, page.updateTargetWikiId)}
                         >
-                          {Object.entries(actions).map(([value, label]) => (
-                            <option key={value} value={value}>
-                              {label}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      {adjustment.action !== 'create' && (
+                          继续已有主题更新
+                        </button>
+                      )}
+                      <button
+                        className="secondary-button"
+                        disabled={disabled || editing}
+                        onClick={() => void resolveDuplicate(page.pageId)}
+                      >
+                        改为独立主题
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {!pdf && change && !change.committedOperationId && !readOnly && (
+                  <div className="heading-actions">
+                    {!adjustment && (
+                      <button
+                        className="text-button"
+                        disabled={disabled || !!edit || noteDirty}
+                        onClick={() => void openAdjustment(change)}
+                      >
+                        调整动作或目标
+                      </button>
+                    )}
+                    {adjustment?.changeId === change.changeId && (
+                      <div className="outcome-edit">
                         <label className="field">
-                          正式目标
+                          成果动作
                           <select
-                            value={adjustment.targetWikiId}
+                            value={adjustment.action}
                             disabled={disabled}
-                            onChange={(event) => setAdjustment({ ...adjustment, targetWikiId: event.target.value })}
+                            onChange={(event) =>
+                              setAdjustment({ ...adjustment, action: event.target.value as KnowledgeChange['action'] })
+                            }
                           >
-                            <option value="">选择正式知识页</option>
-                            {targets.map((wiki) => (
-                              <option key={wiki.id} value={wiki.id}>
-                                {wiki.title}
+                            {Object.entries(actions).map(([value, label]) => (
+                              <option key={value} value={value}>
+                                {label}
                               </option>
                             ))}
                           </select>
                         </label>
-                      )}
-                      <p className="extract-note">
-                        {adjustment.action === 'update' || adjustment.action === 'create'
-                          ? '根据原文依据重新准备完整候选，保存后需要重新选择确认。'
-                          : '正文保持原样，按实际来源检查变化。'}
-                      </p>
-                      <button
-                        className="secondary-button"
-                        disabled={
-                          disabled ||
-                          (adjustment.action !== 'create' && !adjustment.targetWikiId) ||
-                          ((adjustment.action === 'create' || adjustment.action === 'update') && !!modelDisabled)
-                        }
-                        title={
-                          adjustment.action === 'create' || adjustment.action === 'update' ? modelDisabled : undefined
-                        }
-                        onClick={() => void saveAdjustment()}
-                      >
-                        {busy === 'prepare' ? '正在准备成果…' : '准备新成果'}
-                      </button>
-                      <button
-                        className="text-button"
-                        disabled={disabled && busy !== 'prepare'}
-                        onClick={() => (busy === 'prepare' ? void cancelPreparation() : setAdjustment(null))}
-                      >
-                        {busy === 'prepare' ? '取消准备' : '取消调整'}
-                      </button>
-                    </div>
+                        {adjustment.action !== 'create' && (
+                          <label className="field">
+                            正式目标
+                            <select
+                              value={adjustment.targetWikiId}
+                              disabled={disabled}
+                              onChange={(event) => setAdjustment({ ...adjustment, targetWikiId: event.target.value })}
+                            >
+                              <option value="">选择正式知识页</option>
+                              {targets.map((wiki) => (
+                                <option key={wiki.id} value={wiki.id}>
+                                  {wiki.title}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
+                        <p className="extract-note">
+                          {adjustment.action === 'update' || adjustment.action === 'create'
+                            ? '根据原文依据重新准备完整候选，保存后需要重新选择确认。'
+                            : '正文保持原样，按实际来源检查变化。'}
+                        </p>
+                        <button
+                          className="secondary-button"
+                          disabled={
+                            disabled ||
+                            (adjustment.action !== 'create' && !adjustment.targetWikiId) ||
+                            ((adjustment.action === 'create' || adjustment.action === 'update') && !!modelDisabled)
+                          }
+                          title={
+                            adjustment.action === 'create' || adjustment.action === 'update' ? modelDisabled : undefined
+                          }
+                          onClick={() => void saveAdjustment()}
+                        >
+                          {busy === 'prepare' ? '正在准备成果…' : '准备新成果'}
+                        </button>
+                        <button
+                          className="text-button"
+                          disabled={disabled && busy !== 'prepare'}
+                          onClick={() => (busy === 'prepare' ? void cancelPreparation() : setAdjustment(null))}
+                        >
+                          {busy === 'prepare' ? '取消准备' : '取消调整'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+                <p className="outcome-excerpt">
+                  {(excerpt || page.one_line_definition).slice(0, 100)}
+                  {excerpt.length > 100 ? '…' : ''}
+                </p>
+                {change?.reason && <p className="extract-note">{change.reason}</p>}
+                {!readOnly &&
+                  !editing &&
+                  !adjustment &&
+                  !change?.committedOperationId &&
+                  (!change || change.action === 'create' || change.action === 'update') && (
+                    <button
+                      className="text-button"
+                      disabled={disabled}
+                      onClick={() => {
+                        setError('');
+                        setNotice('');
+                        setEdit({
+                          id: page.pageId,
+                          title,
+                          text: change?.candidate.body ?? page.ai_organized.join('\n'),
+                          description: change ? undefined : page.one_line_definition,
+                        });
+                      }}
+                    >
+                      编辑主题成果
+                    </button>
                   )}
-                </div>
-              )}
-              <p className="outcome-excerpt">
-                {(excerpt || page.one_line_definition).slice(0, 100)}
-                {excerpt.length > 100 ? '…' : ''}
-              </p>
-              {change?.reason && <p className="extract-note">{change.reason}</p>}
-              {!readOnly &&
-                !editing &&
-                !adjustment &&
-                !change?.committedOperationId &&
-                (!change || change.action === 'create' || change.action === 'update') && (
-                  <button
-                    className="text-button"
-                    disabled={disabled}
-                    onClick={() => {
-                      setError('');
-                      setNotice('');
-                      setEdit({
-                        id: page.pageId,
-                        title,
-                        text: change?.candidate.body ?? page.ai_organized.join('\n'),
-                        description: change ? undefined : page.one_line_definition,
-                      });
-                    }}
-                  >
-                    编辑主题成果
-                  </button>
-                )}
-              {edit?.id === page.pageId && editFields}
-              <details name="raw-outcome-topic">
-                <summary>
-                  阅读完整主题成果
-                  {(change?.questions ?? page.open_questions).length
-                    ? ` · ${(change?.questions ?? page.open_questions).length} 项待核对`
-                    : ''}
-                </summary>
-                {topics.length > 1 && (
-                  <p>
-                    汇总 {topics.length} 个输入主题 · {topics.map((topic) => topic.title).join('、')}
-                  </p>
-                )}
-                {!!change?.summary.length && (
-                  <ul>
-                    {change.summary.map((item, index) => (
-                      <li key={index}>{item}</li>
-                    ))}
-                  </ul>
-                )}
-                {target && change?.action === 'update' && (
-                  <details>
-                    <summary>查看新旧正文差异</summary>
-                    <p className="extract-note">按完整行比较，同时可阅读下方完整候选。</p>
-                    <h4>移除的旧行</h4>
-                    <pre className="draft-rendered">{lineDifference(target.body, fullBody) || '无'}</pre>
-                    <h4>新增的行</h4>
-                    <pre className="draft-rendered">{lineDifference(fullBody, target.body) || '无'}</pre>
-                  </details>
-                )}
-                <FormalNoteReader body={fullBody} />
-                {(change?.questions ?? page.open_questions).map((question, index) => (
-                  <p className="notice-warn" key={index}>
-                    待核对 · {question}
-                  </p>
-                ))}
-                {!!evidence.length && (
-                  <details>
-                    <summary>{evidence.some((ref) => ref.media) ? '来源引用与位置' : '原文引用与位置'}</summary>
+                {edit?.id === page.pageId && editFields}
+                <details name="raw-outcome-topic">
+                  <summary>
+                    阅读完整主题成果
+                    {(change?.questions ?? page.open_questions).length
+                      ? ` · ${(change?.questions ?? page.open_questions).length} 项待核对`
+                      : ''}
+                  </summary>
+                  {topics.length > 1 && (
+                    <p>
+                      汇总 {topics.length} 个输入主题 · {topics.map((topic) => topic.title).join('、')}
+                    </p>
+                  )}
+                  {!!change?.summary.length && (
                     <ul>
-                      {evidence.map((ref) => (
-                        <li key={ref.id}>
-                          <blockquote>{ref.quote}</blockquote>
-                          {ref.media ? (
+                      {change.summary.map((item, index) => (
+                        <li key={index}>{item}</li>
+                      ))}
+                    </ul>
+                  )}
+                  {target && change?.action === 'update' && (
+                    <details>
+                      <summary>查看新旧正文差异</summary>
+                      <p className="extract-note">按完整行比较，同时可阅读下方完整候选。</p>
+                      <h4>移除的旧行</h4>
+                      <pre className="draft-rendered">{lineDifference(target.body, fullBody) || '无'}</pre>
+                      <h4>新增的行</h4>
+                      <pre className="draft-rendered">{lineDifference(fullBody, target.body) || '无'}</pre>
+                    </details>
+                  )}
+                  <FormalNoteReader body={fullBody} />
+                  {(change?.questions ?? page.open_questions).map((question, index) => (
+                    <p className="notice-warn" key={index}>
+                      待核对 · {question}
+                    </p>
+                  ))}
+                  {!!evidence.length && (
+                    <details>
+                      <summary>{evidence.some((ref) => ref.media) ? '来源引用与位置' : '原文引用与位置'}</summary>
+                      <ul>
+                        {evidence.map((ref) => (
+                          <li key={ref.id}>
+                            <blockquote>{ref.quote}</blockquote>
+                            {ref.media ? (
+                              <a
+                                className="text-button"
+                                href={mediaEvidenceHref(ref.rawId, ref.media)}
+                                target="_blank"
+                                rel="noreferrer"
+                              >
+                                打开来源图片 {ref.media.imageIndex} 的解析引用 [{ref.start}, {ref.end})
+                              </a>
+                            ) : (
+                              <button
+                                className="text-button"
+                                disabled={navigationDisabled || !view.rawSha256}
+                                onClick={() =>
+                                  view.rawSha256 &&
+                                  onOpenRaw(view.rawId, {
+                                    rawId: view.rawId,
+                                    start: ref.start,
+                                    end: ref.end,
+                                    quote: ref.quote,
+                                    bodySha256: view.rawSha256,
+                                  })
+                                }
+                              >
+                                打开原句 [{ref.start}, {ref.end})
+                              </button>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+                  {!!pdfEvidence.length && (
+                    <details>
+                      <summary>PDF 原页依据（{pdfEvidence.length} 项）</summary>
+                      <ul>
+                        {pdfEvidence.map((ref) => (
+                          <li key={ref.unitId}>
+                            <b>
+                              {ref.kind === 'image' ? '页图 AI 解读' : '原文字层'} · 第 {ref.page} 页
+                            </b>
+                            <blockquote>{ref.text}</blockquote>
                             <a
                               className="text-button"
-                              href={mediaEvidenceHref(ref.rawId, ref.media)}
+                              href={pdfOriginalPageUrl(view.rawId, ref.page)}
                               target="_blank"
                               rel="noreferrer"
                             >
-                              打开来源图片 {ref.media.imageIndex} 的解析引用 [{ref.start}, {ref.end})
+                              打开原 PDF 第 {ref.page} 页
                             </a>
-                          ) : (
-                            <button
-                              className="text-button"
-                              disabled={navigationDisabled || !view.rawSha256}
-                              onClick={() =>
-                                view.rawSha256 &&
-                                onOpenRaw(view.rawId, {
-                                  rawId: view.rawId,
-                                  start: ref.start,
-                                  end: ref.end,
-                                  quote: ref.quote,
-                                  bodySha256: view.rawSha256,
-                                })
-                              }
-                            >
-                              打开原句 [{ref.start}, {ref.end})
-                            </button>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  </details>
-                )}
-                {!!pdfEvidence.length && (
-                  <details>
-                    <summary>PDF 原页依据（{pdfEvidence.length} 项）</summary>
-                    <ul>
-                      {pdfEvidence.map((ref) => (
-                        <li key={ref.unitId}>
-                          <b>
-                            {ref.kind === 'image' ? '页图 AI 解读' : '原文字层'} · 第 {ref.page} 页
-                          </b>
-                          <blockquote>{ref.text}</blockquote>
-                          <a
-                            className="text-button"
-                            href={pdfOriginalPageUrl(view.rawId, ref.page)}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            打开原 PDF 第 {ref.page} 页
-                          </a>
-                        </li>
-                      ))}
-                    </ul>
-                  </details>
-                )}
-              </details>
-            </article>
-          );
-        })}
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+                </details>
+              </Card>
+            );
+          })}
+        </Presence>
       </section>
       <details className="panel draft-card-body">
         <summary>整理依据与生成记录</summary>

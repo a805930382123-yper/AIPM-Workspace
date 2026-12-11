@@ -917,3 +917,22 @@
   background: var(--line);
   color: var(--muted);
 }
+
+.draft-page .panel,
+.workflow-page .panel,
+.work-page .work-section {
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-surface);
+}
+.work-list-row:focus-visible,
+.work-list-row:hover {
+  background: var(--surface-subtle);
+}
+.work-page .work-list-row {
+  border-radius: var(--radius-card);
+}
+
+.work-page .work-list-row[aria-current='true'] {
+  background: var(--accent-soft);
+  box-shadow: var(--shadow-surface);
+}

@@ -590,3 +590,21 @@
 .raw-image-markdown pre {
   white-space: pre-wrap;
 }
+
+.raw-page .panel {
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-surface);
+}
+.raw-list-item.selected,
+button.raw-list-item {
+  position: relative;
+  isolation: isolate;
+}
+.raw-list-item .sliding-indicator {
+  background: var(--accent-soft);
+  z-index: -1;
+}
+.modal-scrim :is(.import-dialog, .delete-dialog) {
+  border-radius: var(--radius-dialog);
+  box-shadow: var(--shadow-elevated);
+}

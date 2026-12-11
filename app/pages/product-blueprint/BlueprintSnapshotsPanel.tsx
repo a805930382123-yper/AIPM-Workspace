@@ -1,3 +1,4 @@
+import { SmoothCollapse } from '../../motion';
 import { useEffect, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { getBlueprintSnapshot, listBlueprintSnapshots, saveBlueprintSnapshot } from '../../api/blueprint-snapshots';
@@ -149,23 +150,25 @@ export function BlueprintSnapshotsPanel({
         <p>还没有阶段评审快照。</p>
       ) : null}
       {loading && <p role="status">正在读取历史快照…</p>}
-      {selected && (
-        <article className="pb-card" aria-label="阶段评审快照">
-          <p>{snapshotLabel(selected)}</p>
-          {selected.available ? (
-            <>
-              <h3>评审意见</h3>
-              <p style={{ whiteSpace: 'pre-wrap' }}>{selected.review}</p>
-              <h3>当时的构想</h3>
-              <ReactMarkdown skipHtml disallowedElements={['a', 'img']} unwrapDisallowed>
-                {selected.markdown}
-              </ReactMarkdown>
-            </>
-          ) : (
-            <p>历史来源已不可用，本次评审内容已隐藏。</p>
-          )}
-        </article>
-      )}
+      <SmoothCollapse open={!!selected}>
+        {selected && (
+          <article className="pb-card" aria-label="阶段评审快照">
+            <p>{snapshotLabel(selected)}</p>
+            {selected.available ? (
+              <>
+                <h3>评审意见</h3>
+                <p style={{ whiteSpace: 'pre-wrap' }}>{selected.review}</p>
+                <h3>当时的构想</h3>
+                <ReactMarkdown skipHtml disallowedElements={['a', 'img']} unwrapDisallowed>
+                  {selected.markdown}
+                </ReactMarkdown>
+              </>
+            ) : (
+              <p>历史来源已不可用，本次评审内容已隐藏。</p>
+            )}
+          </article>
+        )}
+      </SmoothCollapse>
     </section>
   );
 }

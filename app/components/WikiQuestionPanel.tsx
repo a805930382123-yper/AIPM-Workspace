@@ -1,3 +1,4 @@
+import { BlurSwap, isMotionDisabled, SmoothCollapse } from '../motion';
 import { inspectSource } from './InspectorDrawer';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import {
@@ -56,6 +57,7 @@ export function WikiQuestionPanel({
     [notice, setNotice] = useState(''),
     [preview, setPreview] = useState<QuestionPreview | null>(null),
     [saveKey, setSaveKey] = useState('');
+  const [expandedCitation, setExpandedCitation] = useState('');
   const [openTrace, setOpenTrace] = useState('');
   const [askedId, setAskedId] = useState('');
   const [incoming, setIncoming] = useState<string[]>([]);
@@ -272,7 +274,18 @@ export function WikiQuestionPanel({
         {ids.map((id) => {
           const index = answer.citations.findIndex((c) => c.id === id);
           return index >= 0 ? (
-            <a key={id} href={'#answer-citation-' + index} aria-label={'查看引用依据 ' + (index + 1)}>
+            <a
+              key={id}
+              onClick={(event) => {
+                event.preventDefault();
+                setExpandedCitation(answer.id + '/' + id);
+                const target = document.getElementById('answer-citation-' + index);
+                target?.scrollIntoView({ behavior: isMotionDisabled() ? 'auto' : 'smooth', block: 'nearest' });
+                target?.focus({ preventScroll: true });
+              }}
+              href={'#answer-citation-' + index}
+              aria-label={'查看引用依据 ' + (index + 1)}
+            >
               [{index + 1}]
             </a>
           ) : null;
@@ -339,7 +352,9 @@ export function WikiQuestionPanel({
                   ✓
                 </span>
               )}
-              <strong>{status}</strong>
+              <BlurSwap swapKey={status}>
+                <strong>{status}</strong>
+              </BlurSwap>
               {!busy && trace && <span className="answer-status-badge">模型调用 {trace.attempts} 次</span>}
               {completed && trace && (
                 <span className="answer-status-badge">
@@ -373,37 +388,39 @@ export function WikiQuestionPanel({
             )}
           </div>
         )}
-        {!busy && trace && traceOpen && (
-          <div id="answer-reading-trace" className="answer-reading-trace">
-            <p>
-              实引 Wiki {trace.usedWikiIds.length} 页 · 实引 Raw {trace.usedRawIds.length} 份
-            </p>
-            {trace.readWiki.length > 0 && (
-              <div>
-                <h4>已读 Wiki</h4>
-                <ul>
-                  {trace.readWiki.map((p) => (
-                    <li key={p.id}>
-                      {p.title} · v{p.revision}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {trace.readRaw.length > 0 && (
-              <div>
-                <h4>已读 Raw 原文</h4>
-                <ul>
-                  {trace.readRaw.map((r) => (
-                    <li key={r.rawId}>
-                      {r.title} · 原文片段[{r.start}, {r.end})，{r.quote.length}字符；必要性：{r.reason}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </div>
-        )}
+        <SmoothCollapse open={!busy && traceOpen}>
+          {trace && (
+            <div id="answer-reading-trace" className="answer-reading-trace">
+              <p>
+                实引 Wiki {trace.usedWikiIds.length} 页 · 实引 Raw {trace.usedRawIds.length} 份
+              </p>
+              {trace.readWiki.length > 0 && (
+                <div>
+                  <h4>已读 Wiki</h4>
+                  <ul>
+                    {trace.readWiki.map((p) => (
+                      <li key={p.id}>
+                        {p.title} · v{p.revision}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {trace.readRaw.length > 0 && (
+                <div>
+                  <h4>已读 Raw 原文</h4>
+                  <ul>
+                    {trace.readRaw.map((r) => (
+                      <li key={r.rawId}>
+                        {r.title} · 原文片段[{r.start}, {r.end})，{r.quote.length}字符；必要性：{r.reason}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+        </SmoothCollapse>
         {attempt?.status === 'failed' && question.trim() === attempt.question && (
           <div>
             <button
@@ -435,7 +452,7 @@ export function WikiQuestionPanel({
           </section>
         )}
         {answer && (
-          <>
+          <BlurSwap block swapKey={answer.id}>
             <section className="answer-result" aria-label="回答">
               <header className="answer-toolbar">
                 <h3>
@@ -574,7 +591,25 @@ export function WikiQuestionPanel({
                           </button>
                         )}
                       </div>
-                      {c.quote && <blockquote>{c.quote}</blockquote>}
+                      {c.quote && (
+                        <>
+                          <button
+                            type="button"
+                            className="text-button"
+                            aria-expanded={expandedCitation === answer.id + '/' + c.id}
+                            onClick={() =>
+                              setExpandedCitation(
+                                expandedCitation === answer.id + '/' + c.id ? '' : answer.id + '/' + c.id,
+                              )
+                            }
+                          >
+                            逐字引文
+                          </button>
+                          <SmoothCollapse open={expandedCitation === answer.id + '/' + c.id}>
+                            <blockquote>{c.quote}</blockquote>
+                          </SmoothCollapse>
+                        </>
+                      )}
                       {c.kind === 'wiki' && c.freshness && c.reviewRevision !== undefined && onReviewed && (
                         <WikiReviewActions
                           id={c.recordId}
@@ -596,7 +631,7 @@ export function WikiQuestionPanel({
                 引用身份、版本和原句对应关系经程序核对；回答是否被原文语义支持，仍需你核验。
               </p>
             </section>
-          </>
+          </BlurSwap>
         )}
         {preview && answer && (
           <section className="answer-save-preview" aria-label="问答保存预览">

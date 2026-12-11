@@ -3,7 +3,7 @@
 <!-- ENG03 inserted:start -->
 ## 当前状态摘要
 
-- **UX01–UX02 整体 PASS（2026-12-11）**：暖石壳层、首页/周计划/自动化动效通过，37/37、1,331/1,331、双视口 Edge 达标，启动 UX03。[UX01](reports/UX01-20261210-review.md)·[UX02](reports/UX02-20261210-review.md)
+- **UX01–UX03 收官 PASS（2026-12-11）**：全站暖石与动效通过，1,336/1,336、三离线 eval、双视口 Edge 达标。[UX01](reports/UX01-20261210-review.md)·[UX02](reports/UX02-20261210-review.md)·[UX03](reports/UX03-20261210-review.md)
 
 - **会议纪要阅读重构整体 PASS**（产品 `bc74721`）：添加、替换、历史抽屉、双尺寸 Edge 与定向 65/65 通过。软删后旧下载返回 404，Raw 独立保留，彻底清空移除原件；删除与清空回归 21/21，全量 1,298/1,298。[重构验收](reports/MEETING-REFACTOR-review.md) · [上一轮多分场验收](reports/MEETING-MULTI-3-review.md)。
 

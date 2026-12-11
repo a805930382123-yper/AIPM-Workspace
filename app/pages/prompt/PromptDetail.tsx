@@ -1,3 +1,5 @@
+import { useEffect, useRef, useState } from 'react';
+import { BlurSwap, useToast } from '../../motion';
 import { renderTemplate } from '../../../services/prompt/variables';
 import type { RefObject } from 'react';
 import type { Prompt, PromptCategory, PromptVersion, PromptWikiLink } from '../../api';
@@ -52,6 +54,21 @@ export function PromptDetail({
   onOpenVersion: (version: number) => void;
   onOpenWiki: (id: string) => void;
 }) {
+  const toast = useToast();
+  const reported = useRef<CopyState | null>(null);
+  const [expiredCopy, setExpiredCopy] = useState<CopyState | null>(null);
+  const copied = copy.status === 'done' && copy !== expiredCopy;
+  useEffect(() => {
+    if (copy.status === 'done' && reported.current !== copy) {
+      reported.current = copy;
+      toast({ message: copy.message, tone: 'success' });
+    }
+  }, [copy, toast]);
+  useEffect(() => {
+    if (copy.status !== 'done') return;
+    const timer = setTimeout(() => setExpiredCopy(copy), 2000);
+    return () => clearTimeout(timer);
+  }, [copy]);
   return (
     <article className="prompt-detail">
       <div className="prompt-detail-actions">
@@ -143,7 +160,9 @@ export function PromptDetail({
             </button>
           )}
           <button className="primary-button" onClick={onCopy} disabled={busy || finalBody === undefined}>
-            复制最终正文
+            <BlurSwap swapKey={String(copied)}>
+              <span className={copied ? 'prompt-copy-ok' : undefined}>{copied ? '✓ 已复制' : '复制最终正文'}</span>
+            </BlurSwap>
           </button>
         </div>
         {finalBody !== undefined && (
@@ -160,11 +179,6 @@ export function PromptDetail({
               {finalBody}
             </pre>
           </>
-        )}
-        {copy.status === 'done' && (
-          <p className="prompt-copy-ok" role="status">
-            {copy.message}
-          </p>
         )}
         {copy.status === 'failed' && (
           <div className="prompt-copy-failed" role="alert">
