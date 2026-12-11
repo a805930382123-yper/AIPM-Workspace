@@ -1,3 +1,4 @@
+import { AnimatedNumber } from '../motion';
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../components/Icon';
 import { NewsHome } from './NewsHome';
@@ -813,7 +814,9 @@ export function HomePage({
                   disabled={!card.action}
                 >
                   <span className="stat-label">{card.label}</span>
-                  <strong>{card.value}</strong>
+                  <strong>
+                    <AnimatedNumber value={card.value} />
+                  </strong>
                 </button>
               ))}
             </div>

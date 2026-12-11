@@ -1,3 +1,4 @@
+import { BlurSwap, SmoothCollapse } from '../../motion';
 import type { ReactNode } from 'react';
 import type { AutomationStatus } from '../../api';
 import { automationTime } from '../../api';
@@ -39,7 +40,9 @@ export function AutomationSummaryBar({
             <h2 id="automation-status">调度状态</h2>
             {status && (
               <span className="automation-banner-state">
-                {status.paused ? '全局暂停' : '任务可触发'} · {status.scheduler.healthy ? '调度器正常' : '调度器异常'}
+                <BlurSwap swapKey={String(status.paused) + String(status.scheduler.healthy)}>
+                  {status.paused ? '全局暂停' : '任务可触发'} · {status.scheduler.healthy ? '调度器正常' : '调度器异常'}
+                </BlurSwap>
               </span>
             )}
           </div>
@@ -86,7 +89,7 @@ export function AutomationSummaryBar({
           </div>
         )}
       </div>
-      {pauseConfirmation !== null && (
+      <SmoothCollapse open={pauseConfirmation !== null}>
         <div className="automation-confirm" role="group" aria-label="确认更改全局暂停设置">
           <p>
             {pauseConfirmation
@@ -102,7 +105,7 @@ export function AutomationSummaryBar({
             </button>
           </div>
         </div>
-      )}
+      </SmoothCollapse>
       {pauseError}
       {status && (
         <details className="automation-process-info">

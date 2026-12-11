@@ -1,3 +1,6 @@
+import { isMotionDisabled, useToast } from '../../motion';
+import { Fragment } from 'react';
+import { AnimatePresence, m } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
 import type { CandidateList, CandidateView, ConfirmCandidates, PipelineSettings } from '../../api';
 import { changeCandidateDisposition, confirmCandidates, retryCandidate, supplementCandidate } from '../../api';
@@ -66,6 +69,7 @@ export function NewsInboxPanel({
   onOpenWiki,
   onOpenRun,
 }: NewsInboxPanelProps) {
+  const toast = useToast();
   const [selected, setSelected] = useState<string[]>([]);
   const [confirmation, setConfirmation] = useState<{ request: ConfirmCandidates; items: CandidateView[] }>();
   const [pending, setPending] = useState(false);
@@ -80,13 +84,14 @@ export function NewsInboxPanel({
     inboxHeading.current?.scrollIntoView?.();
   }, [focusTick]);
 
-  const write = async (operation: (writeToken: string) => Promise<void>) => {
+  const write = async (operation: (writeToken: string) => Promise<void>, message = '候选已更新') => {
     if (!token || pending) return;
     setPending(true);
     setWriteError('');
     setAccepted(false);
     try {
       await operation(token);
+      toast({ message, tone: 'success' });
     } catch (error) {
       setWriteError(describeError(error));
     } finally {
@@ -136,6 +141,18 @@ export function NewsInboxPanel({
       selected.includes(row.id) && canConfirmCandidate(row) && (expandedLow || candidateScore(row)?.relevance !== 0),
   );
 
+  const animated = !isMotionDisabled() && items.length <= 50;
+  const Presence = animated ? AnimatePresence : Fragment;
+  const Row = animated ? m.article : 'article';
+  const motionProps = animated
+    ? {
+        layout: 'position' as const,
+        initial: { opacity: 0 },
+        animate: { opacity: 1 },
+        exit: { opacity: 0 },
+        transition: { duration: 0.16 },
+      }
+    : {};
   const renderCandidate = (row: CandidateView) => {
     const score = candidateScore(row);
     const phase = row.execution?.phase;
@@ -160,7 +177,7 @@ export function NewsInboxPanel({
           : 'ok';
 
     return (
-      <article className="news-candidate" key={row.id} aria-label={row.item.title}>
+      <Row {...motionProps} className="news-candidate" key={row.id} aria-label={row.item.title}>
         <div className="automation-heading">
           <div>
             <h3>{row.item.title}</h3>
@@ -250,7 +267,10 @@ export function NewsInboxPanel({
                   className="text-button"
                   disabled={pending || !token}
                   onClick={() =>
-                    void write((value) => changeCandidateDisposition(row.id, 'ignore', value).then(() => undefined))
+                    void write(
+                      (value) => changeCandidateDisposition(row.id, 'ignore', value).then(() => undefined),
+                      '已忽略 1 条候选',
+                    )
                   }
                 >
                   忽略
@@ -335,7 +355,7 @@ export function NewsInboxPanel({
             </button>
           )}
         </div>
-      </article>
+      </Row>
     );
   };
 
@@ -476,7 +496,7 @@ export function NewsInboxPanel({
         </p>
       )}
       {candidates && !items.length && <p>此日期暂无符合条件的资讯候选。</p>}
-      {visible.map(renderCandidate)}
+      <Presence>{visible.map(renderCandidate)}</Presence>
       {low.length > 0 && (
         <details
           className="candidate-low"
@@ -484,7 +504,7 @@ export function NewsInboxPanel({
           onToggle={(event) => setExpandedLow(event.currentTarget.open)}
         >
           <summary>低相关性（{low.length} 条）</summary>
-          {low.map(renderCandidate)}
+          <Presence>{low.map(renderCandidate)}</Presence>
         </details>
       )}
       {confirmation && (
@@ -503,7 +523,7 @@ export function NewsInboxPanel({
               setConfirmation(undefined);
               setSelected([]);
               setAccepted(true);
-            })
+            }, `已提交 ${confirmation.items.length} 条候选`)
           }
         />
       )}

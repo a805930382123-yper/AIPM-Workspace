@@ -1,3 +1,4 @@
+import { SlidingIndicator } from '../../motion';
 import type { CandidateList, PipelineSettings, ReminderView } from '../../api';
 import { NewsInboxPanel } from './NewsInboxPanel';
 import { WorkRemindersPanel } from './WorkRemindersPanel';
@@ -151,7 +152,8 @@ export function InboxTab({
           tabIndex={activeSection === 'candidates' ? 0 : -1}
           onClick={() => onSectionChange('candidates')}
         >
-          资讯候选
+          {activeSection === 'candidates' && <SlidingIndicator layoutId="automation-subtabs" />}
+          <span className="tab-label">资讯候选</span>
           <span className="automation-subtab-badge">待确认 {pendingCandidates}</span>
         </button>
         <button
@@ -163,7 +165,8 @@ export function InboxTab({
           tabIndex={activeSection === 'reminders' ? 0 : -1}
           onClick={() => onSectionChange('reminders')}
         >
-          事项提醒
+          {activeSection === 'reminders' && <SlidingIndicator layoutId="automation-subtabs" />}
+          <span className="tab-label">事项提醒</span>
           <span className="automation-subtab-badge">未读 {unreadReminders}</span>
         </button>
       </div>

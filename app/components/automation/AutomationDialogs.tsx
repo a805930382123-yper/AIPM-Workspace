@@ -1,3 +1,4 @@
+import { MotionDialog } from '../../motion';
 import type { FormEvent, ReactNode } from 'react';
 import type {
   AutomationPlan,
@@ -45,36 +46,32 @@ export function AutomationModal({
 }: AutomationModalProps) {
   const dialog = useDialogFocus<HTMLElement>();
   return (
-    <div
-      className={['modal-scrim', 'automation-modal', modalClassName].filter(Boolean).join(' ')}
-      role="presentation"
-      onMouseDown={(event) => {
+    <MotionDialog
+      scrimClassName={['modal-scrim', 'automation-modal', modalClassName].filter(Boolean).join(' ')}
+      onScrimMouseDown={(event) => {
         if (event.target === event.currentTarget && !pending) onClose();
       }}
+      ref={dialog}
+      tabIndex={-1}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      className={['panel', 'automation-dialog', dialogClassName].filter(Boolean).join(' ')}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && !pending) onClose();
+      }}
     >
-      <section
-        ref={dialog}
-        tabIndex={-1}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        className={['panel', 'automation-dialog', dialogClassName].filter(Boolean).join(' ')}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape' && !pending) onClose();
-        }}
-      >
-        <header className="automation-modal-header">
-          <div>
-            <h2 id={titleId}>{title}</h2>
-            {subtitle && <p className="automation-modal-subtitle">{subtitle}</p>}
-          </div>
-          <button type="button" className="icon-button" aria-label="关闭" disabled={pending} onClick={onClose}>
-            ×
-          </button>
-        </header>
-        {children}
-      </section>
-    </div>
+      <header className="automation-modal-header">
+        <div>
+          <h2 id={titleId}>{title}</h2>
+          {subtitle && <p className="automation-modal-subtitle">{subtitle}</p>}
+        </div>
+        <button type="button" className="icon-button" aria-label="关闭" disabled={pending} onClick={onClose}>
+          ×
+        </button>
+      </header>
+      {children}
+    </MotionDialog>
   );
 }
 

@@ -1,3 +1,4 @@
+import { SlidingIndicator, AnimatedNumber } from '../motion';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { AutomationRun, AutomationRunStatus, AutomationSchedule, CandidateFilter } from '../api';
@@ -463,7 +464,8 @@ export function AutomationPage({
           tabIndex={tab === 'workflows' ? 0 : -1}
           onClick={() => selectTab('workflows')}
         >
-          流程与计划
+          {tab === 'workflows' && <SlidingIndicator layoutId="automation-main-tabs" />}
+          <span className="tab-label">流程与计划</span>
         </button>
         <button
           type="button"
@@ -474,8 +476,13 @@ export function AutomationPage({
           tabIndex={tab === 'inbox' ? 0 : -1}
           onClick={() => selectTab('inbox')}
         >
-          待处理收件箱
-          {pendingTotal > 0 && <span className="automation-tab-badge">{pendingTotal}</span>}
+          {tab === 'inbox' && <SlidingIndicator layoutId="automation-main-tabs" />}
+          <span className="tab-label">待处理收件箱</span>
+          {pendingTotal > 0 && (
+            <span className="automation-tab-badge">
+              <AnimatedNumber value={pendingTotal} />
+            </span>
+          )}
         </button>
         <button
           type="button"
@@ -486,7 +493,8 @@ export function AutomationPage({
           tabIndex={tab === 'runs' ? 0 : -1}
           onClick={() => selectTab('runs')}
         >
-          运行记录
+          {tab === 'runs' && <SlidingIndicator layoutId="automation-main-tabs" />}
+          <span className="tab-label">运行记录</span>
         </button>
       </div>
 

@@ -1,3 +1,4 @@
+import { SlidingIndicator } from '../motion';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import {
@@ -102,7 +103,8 @@ export function PeriodReview({
           tabIndex={tab === 'realtime' ? 0 : -1}
           onClick={() => selectTab('realtime')}
         >
-          实时周期查询
+          {tab === 'realtime' && <SlidingIndicator layoutId="period-review-tab-pill" />}
+          <span className="tab-label">实时周期查询</span>
         </button>
         <button
           type="button"
@@ -114,7 +116,8 @@ export function PeriodReview({
           ref={weeklyTab}
           onClick={() => selectTab('weekly')}
         >
-          自动周报草稿
+          {tab === 'weekly' && <SlidingIndicator layoutId="period-review-tab-pill" />}
+          <span className="tab-label">自动周报草稿</span>
         </button>
       </div>
       <div

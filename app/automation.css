@@ -419,9 +419,8 @@
   color: var(--ink);
 }
 .automation-page .automation-tabs [role='tab'][aria-selected='true'] {
-  background: var(--surface);
+  background: transparent;
   color: var(--accent);
-  box-shadow: 0 1px 3px rgb(23 32 51 / 10%);
 }
 .automation-page .automation-tab-badge {
   display: inline-flex;
@@ -699,7 +698,7 @@
   color: var(--ink);
 }
 .automation-page .automation-subtabs [role='tab'][aria-selected='true'] {
-  background: var(--accent-soft);
+  background: transparent;
   color: var(--accent);
 }
 .automation-page .automation-subtab-badge {
@@ -875,8 +874,27 @@
 .automation-page .automation-reminder-list > li[data-tone='muted'] {
   border-inline-start-color: var(--line);
 }
-.automation-page .automation-reminder-list > li:is([data-status='acknowledged'], [data-status='snoozed']) {
+.automation-page .automation-reminder-list > li[data-status='acknowledged'] {
+  padding-block: 4px;
+  gap: 4px 10px;
+  align-items: center;
+
   opacity: 0.78;
+}
+.automation-page .automation-reminder-list > li[data-status='acknowledged'] h3 {
+  margin-top: 2px;
+}
+.automation-page .automation-reminder-list > li[data-status='acknowledged'] p {
+  margin-top: 0;
+  font-size: 0.875rem;
+}
+.automation-page .automation-snoozed summary {
+  cursor: pointer;
+  color: var(--muted);
+  padding-block: 8px;
+}
+.automation-page .automation-snoozed li {
+  flex-wrap: wrap;
 }
 .automation-page .automation-empty-inline {
   display: flex;
@@ -1216,5 +1234,41 @@
   }
   .automation-page .automation-usage-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.automation-tabs button,
+[id^='automation-subtab-'] {
+  position: relative;
+  isolation: isolate;
+}
+.automation-tabs .sliding-indicator,
+[id^='automation-subtab-'] .sliding-indicator {
+  z-index: -1;
+  background: var(--accent-soft);
+}
+.automation-drawer-backdrop {
+  backdrop-filter: blur(4px);
+}
+.automation-workflow-card,
+.automation-subtask {
+  box-shadow: var(--shadow-surface);
+  border-radius: var(--radius-control);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .automation-runs-list li,
+  .automation-filter-chip,
+  [aria-labelledby='news-candidates'] button,
+  .automation-flow-step {
+    transition:
+      background-color 0.18s,
+      color 0.18s,
+      transform 0.18s;
+  }
+  button.automation-flow-step:hover {
+    transform: translateY(-2px);
+  }
+  .automation-stepper,
+  .automation-artifact details[open] > :not(summary) {
+    animation: workspace-route-enter 0.18s ease-out;
   }
 }

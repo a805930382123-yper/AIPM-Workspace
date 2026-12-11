@@ -1,3 +1,4 @@
+import { AnimatedNumber, ProgressRing, BlurSwap, useToast } from '../../motion';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, dateText } from '../../api/client';
 import {
@@ -13,6 +14,7 @@ import type {
   WeeklyPlanView,
   WeeklyTaskView,
 } from '../../../services/weekly-plans/types';
+import { weeksBetween } from '../../../services/weekly-plans/week';
 import { updateRouteQuery } from '../../router/routes';
 import { TaskEditor } from './TaskEditor';
 import { TaskResolution } from './TaskResolution';
@@ -28,6 +30,7 @@ export function WeeklyPlanPanel({
   onDirtyChange: (dirty: boolean) => void;
   onBusyChange: (busy: boolean) => void;
 }) {
+  const toast = useToast();
   const [view, setView] = useState<WeeklyPlanView | null>(null);
   const [sources, setSources] = useState<WeeklyPlanSources | null>(null);
   const [weekInput, setWeekInput] = useState(() => new URLSearchParams(window.location.search).get('week') ?? '');
@@ -177,6 +180,12 @@ export function WeeklyPlanPanel({
         setEditor(null);
         setEditorDirty(false);
       }
+      let message = '周计划已更新';
+      if (command.type === 'carry_task') {
+        const nextWeek = weeksBetween(result.view.currentWeek, command.targetWeek) === 2;
+        message = nextWeek ? '已顺延至下周' : `已顺延至 ${command.targetWeek}`;
+      }
+      toast({ message, tone: 'success' });
       setNotice(result.replayed ? '已确认上次操作成功，未重复创建。' : '已保存周计划。');
       return true;
     } catch (cause) {
@@ -324,13 +333,23 @@ export function WeeklyPlanPanel({
               </fieldset>
             </form>
             <p className="weekly-summary">
-              已完成 {view.summary.done} / {view.summary.total} 项 · 计划投入 {view.summary.plannedDays} 天 /{' '}
-              {view.summary.availableDays === null ? '容量待设置' : `可用 ${view.summary.availableDays} 天`}
-              {view.summary.overloaded === true
-                ? ' · 本周超载'
-                : view.summary.overloaded === false
-                  ? ' · 本周未超载'
-                  : ''}
+              <ProgressRing done={view.summary.done} total={view.summary.total} />
+              已完成 <AnimatedNumber value={view.summary.done} /> / <AnimatedNumber value={view.summary.total} /> 项 ·
+              计划投入 <AnimatedNumber value={view.summary.plannedDays} /> 天 /{' '}
+              {view.summary.availableDays === null ? (
+                '容量待设置'
+              ) : (
+                <>
+                  可用 <AnimatedNumber value={view.summary.availableDays} /> 天
+                </>
+              )}
+              <BlurSwap swapKey={String(view.summary.overloaded)}>
+                {view.summary.overloaded === true
+                  ? ' · 本周超载'
+                  : view.summary.overloaded === false
+                    ? ' · 本周未超载'
+                    : ''}
+              </BlurSwap>
             </p>
           </section>
           <section className="pb-panel" aria-label="容量与里程碑提示">
@@ -376,11 +395,8 @@ export function WeeklyPlanPanel({
                 新建任务
               </button>
             </div>
-            {!view.tasks.length ? (
-              <p>这一周还没有任务。可以先安排一项，无需先创建产品构想。</p>
-            ) : (
-              <TaskList tasks={view.tasks} busy={busy} onAction={openTask} />
-            )}
+            {!view.tasks.length && <p>这一周还没有任务。可以先安排一项，无需先创建产品构想。</p>}
+            <TaskList tasks={view.tasks} busy={busy} onAction={openTask} />
           </section>
           {editor &&
             (editor.action === 'new' || editor.action === 'edit' ? (
@@ -408,13 +424,13 @@ export function WeeklyPlanPanel({
               />
             ))}
           <section className="pb-panel" aria-label="往周未完成任务">
-            <h2>往周未完成（{view.overdueTasks.length}）</h2>
+            <h2>
+              往周未完成（
+              <AnimatedNumber value={view.overdueTasks.length} />）
+            </h2>
             <p>汇总 {view.currentWeek} 之前的待开始与进行中任务。仅查看不会顺延或关闭任务。</p>
-            {view.overdueTasks.length ? (
-              <TaskList tasks={view.overdueTasks} busy={busy} onAction={openTask} />
-            ) : (
-              <p>没有往周未完成任务。</p>
-            )}
+            {!view.overdueTasks.length && <p>没有往周未完成任务。</p>}
+            <TaskList tasks={view.overdueTasks} busy={busy} onAction={openTask} />
           </section>
           <section className="pb-panel" aria-label="离开本周的历史">
             <h2>离开本周的历史</h2>

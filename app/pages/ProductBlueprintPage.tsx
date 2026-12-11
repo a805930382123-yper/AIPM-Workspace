@@ -1,3 +1,4 @@
+import { SlidingIndicator } from '../motion';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BlueprintWorkspace } from './product-blueprint/BlueprintWorkspace';
 import { WeeklyPlanPanel } from './weekly-plan/WeeklyPlanPanel';
@@ -64,10 +65,12 @@ export function ProductBlueprintPage({
     <>
       <nav className="weekly-top-tabs" aria-label="产品构想与周计划">
         <button type="button" aria-pressed={tab === 'blueprint'} onClick={() => changeTab('blueprint')}>
-          产品构想
+          {tab === 'blueprint' && <SlidingIndicator layoutId="blueprint-top-tabs-pill" />}
+          <span className="tab-label">产品构想</span>
         </button>
         <button type="button" aria-pressed={tab === 'weekly'} onClick={() => changeTab('weekly')}>
-          周计划
+          {tab === 'weekly' && <SlidingIndicator layoutId="blueprint-top-tabs-pill" />}
+          <span className="tab-label">周计划</span>
         </button>
         {tab === 'weekly' && onOpenWeeklyReview && (
           <button type="button" onClick={() => onOpenWeeklyReview(currentWeek())}>

@@ -15,7 +15,7 @@
 }
 .weekly-top-tabs button[aria-pressed='true'] {
   color: #4930d5;
-  background: #f0edff;
+  background: transparent;
   border-color: #ad9fff;
 }
 .weekly-page {
@@ -258,5 +258,59 @@
   .weekly-task-heading h3 {
     flex: 1;
     min-width: 0;
+  }
+}
+.weekly-progress-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+.weekly-progress-ring {
+  flex: none;
+  vertical-align: middle;
+  margin-inline-end: 0.4rem;
+}
+.weekly-progress-ring circle {
+  transition: stroke 0.18s;
+}
+.weekly-history {
+  background: var(--surface-subtle);
+  border-radius: var(--radius-control);
+  padding: 0.55rem 0.75rem;
+}
+.weekly-top-tabs button {
+  position: relative;
+  isolation: isolate;
+}
+.weekly-top-tabs .sliding-indicator {
+  background: var(--accent-soft);
+  z-index: -1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .weekly-history[open] > :not(summary) {
+    animation: workspace-route-enter 0.18s ease-out;
+  }
+}
+.weekly-home-card {
+  background: var(--surface);
+  border-color: var(--line);
+  box-shadow: var(--shadow-surface);
+}
+.weekly-progress-heading h2 {
+  margin: 0;
+}
+@supports (interpolate-size: allow-keywords) {
+  @media (prefers-reduced-motion: no-preference) {
+    .weekly-history::details-content {
+      interpolate-size: allow-keywords;
+      height: 0;
+      overflow: clip;
+      transition:
+        height 0.18s ease-out,
+        content-visibility 0.18s allow-discrete;
+    }
+    .weekly-history[open]::details-content {
+      height: auto;
+    }
   }
 }

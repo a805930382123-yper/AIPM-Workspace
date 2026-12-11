@@ -1,3 +1,4 @@
+import { AnimatedNumber, ProgressRing } from '../../motion';
 import { useEffect, useState } from 'react';
 import { getCurrentWeeklyPlan } from '../../api/weekly-plans';
 import type { WeeklyPlanView } from '../../../services/weekly-plans/types';
@@ -23,7 +24,10 @@ export function WeeklyPlanHomeCard({ onOpenWeeklyPlan }: { onOpenWeeklyPlan: (we
   return (
     <section className="weekly-home-card" aria-labelledby="weekly-home-title">
       <div>
-        <h2 id="weekly-home-title">本周计划</h2>
+        <div className="weekly-progress-heading">
+          {view && <ProgressRing done={view.summary.done} total={view.summary.total} />}
+          <h2 id="weekly-home-title">本周计划</h2>
+        </div>
         {error ? (
           <div role="alert">
             <p>{error}</p>
@@ -44,8 +48,16 @@ export function WeeklyPlanHomeCard({ onOpenWeeklyPlan }: { onOpenWeeklyPlan: (we
           <>
             <p className="weekly-home-goal">{view.goal || '还未设置本周目标'}</p>
             <p>
-              {view.weekKey} · 已完成 {view.summary.done} / {view.summary.total} 项 · 投入 {view.summary.plannedDays} 天
-              / {view.summary.availableDays === null ? '容量待设置' : `可用 ${view.summary.availableDays} 天`}
+              {view.weekKey} · 已完成 <AnimatedNumber value={view.summary.done} /> /{' '}
+              <AnimatedNumber value={view.summary.total} /> 项 · 投入{' '}
+              <AnimatedNumber value={view.summary.plannedDays} /> 天 /{' '}
+              {view.summary.availableDays === null ? (
+                '容量待设置'
+              ) : (
+                <>
+                  可用 <AnimatedNumber value={view.summary.availableDays} /> 天
+                </>
+              )}
             </p>
             <p>
               {view.summary.overloaded === true
@@ -53,7 +65,7 @@ export function WeeklyPlanHomeCard({ onOpenWeeklyPlan }: { onOpenWeeklyPlan: (we
                 : view.summary.overloaded === null
                   ? '容量未设置'
                   : '本周未超载'}{' '}
-              · 往周未完成 {view.overdueTasks.length} 项
+              · 往周未完成 <AnimatedNumber value={view.overdueTasks.length} /> 项
             </p>
           </>
         )}

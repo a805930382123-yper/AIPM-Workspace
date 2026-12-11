@@ -1,3 +1,4 @@
+import { BlurSwap } from '../../motion';
 import type { RefObject } from 'react';
 import type { AutomationList, AutomationRun, AutomationRunStatus, AutomationSchedule } from '../../api';
 import { automationTime } from '../../api';
@@ -155,22 +156,24 @@ export function RunsTab({
 
       {selectedRunId ? (
         <section className="panel automation-panel automation-run-detail-panel" aria-labelledby="automation-run-detail">
-          <RunDetailContent
-            detail={detail}
-            readError={detailError}
-            cancelError={cancelError}
-            pending={pending}
-            hasStatus={hasStatus}
-            detailHeading={detailHeading}
-            taskName={taskName}
-            onCancel={onCancelRun}
-            onClose={onCloseDetail}
-            onOpenRaw={onOpenRaw}
-            onOpenDraft={onOpenDraft}
-            onOpenLint={onOpenLint}
-            onOpenInspection={onOpenInspection}
-            onOpenWeeklyReview={onOpenWeeklyReview}
-          />
+          <BlurSwap block swapKey={selectedRunId}>
+            <RunDetailContent
+              detail={detail}
+              readError={detailError}
+              cancelError={cancelError}
+              pending={pending}
+              hasStatus={hasStatus}
+              detailHeading={detailHeading}
+              taskName={taskName}
+              onCancel={onCancelRun}
+              onClose={onCloseDetail}
+              onOpenRaw={onOpenRaw}
+              onOpenDraft={onOpenDraft}
+              onOpenLint={onOpenLint}
+              onOpenInspection={onOpenInspection}
+              onOpenWeeklyReview={onOpenWeeklyReview}
+            />
+          </BlurSwap>
         </section>
       ) : (
         <section className="panel automation-panel automation-run-placeholder" aria-label="运行详情占位">

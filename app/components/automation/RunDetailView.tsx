@@ -1,3 +1,4 @@
+import { MotionDrawer } from '../../motion';
 import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode, RefObject } from 'react';
 import type { AutomationRun, KnowledgeInspection, WikiLintSnapshot } from '../../api';
@@ -399,7 +400,8 @@ export function RunDetailDrawer({
         if (event.target === event.currentTarget && !pending) onClose();
       }}
     >
-      <aside
+      <MotionDrawer
+        as="aside"
         ref={drawerRef}
         tabIndex={-1}
         className="panel automation-drawer"
@@ -409,7 +411,7 @@ export function RunDetailDrawer({
         onKeyDown={onKeyDown}
       >
         {children}
-      </aside>
+      </MotionDrawer>
     </div>
   );
 }

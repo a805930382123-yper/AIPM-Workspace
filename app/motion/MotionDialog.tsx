@@ -6,10 +6,11 @@ type PanelProps = Omit<ComponentPropsWithRef<'section'>, 'onDrag' | 'onDragStart
 
 export function MotionDialog({
   onScrimMouseDown,
+  scrimClassName = 'modal-scrim',
   className = 'import-dialog',
   ...props
-}: PanelProps & { onScrimMouseDown?: MouseEventHandler<HTMLDivElement> }) {
-  const scrim = { className: 'modal-scrim', role: 'presentation', onMouseDown: onScrimMouseDown };
+}: PanelProps & { scrimClassName?: string; onScrimMouseDown?: MouseEventHandler<HTMLDivElement> }) {
+  const scrim = { className: scrimClassName, role: 'presentation', onMouseDown: onScrimMouseDown };
   if (isMotionDisabled())
     return (
       <div {...scrim}>
@@ -31,10 +32,15 @@ export function MotionDialog({
   );
 }
 
-export function MotionDrawer({ className = 'motion-drawer', ...props }: PanelProps) {
-  if (isMotionDisabled()) return <section className={className} role="dialog" {...props} />;
+export function MotionDrawer({
+  className = 'motion-drawer',
+  as: Tag = 'section',
+  ...props
+}: PanelProps & { as?: 'section' | 'aside' }) {
+  if (isMotionDisabled()) return <Tag className={className} role="dialog" {...props} />;
+  const Panel = Tag === 'aside' ? m.aside : m.section;
   return (
-    <m.section
+    <Panel
       className={className}
       role="dialog"
       initial={{ x: '100%' }}
