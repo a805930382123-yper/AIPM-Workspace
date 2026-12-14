@@ -1,3 +1,4 @@
+import { inspectSource } from '../../components/InspectorDrawer';
 import type { PromptVersion, PromptWikiLink } from '../../api';
 import { dateText, promptChangeSourceLabels, promptSourceLabels } from '../../api';
 import { PromptFeedback } from '../../components/PromptFeedback';
@@ -10,6 +11,7 @@ export function VersionDetail({
   linkById,
   onBack,
   onOpenWiki,
+  onFeedbackDirtyChange,
 }: {
   version: PromptVersion;
   categoryLabel: string;
@@ -17,6 +19,7 @@ export function VersionDetail({
   linkById: Map<string, PromptWikiLink>;
   onBack: () => void;
   onOpenWiki: (id: string) => void;
+  onFeedbackDirtyChange?: (dirty: boolean) => void;
 }) {
   const snapshot = version.snapshot;
   return (
@@ -85,7 +88,10 @@ export function VersionDetail({
                 {linkById.get(id)?.status === 'missing' || !wikiTitle(id) ? (
                   <span className="link-missing">关联已失效（当前版本也不存在这个 Wiki）</span>
                 ) : (
-                  <button className="text-button" onClick={() => onOpenWiki(id)}>
+                  <button
+                    className="text-button"
+                    onClick={() => inspectSource({ kind: 'wiki', id: id }) || onOpenWiki(id)}
+                  >
                     {wikiTitle(id)} ›
                   </button>
                 )}
@@ -105,6 +111,7 @@ export function VersionDetail({
         <pre className="prompt-body-view">{snapshot.body}</pre>
       </section>
       <PromptFeedback
+        onDirtyChange={onFeedbackDirtyChange}
         key={`${snapshot.id}-${snapshot.version}`}
         promptId={snapshot.id}
         promptName={snapshot.name}

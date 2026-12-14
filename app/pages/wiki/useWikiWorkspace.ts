@@ -1,3 +1,4 @@
+import { wikiQuestionResumeKey } from '../../api/wiki';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { AnswerCitation } from '../../../services/wiki/question-input';
 import type {
@@ -42,8 +43,12 @@ export function useWikiWorkspace({
   onOpenDraft?: (id: string) => void;
 }) {
   const modelDisabled = useLlmDisabled();
-  const [activeSubView, setActiveSubView] = useState<WikiSubView>(initialCheck?.view ?? 'overview');
-  const [hasOpenedAsk, setHasOpenedAsk] = useState(false);
+  const [activeSubView, setActiveSubView] = useState<WikiSubView>(
+    () =>
+      initialCheck?.view ??
+      (!initialOpenId && window.sessionStorage.getItem(wikiQuestionResumeKey) ? 'ask' : 'overview'),
+  );
+  const [hasOpenedAsk, setHasOpenedAsk] = useState(activeSubView === 'ask');
   const [hasOpenedInspection, setHasOpenedInspection] = useState(initialCheck?.view === 'active-check');
   const [initialInspectionId] = useState(initialCheck?.view === 'active-check' ? initialCheck.inspectionId : undefined);
   const initialCheckTab = useRef<HTMLButtonElement>(null);
@@ -212,6 +217,8 @@ export function useWikiWorkspace({
   }, []);
   useEffect(() => {
     if (!initialCheck) return;
+    setActiveSubView(initialCheck.view);
+    if (initialCheck.view === 'active-check') setHasOpenedInspection(true);
     initialCheckTab.current?.focus();
     if (initialCheck.view === 'lint') void runLint();
   }, [initialCheck, runLint]);
@@ -409,6 +416,7 @@ export function useWikiWorkspace({
     setDetailReload((previous) => previous + 1);
   };
   const switchSubView = (view: WikiSubView) => {
+    if (view !== 'ask') window.sessionStorage.removeItem(wikiQuestionResumeKey);
     setActiveSubView(view);
     if (view === 'ask') setHasOpenedAsk(true);
     if (view === 'active-check') setHasOpenedInspection(true);

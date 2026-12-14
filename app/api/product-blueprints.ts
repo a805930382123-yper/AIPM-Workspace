@@ -23,6 +23,17 @@ export const deleteBlueprint = (id: string, baseRevision: number) =>
   api<void>(url(id), { method: 'DELETE', body: JSON.stringify({ baseRevision }) });
 export const exportBlueprint = (id: string, prd = false) => apiText(`${url(id)}/export${prd ? '?format=prd' : ''}`);
 
+import type { StudioRunSummary } from '../../services/product-blueprints/studio-runs';
+export async function listBlueprintStudioRuns(id: string, signal?: AbortSignal): Promise<StudioRunSummary[]> {
+  const token = await getWeeklyPlanWriteToken();
+  if (!token) return [];
+  const result = await api<{ items?: StudioRunSummary[] }>(url(id) + '/ai-runs-v2', {
+    signal,
+    headers: { 'X-FMCG-Weekly-Plan-Token': token },
+  });
+  return Array.isArray(result?.items) ? result.items : [];
+}
+
 const runsUrl = (id: string) => `${url(id)}/ai-runs`;
 const runUrl = (id: string, runId: string) => `${runsUrl(id)}/${encodeURIComponent(runId)}`;
 export const listBlueprintAiRuns = (id: string, signal?: AbortSignal) =>

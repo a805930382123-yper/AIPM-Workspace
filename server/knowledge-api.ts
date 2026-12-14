@@ -129,27 +129,42 @@ export function registerKnowledgeRoutes(
     }
   });
   app.post('/api/knowledge/answers', async (req, res, next) => {
-    const cancel = new AbortController();
-    res.once('close', () => cancel.abort());
+    const connected = () => !res.destroyed && !res.writableEnded;
     try {
       await ready;
+      if (!connected()) return;
       if (req.get('accept') === 'application/x-ndjson') {
         res.type('application/x-ndjson').set('Cache-Control', 'no-store');
         res.write(JSON.stringify({ type: 'start' }) + '\n');
         const result = await answers.ask(req.body, {
-          signal: cancel.signal,
-          section: (text) => res.write(JSON.stringify({ type: 'section', text }) + '\n'),
+          signal: new AbortController().signal,
+          section: (text) => {
+            if (connected()) res.write(JSON.stringify({ type: 'section', text }) + '\n');
+          },
         });
-        res.end(JSON.stringify({ type: 'done', answer: await displayAnswer(result) }) + '\n');
+        if (!connected()) return;
+        const answer = await displayAnswer(result);
+        if (connected()) res.end(JSON.stringify({ type: 'done', answer }) + '\n');
         return;
       }
-      res.json(await displayAnswer(await answers.ask(req.body)));
+      const answer = await displayAnswer(await answers.ask(req.body));
+      if (connected()) res.json(answer);
     } catch (error) {
+      if (!connected()) return;
       if (res.headersSent) {
-        if (!res.destroyed)
-          res.end(JSON.stringify({ type: 'error', message: '问答未能完成，请重新核对来源。' }) + '\n');
+        res.end(JSON.stringify({ type: 'error', message: '问答未能完成，请重新核对来源。' }) + '\n');
         return;
       }
+      next(error);
+    }
+  });
+  app.get('/api/knowledge/answers', async (req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+      await ready;
+      const limit = Number(req.query.limit);
+      res.json(await answers.listSummaries(Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 100) : 20));
+    } catch (error) {
       next(error);
     }
   });

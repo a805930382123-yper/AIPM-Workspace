@@ -11,13 +11,18 @@ import {
   type DisplayAnswerCitation,
   type Wiki,
 } from '../api';
-import type { KnowledgeAnswer } from '../../services/llm/knowledge-answers';
+import type { KnowledgeAnswer, KnowledgeAnswerSummary } from '../../services/llm/knowledge-answers';
 import type { AnswerCitation, QuestionPreview } from '../../services/wiki/question-input';
 import { mediaEvidenceHref } from '../../services/raw/media-artifact';
 import { answerText, answerSelection } from '../../services/wiki/question-display';
 import { parseWikiAnswer } from './wiki-answer-display';
 import { WikiFreshnessBadge, WikiReviewActions } from './WikiReview';
-import { confirmWikiAnswerCitation } from '../api/wiki';
+import {
+  confirmWikiAnswerCitation,
+  listKnowledgeAnswers,
+  wikiQuestionResumeKey,
+  wikiQuestionTrackedKey,
+} from '../api/wiki';
 import { useLlmDisabled } from '../hooks/llmAvailability';
 export type RawCitationTarget = { rawId: string; start: number; end: number; quote: string; bodySha256: string };
 const stages = {
@@ -34,99 +39,287 @@ const proseLabels: Partial<Record<KnowledgeAnswer['sections'][number]['kind'], s
   insufficient: '依据不足',
   conflict: '分歧待核',
 };
+const interruptedStreamMessage = '回答流中断，可返回问答页查看已保存的进度。';
+const sourceUnavailable = (error: unknown) => error instanceof ApiError && [403, 409].includes(error.status);
+const answering = (answer: KnowledgeAnswer | null) => answer?.status === 'running' || answer?.stage === 'saving_draft';
+const usable = (answer: KnowledgeAnswer | null) =>
+  answer && (answer.status === 'completed' || answer.status === 'partial') && answer.sections.length ? answer : null;
+
 export function WikiQuestionPanel({
   onOpenWiki,
   onOpenRaw,
   onOpenDraft,
+  active = true,
   reviewChange = 0,
   onReviewed,
 }: {
   onOpenWiki: (id: string, citation?: AnswerCitation) => void;
   onOpenRaw: (id: string, target?: RawCitationTarget) => void;
   onOpenDraft: (id: string) => void;
+  active?: boolean;
   reviewChange?: number;
   onReviewed?: (wiki: Wiki) => void;
 }) {
   const modelDisabled = useLlmDisabled();
   const [question, setQuestion] = useState(''),
-    [answer, setAnswer] = useState<KnowledgeAnswer | null>(null),
     [attempt, setAttempt] = useState<KnowledgeAnswer | null>(null),
-    [activity, setActivity] = useState<KnowledgeAnswer | null>(null),
     [busy, setBusy] = useState<'ask' | 'save' | ''>(''),
     [error, setError] = useState(''),
+    [progressError, setProgressError] = useState(''),
     [notice, setNotice] = useState(''),
     [preview, setPreview] = useState<QuestionPreview | null>(null),
     [saveKey, setSaveKey] = useState('');
   const [expandedCitation, setExpandedCitation] = useState('');
   const [openTrace, setOpenTrace] = useState('');
-  const [askedId, setAskedId] = useState('');
+  const [trackedRequestId, setTrackedRequestId] = useState(
+    () => window.sessionStorage.getItem(wikiQuestionTrackedKey) ?? '',
+  );
+  const [waiting, setWaiting] = useState(Boolean(trackedRequestId));
+  const [selectedHistoryId, selectHistory] = useState('');
+  const [historyAnswer, setHistoryAnswer] = useState<KnowledgeAnswer | null>(null);
+  const [historyError, setHistoryError] = useState('');
+  const [summaries, setSummaries] = useState<KnowledgeAnswerSummary[]>([]);
+  const [fallback, setFallback] = useState<KnowledgeAnswer | null>(null);
+  const [readRevision, refreshRead] = useState(0);
+  const [listRevision, refreshList] = useState(0);
   const [incoming, setIncoming] = useState<string[]>([]);
-  const prose = useRef<HTMLDivElement>(null),
-    generation = useRef(0),
-    typed = useRef(false);
+  const prose = useRef<HTMLDivElement>(null);
+  const pollGeneration = useRef(0);
+  const generation = useRef(0);
+  const typed = useRef(false);
+  const denied = useRef(new Set<string>());
+  const localOperation = useRef('');
+  const missingTracked = useRef(false);
+  const connection = useRef<AbortController | null>(null);
+  const inFlight = busy !== '' || waiting || answering(attempt);
+  const currentAnswer =
+    !answering(attempt) && attempt?.status !== 'failed' && attempt?.sections.length ? attempt : null;
+  const answer = selectedHistoryId ? (historyAnswer ?? (historyError ? fallback : null)) : (currentAnswer ?? fallback);
+  const readOnly = Boolean(selectedHistoryId || answer?.id !== attempt?.id);
+  const remember = (id: string) => {
+    if (/^[a-f0-9-]{36}$/i.test(id)) window.sessionStorage.setItem(wikiQuestionTrackedKey, id);
+    else window.sessionStorage.removeItem(wikiQuestionTrackedKey);
+    setTrackedRequestId(id);
+  };
+  const hideRestricted = (id: string) => {
+    if (id) denied.current.add(id);
+    setHistoryAnswer((previous) => (previous?.id === id ? null : previous));
+    setFallback((previous) => (previous?.id === id ? null : previous));
+    setAttempt((previous) => (previous?.id === id ? null : previous));
+    setSummaries((previous) => previous.filter((row) => row.id !== id));
+    setPreview(null);
+    setIncoming([]);
+  };
+  useEffect(
+    () => () => {
+      generation.current++;
+      connection.current?.abort();
+    },
+    [],
+  );
   useEffect(() => {
-    let active = true;
-    const turn = generation.current;
-    currentKnowledgeAnswer()
-      .then((r) => {
-        if (!active || turn !== generation.current || !r) return;
-        setAnswer(r.sections.length ? r : null);
-        setAttempt(r);
-        if (!typed.current) setQuestion(r.question);
+    if (!active) return;
+    if (trackedRequestId && (inFlight || progressError === interruptedStreamMessage)) {
+      window.sessionStorage.setItem(wikiQuestionResumeKey, 'ask');
+    } else if (!selectedHistoryId && (attempt || progressError)) {
+      window.sessionStorage.removeItem(wikiQuestionResumeKey);
+    }
+  }, [active, attempt, progressError, inFlight, selectedHistoryId, trackedRequestId]);
+  useEffect(() => {
+    const controller = new AbortController();
+    const load = async (recheck: boolean) => {
+      let identity: string | null = null;
+      try {
+        const { items, latestSuccessfulId } = await listKnowledgeAnswers(20, controller.signal);
+        if (controller.signal.aborted) return;
+        setSummaries(items.filter(({ id }) => !denied.current.has(id)));
+        identity = latestSuccessfulId;
+        const previous = identity ? await knowledgeAnswer(identity, controller.signal) : null;
+        if (!controller.signal.aborted)
+          setFallback(previous && !denied.current.has(previous.id) ? usable(previous) : null);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setFallback(null);
+        if (identity && (sourceUnavailable(error) || (error instanceof ApiError && error.status === 404))) {
+          hideRestricted(identity);
+          // A source can be withdrawn between reading the summary and opening the answer.
+          if (recheck) await load(false);
+        } else if (!identity) setSummaries([]);
+      }
+    };
+    void load(true);
+    return () => controller.abort();
+  }, [active, listRevision, reviewChange]);
+  useEffect(() => {
+    const turn = ++pollGeneration.current;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const live = () => turn === pollGeneration.current && !controller.signal.aborted;
+    let misses = 0;
+    let readFailures = 0;
+    const load = async (id: string) => {
+      // Opening the stream does not confirm persistence. Use its sections until the POST settles.
+      if (localOperation.current === 'ask') return;
+      try {
+        const result = id ? await knowledgeAnswer(id, controller.signal) : await currentKnowledgeAnswer();
+        if (!live()) return;
+        readFailures = 0;
+        if (!result) {
+          setAttempt(null);
+          setWaiting(false);
+          return;
+        }
+        if (!id && missingTracked.current && !answering(result)) {
+          setFallback((previous) => usable(result) ?? previous);
+          setWaiting(false);
+          return;
+        }
+        if (denied.current.has(result.id)) {
+          setWaiting(false);
+          return;
+        }
+        setAttempt(result);
+        if (!typed.current) setQuestion(result.question);
+        setWaiting(false);
+        if (answering(result)) {
+          missingTracked.current = false;
+          setProgressError('');
+          if (!id) remember(result.id);
+          else timer = setTimeout(() => void load(id), 400);
+        } else if (localOperation.current) {
+          timer = setTimeout(() => void load(id), 400);
+        } else {
+          if (id) refreshList((value) => value + 1);
+          if (result.status === 'failed')
+            setProgressError(
+              result.error?.code === 'ANSWER_INTERRUPTED'
+                ? '回答因服务中断而停止，可明确重试。'
+                : result.error?.message || '回答失败，可明确重试。',
+            );
+          else setProgressError('');
+        }
+      } catch (problem) {
+        if (!live()) return;
+        if (id && problem instanceof ApiError && problem.status === 404) {
+          if (misses++ < 2 || localOperation.current) {
+            timer = setTimeout(() => void load(id), 400);
+            return;
+          }
+          missingTracked.current = true;
+          window.sessionStorage.removeItem(wikiQuestionTrackedKey);
+          setTrackedRequestId('');
+        }
+        if (sourceUnavailable(problem) || (problem instanceof ApiError && problem.status === 404)) {
+          hideRestricted(id);
+          if (sourceUnavailable(problem)) refreshList((value) => value + 1);
+          if (!id) {
+            setAttempt(null);
+            setPreview(null);
+            setIncoming([]);
+          }
+          if (!typed.current) setQuestion('');
+        }
+        if (
+          !sourceUnavailable(problem) &&
+          id &&
+          !(problem instanceof ApiError && problem.status === 404) &&
+          readFailures++ < 2
+        ) {
+          timer = setTimeout(() => void load(id), 400);
+          return;
+        }
+        setAttempt((previous) => (answering(previous) ? null : previous));
+        setWaiting(false);
+        setProgressError(
+          sourceUnavailable(problem)
+            ? '问答来源受限或缺失，旧回答已清除。'
+            : missingTracked.current
+              ? '未找到本次问答记录，可重新提问。'
+              : '无法读取本次问答进度。',
+        );
+      }
+    };
+    void load(trackedRequestId);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [active, trackedRequestId, reviewChange, readRevision]);
+  useEffect(() => {
+    if (!selectedHistoryId) return;
+    setHistoryAnswer(null);
+    if (!active) return;
+    const controller = new AbortController();
+    void knowledgeAnswer(selectedHistoryId, controller.signal)
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        setHistoryAnswer(denied.current.has(result.id) ? null : result);
+        setHistoryError(denied.current.has(result.id) ? '历史问答来源受限或缺失。' : '');
       })
       .catch((e) => {
-        if (active && turn === generation.current) {
-          if (e instanceof ApiError && [403, 404, 409].includes(e.status)) setAnswer(null);
-          setError(e instanceof Error ? e.message : '无法读取上次问题。');
+        if (controller.signal.aborted) return;
+        setHistoryAnswer(null);
+        const unavailable = sourceUnavailable(e) || (e instanceof ApiError && e.status === 404);
+        if (unavailable) {
+          hideRestricted(selectedHistoryId);
+          refreshList((value) => value + 1);
         }
+        setHistoryError(unavailable ? '历史问答来源受限或缺失。' : '无法读取这条历史问答。');
       });
-    return () => {
-      active = false;
-    };
-  }, [reviewChange]);
-  const polling = (id: string, turn: number) =>
-    window.setInterval(() => {
-      knowledgeAnswer(id)
-        .then((r) => {
-          if (turn === generation.current) setActivity(r);
-        })
-        .catch((e) => {
-          if (turn === generation.current && !(e instanceof ApiError && e.status === 404))
-            setError(e instanceof Error ? e.message : '无法读取本次阶段。');
-        });
-    }, 300);
+    return () => controller.abort();
+  }, [active, selectedHistoryId, reviewChange]);
+  const showHistory = (id: string) => {
+    setHistoryAnswer(null);
+    setHistoryError('');
+    setExpandedCitation('');
+    setPreview(null);
+    selectHistory(id);
+  };
   const ask = async (retry = false) => {
     const text = question.trim();
-    if (!text) return;
-    const id = retry && attempt ? attempt.id : crypto.randomUUID(),
-      turn = ++generation.current;
-    setAskedId(id);
+    if (!text || localOperation.current || inFlight) return;
+    const id = retry && attempt ? attempt.id : crypto.randomUUID();
+    const turn = ++generation.current;
+    denied.current.delete(id);
+    missingTracked.current = false;
+    const controller = new AbortController();
+    connection.current = controller;
+    localOperation.current = 'ask';
+    if (active) window.sessionStorage.setItem(wikiQuestionResumeKey, 'ask');
+    remember(id);
+    setWaiting(true);
+    showHistory('');
     setIncoming([]);
     setOpenTrace('');
     setBusy('ask');
-    setActivity(null);
+    setAttempt(null);
     setError('');
+    setProgressError('');
     setNotice('');
-    setPreview(null);
-    const timer = polling(id, turn);
     try {
-      const result = await askKnowledge({ requestId: id, question: text, retry }, (part) => {
-        if (turn === generation.current) setIncoming((previous) => [...previous, part]);
-      });
+      const result = await askKnowledge(
+        { requestId: id, question: text, retry },
+        (part) => {
+          if (turn === generation.current && !denied.current.has(id)) setIncoming((previous) => [...previous, part]);
+        },
+        controller.signal,
+      );
       if (turn !== generation.current) return;
-      setAttempt(result);
-      setActivity(result);
-      if (result.sections.length) setAnswer(result);
-      if (result.status === 'failed') setError(result.error?.message ?? '回答失败，问题与已有答案已保留。');
-    } catch (e) {
-      if (turn === generation.current) setError(e instanceof Error ? e.message : '回答失败，问题与已有答案已保留。');
+      if (!denied.current.has(id)) setAttempt(result);
+      refreshRead((value) => value + 1);
+    } catch {
+      if (turn === generation.current && !denied.current.has(id)) setProgressError(interruptedStreamMessage);
     } finally {
-      window.clearInterval(timer);
-      if (turn === generation.current) setBusy('');
+      if (turn === generation.current) {
+        localOperation.current = '';
+        connection.current = null;
+        setBusy('');
+        setWaiting(false);
+      }
     }
   };
   const openPreview = (whole: boolean) => {
-    if (!answer) return;
+    if (!answer || readOnly || inFlight) return;
     setError('');
     let text = answerText(answer.sections);
     if (!whole) {
@@ -173,16 +366,16 @@ export function WikiQuestionPanel({
     setSaveKey(crypto.randomUUID());
   };
   const save = async () => {
-    if (!answer || !preview) return;
+    if (!answer || !preview || readOnly || inFlight || localOperation.current) return;
     const turn = ++generation.current;
+    localOperation.current = 'save';
+    remember(answer.id);
     setBusy('save');
-    setActivity(null);
     setError('');
-    const timer = polling(answer.id, turn);
+    refreshRead((value) => value + 1);
     try {
       const result = await saveKnowledgeAnswer(answer.id, { key: saveKey, resultRevision: answer.revision, preview });
       if (turn !== generation.current) return;
-      setAnswer(result.answer);
       setAttempt(result.answer);
       setNotice(
         result.status === 'no_change'
@@ -193,19 +386,27 @@ export function WikiQuestionPanel({
       );
       setPreview(null);
     } catch (e) {
-      if (turn === generation.current)
-        setError(e instanceof Error ? e.message : '草稿生成失败，编辑预览已保留，可明确重试。');
+      if (turn !== generation.current) return;
+      if (
+        e instanceof ApiError &&
+        (e.status === 403 || ['MEETING_SOURCE_RESTRICTED', 'KNOWLEDGE_SOURCE_MISSING'].includes(e.code))
+      )
+        hideRestricted(answer.id);
+      setError(e instanceof Error ? e.message : '草稿生成失败，编辑预览已保留，可明确重试。');
     } finally {
-      window.clearInterval(timer);
-      if (turn === generation.current) setBusy('');
+      if (turn === generation.current) {
+        localOperation.current = '';
+        setBusy('');
+        refreshRead((value) => value + 1);
+      }
     }
   };
-  const openCitation = async (id: string) => {
+  const openCitation = async (id: string, trigger: HTMLElement) => {
     if (!answer) return;
     setError('');
     try {
       const ref = await answerCitation(answer.id, id);
-      if (inspectSource({ kind: ref.kind, id: ref.recordId, quote: ref.quote, start: ref.start })) return;
+      if (inspectSource({ kind: ref.kind, id: ref.recordId, quote: ref.quote, start: ref.start }, trigger)) return;
       if (ref.kind === 'wiki')
         onOpenWiki(
           ref.recordId,
@@ -220,6 +421,10 @@ export function WikiQuestionPanel({
           bodySha256: ref.bodySha256,
         });
     } catch (e) {
+      if (sourceUnavailable(e)) {
+        hideRestricted(answer.id);
+        refreshList((value) => value + 1);
+      }
       setError(e instanceof Error ? e.message : '引用当前不可访问，请重新核验。');
     }
   };
@@ -227,7 +432,10 @@ export function WikiQuestionPanel({
     const turn = generation.current;
     const current = await knowledgeAnswer(id).catch(() => null);
     if (turn !== generation.current) return;
-    setAnswer(current);
+    if (!current) hideRestricted(id);
+    else if (selectedHistoryId === id) setHistoryAnswer(current);
+    else if (attempt?.id === id) setAttempt(current);
+    else if (fallback?.id === id) setFallback(usable(current));
     if (!current) setError('这份回答的依据已不存在或当前无法访问。');
     else if (
       !(current.citations as DisplayAnswerCitation[]).find((citation) => citation.id === citationId)?.reviewRevision
@@ -235,9 +443,8 @@ export function WikiQuestionPanel({
       setError('这条引用的依据已变化，请重新提问核验。');
   };
   const latest = answer?.saves[answer.saves.length - 1];
-  const missingAttempt = !!askedId && askedId !== attempt?.id;
-  const trace = missingAttempt ? null : attempt;
-  const completed = !busy && trace?.status === 'completed';
+  const trace = selectedHistoryId ? historyAnswer : attempt;
+  const completed = !inFlight && trace?.status === 'completed';
   const traceOpen = !!trace && openTrace === trace.id;
   const saveStatus =
     latest?.status === 'committed'
@@ -247,25 +454,25 @@ export function WikiQuestionPanel({
         : latest?.status === 'no_change'
           ? '没有实质新增'
           : '';
-  const submitDisabled = busy !== '' || !question.trim() || !!modelDisabled;
+  const submitDisabled = inFlight || !question.trim() || !!modelDisabled;
   const status =
-    busy === 'ask'
-      ? activity?.status === 'running' && activity.stage
-        ? stages[activity.stage]
-        : '正在检索候选知识页并读取必要原文，正在生成回答…'
-      : busy === 'save'
-        ? '正在生成维护草稿'
-        : missingAttempt
-          ? '本次提问失败'
-          : trace?.status === 'failed'
-            ? '回答失败，可明确重试'
-            : trace?.status === 'partial'
-              ? '部分回答，仍有依据缺口'
-              : trace?.status === 'insufficient'
-                ? '依据不足'
-                : completed
-                  ? '回答完成'
-                  : '';
+    busy === 'save' || attempt?.stage === 'saving_draft'
+      ? stages.saving_draft
+      : inFlight
+        ? attempt?.status === 'running' && attempt.stage
+          ? stages[attempt.stage]
+          : '正在检索候选知识页并读取必要原文，正在生成回答…'
+        : trace?.status === 'failed'
+          ? trace.error?.code === 'ANSWER_INTERRUPTED'
+            ? '服务中断，可明确重试'
+            : '回答失败，可明确重试'
+          : trace?.status === 'partial'
+            ? '部分回答，仍有依据缺口'
+            : trace?.status === 'insufficient'
+              ? '依据不足'
+              : completed
+                ? '回答完成'
+                : '';
   const groups = answer ? parseWikiAnswer(answer.sections) : [];
   const citationLinks = (ids: string[]) =>
     answer &&
@@ -293,7 +500,7 @@ export function WikiQuestionPanel({
       </span>
     );
   return (
-    <section className="panel wiki-question" aria-label="向知识库提问" aria-busy={busy !== ''}>
+    <section className="panel wiki-question" aria-label="向知识库提问" aria-busy={inFlight}>
       <div className="panel-heading">
         <div>
           <h2>向知识库提问</h2>
@@ -313,7 +520,6 @@ export function WikiQuestionPanel({
             rows={3}
             maxLength={8000}
             value={question}
-            disabled={busy !== ''}
             onChange={(e) => {
               typed.current = true;
               setQuestion(e.target.value);
@@ -343,6 +549,33 @@ export function WikiQuestionPanel({
             {modelDisabled}
           </p>
         )}
+        {summaries.length > 0 && (
+          <details>
+            <summary>最近问答记录</summary>
+            <ul>
+              {summaries.map((row) => (
+                <li key={row.id}>
+                  <button
+                    type="button"
+                    className="text-button"
+                    aria-pressed={selectedHistoryId === row.id}
+                    onClick={() => {
+                      if (selectedHistoryId !== row.id) showHistory(row.id);
+                    }}
+                  >
+                    {row.question}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+        {selectedHistoryId && (
+          <button className="text-button" onClick={() => showHistory('')}>
+            {inFlight ? '回到当前进行中的问答' : '回到当前问答'}
+          </button>
+        )}
+        {historyError && <p role="alert">{historyError}</p>}
         {status && (
           <div className="answer-status-bar">
             <div className="answer-status-summary" role="status">
@@ -355,7 +588,7 @@ export function WikiQuestionPanel({
               <BlurSwap swapKey={status}>
                 <strong>{status}</strong>
               </BlurSwap>
-              {!busy && trace && <span className="answer-status-badge">模型调用 {trace.attempts} 次</span>}
+              {!inFlight && trace && <span className="answer-status-badge">模型调用 {trace.attempts} 次</span>}
               {completed && trace && (
                 <span className="answer-status-badge">
                   底层 Raw {trace.independentRawIds.length} 份 · 人工知识页 {trace.manualWikiIds.length} 个
@@ -371,7 +604,7 @@ export function WikiQuestionPanel({
               )}
               {completed && saveStatus && <span className="answer-status-badge">{saveStatus}</span>}
             </div>
-            {!busy && trace && (
+            {!inFlight && trace && (
               <button
                 type="button"
                 className="text-button answer-trace-toggle"
@@ -388,7 +621,7 @@ export function WikiQuestionPanel({
             )}
           </div>
         )}
-        <SmoothCollapse open={!busy && traceOpen}>
+        <SmoothCollapse open={!inFlight && traceOpen}>
           {trace && (
             <div id="answer-reading-trace" className="answer-reading-trace">
               <p>
@@ -425,7 +658,7 @@ export function WikiQuestionPanel({
           <div>
             <button
               className="secondary-button"
-              disabled={busy !== '' || !!modelDisabled}
+              disabled={inFlight || !!modelDisabled}
               title={modelDisabled}
               onClick={() => void ask(true)}
             >
@@ -433,9 +666,9 @@ export function WikiQuestionPanel({
             </button>
           </div>
         )}
-        {error && (
+        {(error || progressError) && (
           <div className="form-error" role="alert">
-            {error}
+            {error || progressError}
           </div>
         )}
         {notice && (
@@ -455,22 +688,18 @@ export function WikiQuestionPanel({
           <BlurSwap block swapKey={answer.id}>
             <section className="answer-result" aria-label="回答">
               <header className="answer-toolbar">
-                <h3>
-                  {busy === 'ask' || missingAttempt || trace?.status === 'failed' || answer.id !== attempt?.id
-                    ? '保留的已有答案'
-                    : '回答'}
-                </h3>
+                <h3>{selectedHistoryId && historyAnswer ? '历史问答 · 只读' : readOnly ? '最近成功答案' : '回答'}</h3>
                 <div className="heading-actions">
                   <button
                     className="secondary-button answer-save-all"
-                    disabled={busy !== '' || !answer.citations.length || answer.status === 'insufficient'}
+                    disabled={inFlight || readOnly || !answer.citations.length || answer.status === 'insufficient'}
                     onClick={() => openPreview(true)}
                   >
                     保存全部预览
                   </button>
                   <button
                     className="secondary-button"
-                    disabled={busy !== '' || !answer.citations.length || answer.status === 'insufficient'}
+                    disabled={inFlight || readOnly || !answer.citations.length || answer.status === 'insufficient'}
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => openPreview(false)}
                   >
@@ -479,7 +708,7 @@ export function WikiQuestionPanel({
                   {answer.draftId && (
                     <button
                       className="primary-button"
-                      disabled={busy !== ''}
+                      disabled={inFlight || readOnly}
                       onClick={() => onOpenDraft(answer.draftId!)}
                     >
                       查看对应草稿
@@ -585,7 +814,10 @@ export function WikiQuestionPanel({
                             {c.title} · 图片解析 [{c.start}, {c.end})
                           </a>
                         ) : (
-                          <button className="text-button" onClick={() => void openCitation(c.id)}>
+                          <button
+                            className="text-button"
+                            onClick={(event) => void openCitation(c.id, event.currentTarget)}
+                          >
                             {c.title}
                             {c.revision ? ' · v' + c.revision : ` · 原文[${c.start}, ${c.end})`}
                           </button>
@@ -610,16 +842,20 @@ export function WikiQuestionPanel({
                           </SmoothCollapse>
                         </>
                       )}
-                      {c.kind === 'wiki' && c.freshness && c.reviewRevision !== undefined && onReviewed && (
-                        <WikiReviewActions
-                          id={c.recordId}
-                          revision={c.reviewRevision}
-                          cycleDays={c.freshness.cycleDays}
-                          onConfirm={(revision) => confirmWikiAnswerCitation(answer.id, c.id, revision)}
-                          onUpdated={onReviewed}
-                          onOutdated={() => refreshCitationReview(answer.id, c.id)}
-                        />
-                      )}
+                      {c.kind === 'wiki' &&
+                        c.freshness &&
+                        c.reviewRevision !== undefined &&
+                        !readOnly &&
+                        onReviewed && (
+                          <WikiReviewActions
+                            id={c.recordId}
+                            revision={c.reviewRevision}
+                            cycleDays={c.freshness.cycleDays}
+                            onConfirm={(revision) => confirmWikiAnswerCitation(answer.id, c.id, revision)}
+                            onUpdated={onReviewed}
+                            onOutdated={() => refreshCitationReview(answer.id, c.id)}
+                          />
+                        )}
                     </li>
                   ))}
                 </ol>
@@ -633,7 +869,7 @@ export function WikiQuestionPanel({
             </section>
           </BlurSwap>
         )}
-        {preview && answer && (
+        {preview && answer && !readOnly && (
           <section className="answer-save-preview" aria-label="问答保存预览">
             <h3>保存预览</h3>
             <p>只有明确生成草稿才保存本次整理；不会创建Raw或问答Source。</p>
@@ -646,7 +882,7 @@ export function WikiQuestionPanel({
               <input
                 value={preview.title}
                 maxLength={300}
-                disabled={busy !== ''}
+                disabled={inFlight}
                 onChange={(e) => edit({ title: e.target.value })}
               />
             </label>
@@ -657,7 +893,7 @@ export function WikiQuestionPanel({
                 rows={5}
                 maxLength={12000}
                 value={preview.conclusion}
-                disabled={busy !== ''}
+                disabled={inFlight}
                 onChange={(e) => edit({ conclusion: e.target.value })}
               />
             </label>
@@ -668,7 +904,7 @@ export function WikiQuestionPanel({
                 rows={3}
                 maxLength={12000}
                 value={preview.inferences}
-                disabled={busy !== ''}
+                disabled={inFlight}
                 onChange={(e) => edit({ inferences: e.target.value })}
               />
             </label>
@@ -676,7 +912,7 @@ export function WikiQuestionPanel({
               标签（逗号分隔）
               <input
                 value={preview.tags.join('，')}
-                disabled={busy !== ''}
+                disabled={inFlight}
                 onChange={(e) =>
                   edit({
                     tags: e.target.value
@@ -691,7 +927,7 @@ export function WikiQuestionPanel({
               建议目标
               <select
                 aria-label="保存建议目标"
-                disabled={busy !== ''}
+                disabled={inFlight}
                 value={preview.targetWikiId ?? ''}
                 onChange={(e) =>
                   edit({
@@ -712,12 +948,12 @@ export function WikiQuestionPanel({
               保留依据：{preview.citationIds.map((id) => answer.citations.find((c) => c.id === id)?.title).join('、')}
             </p>
             <div className="heading-actions">
-              <button className="secondary-button" disabled={busy !== ''} onClick={() => setPreview(null)}>
+              <button className="secondary-button" disabled={inFlight} onClick={() => setPreview(null)}>
                 取消预览
               </button>
               <button
                 className="primary-button"
-                disabled={busy !== '' || !preview.title.trim() || !!modelDisabled}
+                disabled={inFlight || !preview.title.trim() || !!modelDisabled}
                 title={modelDisabled}
                 onClick={() => void save()}
               >

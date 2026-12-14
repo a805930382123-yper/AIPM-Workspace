@@ -273,6 +273,12 @@
   color: #2b3a4d;
   font-size: 15px;
 }
+.draft-rendered {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  overflow-x: auto;
+}
 .draft-raw-preview {
   margin: 10px 0 0;
   padding: 12px;

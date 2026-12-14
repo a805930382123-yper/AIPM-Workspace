@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api } from '../api/client';
+import { api, ApiError } from '../api/client';
 
 type Source = {
   kind: 'raw' | 'wiki' | 'prompt' | 'work' | 'blueprint' | 'week' | 'meeting';
@@ -7,8 +7,10 @@ type Source = {
   quote?: string;
   start?: number;
 };
-export function inspectSource(source: Source) {
-  return !window.dispatchEvent(new CustomEvent('workspace-inspect', { detail: source, cancelable: true }));
+export function inspectSource(source: Source, trigger?: HTMLElement) {
+  return !window.dispatchEvent(
+    new window.CustomEvent('workspace-inspect', { detail: { source, trigger }, cancelable: true }),
+  );
 }
 type Hit = Source & { title: string };
 const labels = {
@@ -58,26 +60,87 @@ export function InspectorDrawer() {
   const [hits, setHits] = useState<Hit[]>([]),
     [doc, setDoc] = useState<{ title: string; body: string } | null>(null),
     [error, setError] = useState('');
-  const mark = useRef<HTMLElement>(null),
-    previous = useRef<HTMLElement | null>(null);
+  const mark = useRef<HTMLElement>(null);
+  const drawer = useRef<HTMLElement>(null);
+  const editor = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  const previous = useRef<{
+    trigger: HTMLElement | null;
+    input: HTMLInputElement | HTMLTextAreaElement | null;
+    selection: [number, number] | null;
+    main: HTMLElement | null;
+    left: number;
+    top: number;
+    x: number;
+    y: number;
+  } | null>(null);
   const close = () => {
     select(null);
     setSearch(false);
-    previous.current?.focus();
+    const saved = previous.current;
+    previous.current = null;
+    if (!saved) return;
+    if (saved.main?.isConnected) {
+      saved.main.scrollLeft = saved.left;
+      saved.main.scrollTop = saved.top;
+    }
+    if (window.scrollX !== saved.x || window.scrollY !== saved.y) {
+      try {
+        window.scrollTo?.(saved.x, saved.y);
+      } catch {
+        // Some environments do not implement window scrolling.
+      }
+    }
+    const focus = saved.input?.isConnected ? saved.input : saved.trigger;
+    if (focus?.isConnected) {
+      focus.focus({ preventScroll: true });
+      if (focus === saved.input && saved.selection) saved.input.setSelectionRange(...saved.selection);
+    }
   };
   useEffect(() => {
+    const focusIn = (event: FocusEvent) => {
+      const target = event.target;
+      if (
+        (target instanceof window.HTMLInputElement || target instanceof window.HTMLTextAreaElement) &&
+        target.closest('.main') &&
+        !target.closest('.source-inspector') &&
+        target.selectionStart !== null
+      ) {
+        editor.current = target;
+      }
+    };
+    const capture = (trigger?: HTMLElement) => {
+      if (previous.current) return;
+      const main = document.querySelector<HTMLElement>('.main');
+      const input = editor.current?.isConnected ? editor.current : null;
+      const focus = trigger ?? (document.activeElement instanceof window.HTMLElement ? document.activeElement : null);
+      previous.current = {
+        trigger: focus,
+        input,
+        selection:
+          input?.selectionStart != null && input.selectionEnd != null
+            ? [input.selectionStart, input.selectionEnd]
+            : null,
+        main,
+        left: main?.scrollLeft ?? 0,
+        top: main?.scrollTop ?? 0,
+        x: window.scrollX,
+        y: window.scrollY,
+      };
+    };
     const open = (event: Event) => {
       event.preventDefault();
-      previous.current = document.activeElement as HTMLElement;
+      const { source, trigger } = (event as CustomEvent<{ source: Source; trigger?: HTMLElement }>).detail;
+      capture(trigger);
       setDoc(null);
       setError('');
       setSearch(false);
-      select((event as CustomEvent<Source>).detail);
+      select(source);
     };
     const keys = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        previous.current = document.activeElement as HTMLElement;
+        capture();
+        setDoc(null);
         setQuery('');
         setHits([]);
         setError('');
@@ -85,9 +148,11 @@ export function InspectorDrawer() {
         setSearch(true);
       }
     };
+    document.addEventListener('focusin', focusIn);
     window.addEventListener('workspace-inspect', open);
     window.addEventListener('keydown', keys);
     return () => {
+      document.removeEventListener('focusin', focusIn);
       window.removeEventListener('workspace-inspect', open);
       window.removeEventListener('keydown', keys);
     };
@@ -109,7 +174,13 @@ export function InspectorDrawer() {
           if (!controller.signal.aborted) setDoc(d);
         })
         .catch((e) => {
-          if (!controller.signal.aborted) setError(e.message);
+          if (!controller.signal.aborted) {
+            setError(
+              e instanceof ApiError && [403, 404, 409].includes(e.status)
+                ? '来源已受限、缺失或发生变化。'
+                : '无法读取来源，请重试。',
+            );
+          }
         });
     else
       void api<Hit[]>('/api/workspace/search-summary', init)
@@ -117,7 +188,8 @@ export function InspectorDrawer() {
           if (!controller.signal.aborted) setHits(data);
         })
         .catch((e) => {
-          if (!controller.signal.aborted) setError(e.message);
+          if (!controller.signal.aborted)
+            setError(e instanceof Error && e.message ? e.message : '无法读取搜索结果，请重试。');
         });
     return () => {
       controller.abort();
@@ -125,7 +197,11 @@ export function InspectorDrawer() {
     };
   }, [source, search]);
   useEffect(() => {
-    mark.current?.scrollIntoView({ block: 'center' });
+    if (!mark.current || !drawer.current) return;
+    const bounds = drawer.current.getBoundingClientRect();
+    const quoteBounds = mark.current.getBoundingClientRect();
+    if (bounds.height > 0)
+      drawer.current.scrollTop += quoteBounds.top - bounds.top - (bounds.height - quoteBounds.height) / 2;
   }, [doc]);
   if (!source && !search) return null;
   const quote = source?.quote ?? '',
@@ -139,7 +215,7 @@ export function InspectorDrawer() {
         : -1
     : -1;
   return (
-    <aside className="source-inspector" role="dialog" aria-label={search ? '全局快搜' : '来源预览'}>
+    <aside ref={drawer} className="source-inspector" role="dialog" aria-label={search ? '全局快搜' : '来源预览'}>
       <header>
         <h2>{search ? '全局快搜' : (doc?.title ?? '来源预览')}</h2>
         <button autoFocus={!search} onClick={close}>
@@ -159,6 +235,7 @@ export function InspectorDrawer() {
                 onClick={() => {
                   setSearch(false);
                   setDoc(null);
+                  setError('');
                   select(x);
                 }}
               >

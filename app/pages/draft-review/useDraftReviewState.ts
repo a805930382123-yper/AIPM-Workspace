@@ -32,7 +32,13 @@ import {
   type DraftReviewPageProps,
 } from './draftReviewModel';
 
-export function useDraftReviewState({ draftId, onBack, onCommitted, onOpenWorkflow }: DraftReviewPageProps) {
+export function useDraftReviewState({
+  draftId,
+  onBack,
+  onDirtyChange,
+  onCommitted,
+  onOpenWorkflow,
+}: DraftReviewPageProps) {
   const [noteDirty, setNoteDirty] = useState(false),
     [showCards, setShowCards] = useState(false);
   const loadGeneration = useRef(0);
@@ -408,6 +414,7 @@ export function useDraftReviewState({ draftId, onBack, onCommitted, onOpenWorkfl
       await discardDraft(draftId, view?.revision);
       await onCommitted();
       if (!mountedRef.current) return;
+      onDirtyChange?.(false);
       onBack();
     });
   // F04-02: confirming first persists the current review snapshot, then commits that exact

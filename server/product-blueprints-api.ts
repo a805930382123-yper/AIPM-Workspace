@@ -83,6 +83,11 @@ export function registerProductBlueprintRoutes(
     if (!localOrigin(req) || !canWriteWeek(req))
       throw new StorageError('BLUEPRINT_STUDIO_FORBIDDEN', '请刷新工作台后重试。', 403);
   };
+  app.get('/api/product-blueprints/:id/ai-runs-v2', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    requireStudioToken(req);
+    res.json({ items: await studio.list(req.params.id) });
+  });
   app.get('/api/product-blueprints/:id/ai-runs-v2/:runId', async (req, res) => {
     requireStudioToken(req);
     res.set('Cache-Control', 'no-store').json(await studio.get(req.params.id, req.params.runId));

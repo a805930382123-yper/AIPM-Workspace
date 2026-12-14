@@ -402,11 +402,13 @@ export const draftInspection = (
 export async function askKnowledge(
   input: { requestId: string; question: string; retry?: boolean },
   section?: (text: string) => void,
+  signal?: AbortSignal,
 ) {
   const response = await fetch('/api/knowledge/answers', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson' },
     body: JSON.stringify(input),
+    signal,
   });
   if (!response.ok) throw new Error((await response.json()).error?.message ?? '问答请求失败。');
   if (!response.headers?.get('content-type')?.includes('application/x-ndjson'))
@@ -434,7 +436,8 @@ export async function askKnowledge(
   }
 }
 
-export const knowledgeAnswer = (id: string) => api<KnowledgeAnswer>('/api/knowledge/answers/' + encodeURIComponent(id));
+export const knowledgeAnswer = (id: string, signal?: AbortSignal) =>
+  api<KnowledgeAnswer>('/api/knowledge/answers/' + encodeURIComponent(id), { signal });
 
 export const currentKnowledgeAnswer = () => api<KnowledgeAnswer | null>('/api/knowledge/answers/current');
 

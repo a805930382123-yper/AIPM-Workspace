@@ -1,3 +1,4 @@
+import { inspectSource } from '../components/InspectorDrawer';
 import { BlurSwap, useToast } from '../motion';
 import { useEffect, useState } from 'react';
 import type { KnowledgeWorkflow } from '../api';
@@ -19,9 +20,13 @@ export function KnowledgeWorkflowPage({
   workflowId,
   onBack,
   onDone,
+  onDirtyChange,
+  onOpenRaw,
 }: {
   workflowId: string;
   onBack: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
+  onOpenRaw?: (id: string) => void;
   onDone: () => Promise<void>;
 }) {
   const toast = useToast();
@@ -44,6 +49,14 @@ export function KnowledgeWorkflowPage({
   useEffect(() => {
     void load();
   }, [workflowId]);
+  const dirty = Boolean(workflow && fingerprint(workflow) !== saved);
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [onDirtyChange, dirty]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+  const openEvidence = (e: { rawId: string; quote: string; start: number }) => {
+    if (!inspectSource({ kind: 'raw', id: e.rawId, quote: e.quote, start: e.start })) onOpenRaw?.(e.rawId);
+  };
   if (!workflow)
     return (
       <div className="page workflow-page">
@@ -72,7 +85,6 @@ export function KnowledgeWorkflowPage({
       </div>
     );
   const editable = workflow.status === 'pending_confirmation';
-  const dirty = fingerprint(workflow) !== saved;
   const reviewed =
     !!workflow.humanReview &&
     Object.values(workflow.humanReview.assignments).every((id) => id !== null) &&
@@ -156,6 +168,7 @@ export function KnowledgeWorkflowPage({
     setBusy(true);
     try {
       await discardKnowledgeWorkflow(workflow.id, workflow.revision);
+      onDirtyChange?.(false);
       onBack();
     } catch (e) {
       setError(e instanceof Error ? e.message : '放弃失败。');
@@ -267,6 +280,9 @@ export function KnowledgeWorkflowPage({
                     {unit.evidence.map((e, i) => (
                       <p key={i}>
                         Raw {e.rawId} [{e.start}, {e.end})：“{e.quote}”
+                        <button className="text-button" onClick={() => openEvidence(e)}>
+                          打开原句
+                        </button>
                       </p>
                     ))}
                     {!unit.evidence.length && <p>此条无原文定位，按整理或问题审查</p>}
@@ -398,6 +414,9 @@ export function KnowledgeWorkflowPage({
             {workflow.evidence.map((item, index) => (
               <p key={`${item.rawId}-${index}`}>
                 {item.section} · Raw {item.rawId} [{item.start}, {item.end})：“{item.quote}”
+                <button className="text-button" onClick={() => openEvidence(item)}>
+                  打开原句
+                </button>
               </p>
             ))}
           </div>

@@ -63,6 +63,7 @@ export function editedTemplateFields(
 export type DraftReviewPageProps = {
   draftId: string;
   onBack: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
   onCommitted: () => Promise<void>;
   onOpenRaw: (id: string, target?: RawCitationTarget) => void;
   onOpenWiki?: (id: string) => void;

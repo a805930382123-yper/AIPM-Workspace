@@ -32,10 +32,12 @@ export function PromptFeedback({
   promptId,
   promptName,
   promptVersion,
+  onDirtyChange,
 }: {
   promptId: string;
   promptName: string;
   promptVersion: number;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const [items, setItems] = useState<FeedbackDto[] | null>(null),
     [form, setForm] = useState<Form | null>(null),
@@ -43,6 +45,16 @@ export function PromptFeedback({
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [notice, setNotice] = useState('');
+  const [initialForm, setInitialForm] = useState<Form | null>(null);
+  const openForm = (next: Form) => {
+    setInitialForm(next);
+    setForm(next);
+  };
+  const dirty = !!form && JSON.stringify(form) !== JSON.stringify(initialForm);
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [onDirtyChange, dirty]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   const generation = useRef(0);
   const load = async () => {
     const turn = ++generation.current;
@@ -69,7 +81,7 @@ export function PromptFeedback({
     setError('');
     setNotice('');
     setDeleting(null);
-    setForm({
+    openForm({
       id: crypto.randomUUID(),
       usedOn: today(),
       scenario: '',
@@ -82,7 +94,7 @@ export function PromptFeedback({
     setError('');
     setNotice('');
     setDeleting(null);
-    setForm({
+    openForm({
       id: item.id,
       baseRevision: item.revision,
       usedOn: item.usedOn,

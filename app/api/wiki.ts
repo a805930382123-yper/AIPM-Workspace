@@ -2,7 +2,21 @@ import type { WikiFreshnessSummary } from '../../services/audit/lint';
 import type { AnswerCitation } from '../../services/wiki/question-input';
 import type { readWikiFreshness, wikiReviewQueue } from '../../services/wiki/review-service';
 import type { ReviewQueueView } from '../../services/wiki/freshness';
+import type { KnowledgeAnswerSummary } from '../../services/llm/knowledge-answers';
 import { api } from './client';
+
+export const wikiQuestionTrackedKey = 'fmcg:wiki-question:tracked-id';
+export const wikiQuestionResumeKey = 'fmcg:wiki-question:resume-tab';
+export async function listKnowledgeAnswers(limit = 20, signal?: AbortSignal) {
+  const result = await api<{ items?: KnowledgeAnswerSummary[]; latestSuccessfulId?: string | null }>(
+    '/api/knowledge/answers?limit=' + limit,
+    { signal },
+  );
+  return {
+    items: Array.isArray(result?.items) ? result.items : [],
+    latestSuccessfulId: typeof result?.latestSuccessfulId === 'string' ? result.latestSuccessfulId : null,
+  };
+}
 
 export type WikiReviewFreshness = NonNullable<Awaited<ReturnType<typeof readWikiFreshness>>>[string];
 export type DisplayAnswerCitation = AnswerCitation & { freshness?: WikiReviewFreshness; reviewRevision?: number };

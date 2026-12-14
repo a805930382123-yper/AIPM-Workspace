@@ -8,7 +8,7 @@ import { BlurSwap, MotionDialog, SlidingTabs, SmoothCollapse, useToast } from '.
 export type QuickCaptureDialogProps = {
   onClose: () => void;
   onCaptured: (raw: Raw) => Promise<void>;
-  onOpenRaw: (rawId: string, translation?: RawTranslation) => void;
+  onOpenRaw: (rawId: string, translation?: RawTranslation) => unknown;
 };
 
 type CaptureMode = 'note' | 'url';
@@ -165,7 +165,7 @@ export function QuickCaptureDialog({ onClose, onCaptured, onOpenRaw }: QuickCapt
                 type="button"
                 className="secondary-button"
                 onClick={() => {
-                  onOpenRaw(result.raw.id, result.translation);
+                  if (onOpenRaw(result.raw.id, result.translation) === false) return;
                   onClose();
                 }}
               >

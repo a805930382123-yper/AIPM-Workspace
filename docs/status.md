@@ -3,7 +3,9 @@
 <!-- ENG03 inserted:start -->
 ## 当前状态摘要
 
-- **FIX01 独立完整开发副本恢复整体 PASS（2026-12-14）**：标准全克隆基线 `0bc5137`（含 Agent Router V2 与 `GPT-6.3-Astra Medium` 升级），三份受损源码零 NUL 匹配、6,561/6,561 逐字节及重插冷读 0 漂移，首轮 `check` 1,336/1,336、`hygiene` 与双视口 Edge 三页通过；旧目录原位保全，下一批 `FLOW01` 待授权。[优化路线图](batches/AIPM-OPT-ROADMAP-20261212.md) · [任务卡](handoffs/FIX01-20261212-task.md) · [施工记录](reports/FIX01-20261214-builder.md) · [独立验收](reports/FIX01-20261214-review.md) · [Router 核查](reports/AGENT-ROUTER-20261212-check.md)
+- **FLOW01 核对来源、切页与返回续做整体 PASS（2026-12-14）**：审阅与 Prompt 侧边预览保焦点/滚动及整页离页守卫、产品构想 Studio 按构想/轮次隔离与 v2 历史轮次找回、知识库问答按请求 ID 自动回 `ask` 子页只读恢复进度与历史入口（恢复 0 额外生成请求）；Round 2 关闭 3 项真机缺陷，定向 82/82、4 并发全量 1,347/1,347、双视口 Edge 全通，真实模型请求 0。[任务卡](handoffs/FLOW01-20261214-task.md) · [施工报告](reports/FLOW01-20261214-builder.md) · [独立验收](reports/FLOW01-20261214-review.md)
+
+- **FIX01 独立完整开发副本恢复整体 PASS（2026-12-14）**：标准全克隆基线 `0bc5137`（含 Agent Router V2 与 `GPT-6.3-Astra Medium` 升级），三份受损源码零 NUL 匹配、6,561/6,561 逐字节及重插冷读 0 漂移，首轮 `check` 1,336/1,336、`hygiene` 与双视口 Edge 三页通过；旧目录原位保全，后续路线按批授权推进。[优化路线图](batches/AIPM-OPT-ROADMAP-20261212.md) · [任务卡](handoffs/FIX01-20261212-task.md) · [施工记录](reports/FIX01-20261214-builder.md) · [独立验收](reports/FIX01-20261214-review.md) · [Router 核查](reports/AGENT-ROUTER-20261212-check.md)
 
 - **UX01–UX03 收官 PASS（2026-12-11）**：全站暖石与动效通过，1,336/1,336、三离线 eval、双视口 Edge 达标。[UX01](reports/UX01-20261210-review.md)·[UX02](reports/UX02-20261210-review.md)·[UX03](reports/UX03-20261210-review.md)
 

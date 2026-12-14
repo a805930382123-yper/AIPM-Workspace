@@ -1,3 +1,4 @@
+import { inspectSource } from '../../components/InspectorDrawer';
 import type { RawDraftView } from '../../api';
 import { mediaEvidenceHref } from '../../../services/raw/media-artifact';
 import { templateSections, hasTemplateFields } from '../../../services/wiki/template-fields';
@@ -393,6 +394,12 @@ export function DraftPageEditors({
                   <button
                     className="text-button"
                     onClick={() =>
+                      !inspectSource({
+                        kind: 'raw',
+                        id: evidence.rawId,
+                        quote: evidence.quote,
+                        start: evidence.start,
+                      }) &&
                       onOpenRaw(
                         view.rawId,
                         view.rawSha256

@@ -15,7 +15,7 @@ import type {
 } from './api';
 import { api, extractionJob, rawProcessing } from './api';
 import { useLatestAsync } from './hooks/useLatestAsync';
-import { type AppPage, updateRouteQuery } from './router/routes';
+import { parseLocation, type AppPage, updateRouteQuery } from './router/routes';
 import { useAppRoute } from './router/useAppRoute';
 import { HomePage } from './pages/HomePage';
 import type { WikiCheckEntry } from './pages/WikiPage';
@@ -83,39 +83,38 @@ function Workspace() {
   const { page, pageTitle, navigationGeneration, getNavigationGeneration, navigate: navigateRoute } = useAppRoute();
   const [rawCitation, setRawCitation] = useState<RawCitationTarget | null>(null);
   const [rawOriginal, setRawOriginal] = useState(false);
-  const blueprintDirty = useRef(false);
+  const formDirty = useRef(false);
+  const studioDirty = useRef(false);
   const blueprintBusy = useRef(false);
-  const blueprintUrl = useRef('');
   const setBlueprintBusy = useCallback((busy: boolean) => {
     blueprintBusy.current = busy;
-    if (busy) blueprintUrl.current = window.location.pathname + window.location.search + window.location.hash;
   }, []);
-  const setBlueprintDirty = useCallback((dirty: boolean) => {
-    blueprintDirty.current = dirty;
-    if (dirty) blueprintUrl.current = window.location.pathname + window.location.search + window.location.hash;
+  const warnUnload = useCallback((event: BeforeUnloadEvent) => {
+    event.preventDefault();
+    event.returnValue = '';
   }, []);
-  useEffect(() => {
-    const guard = (event: PopStateEvent) => {
-      if (page === 'blueprint' && blueprintBusy.current) {
-        event.stopImmediatePropagation();
-        window.history.pushState(
-          { ...window.history.state, appPage: 'blueprint' },
-          '',
-          blueprintUrl.current || window.location.pathname,
-        );
-        return;
-      }
-      if (page !== 'blueprint' || !blueprintDirty.current) return;
-      if (window.confirm('存在未保存的修改，确定离开产品构想吗？')) {
-        blueprintDirty.current = false;
-      } else {
-        event.stopImmediatePropagation();
-        window.history.pushState({ ...window.history.state, appPage: 'blueprint' }, '', blueprintUrl.current);
-      }
-    };
-    window.addEventListener('popstate', guard, true);
-    return () => window.removeEventListener('popstate', guard, true);
-  }, [page]);
+  const setDirty = useCallback(
+    (dirty: boolean) => {
+      formDirty.current = dirty;
+      if (dirty || studioDirty.current) window.addEventListener('beforeunload', warnUnload);
+      else window.removeEventListener('beforeunload', warnUnload);
+    },
+    [warnUnload],
+  );
+  const setStudioDirty = useCallback(
+    (dirty: boolean) => {
+      studioDirty.current = dirty;
+      setDirty(formDirty.current);
+    },
+    [setDirty],
+  );
+  const confirmLeave = useCallback(
+    (stayInBlueprint = false) =>
+      !blueprintBusy.current &&
+      ((!formDirty.current && (stayInBlueprint || !studioDirty.current)) ||
+        window.confirm('存在未保存的修改，确定离开当前页面吗？')),
+    [],
+  );
   const [pipelineEntry, setPipelineEntry] = useState<CandidateFilter>();
   const [raws, setRaws] = useState<RawListItem[]>([]);
   const [stats, setStats] = useState<Stats>(emptyStats);
@@ -286,18 +285,49 @@ function Workspace() {
     };
   }, [observedJobId, page, jobPollGeneration, refresh, getNavigationGeneration]);
 
+  useEffect(() => {
+    const history = window.history;
+    let previous = { url: window.location.href, state: history.state };
+    const push = history.pushState;
+    const replace = history.replaceState;
+    // Keep the full active entry before popstate changes the browser's location.
+    const remember = () => {
+      previous = { url: window.location.href, state: history.state };
+    };
+    history.pushState = (...args) => {
+      push.apply(history, args);
+      remember();
+    };
+    history.replaceState = (...args) => {
+      replace.apply(history, args);
+      remember();
+    };
+    const guard = (event: PopStateEvent) => {
+      const stayInBlueprint = parseLocation(window.location, event.state) === 'blueprint';
+      if (!confirmLeave(stayInBlueprint)) {
+        event.stopImmediatePropagation();
+        history.pushState(previous.state, '', previous.url);
+        return;
+      }
+      setDirty(false);
+      setReviewDraftId(null);
+      setWorkflowId(null);
+      remember();
+    };
+    window.addEventListener('popstate', guard, true);
+    return () => {
+      window.removeEventListener('popstate', guard, true);
+      window.removeEventListener('beforeunload', warnUnload);
+      history.pushState = push;
+      history.replaceState = replace;
+    };
+  }, [confirmLeave, setDirty, warnUnload]);
   const routeAction = useRef<CustomEvent | null>(null);
-  const nav = (destination: AppPage, preferredRawId?: string) => {
-    if (page === 'blueprint' && destination === 'blueprint') return;
-    if (page === 'blueprint' && destination !== 'blueprint' && blueprintBusy.current) return;
-    if (
-      page === 'blueprint' &&
-      destination !== 'blueprint' &&
-      blueprintDirty.current &&
-      !window.confirm('存在未保存的修改，确定离开产品构想吗？')
-    )
-      return;
-    if (destination !== 'blueprint') blueprintDirty.current = false;
+  const nav = (destination: AppPage, preferredRawId?: string, confirmed = false): boolean => {
+    const overlay = Boolean(reviewDraftId || workflowId);
+    if (!confirmed && page === destination && !overlay && (page === 'blueprint' || page === 'prompt')) return true;
+    if (!confirmed && !confirmLeave(page === 'blueprint' && destination === 'blueprint')) return false;
+    setDirty(false);
     routeAction.current = null;
     navigateRoute(destination);
     setPipelineEntry(undefined);
@@ -319,27 +349,29 @@ function Workspace() {
     if (explicitRawTarget.current !== null) commitRawSelection(explicitRawTarget.current);
     if (destination === 'home' || destination === 'raw' || destination === 'work')
       void refresh(preferredRawId, preferredRawId !== undefined);
+    return true;
   };
   const openWikiCheck = (entry: WikiCheckEntry) => {
-    nav('wiki');
+    if (!nav('wiki')) return;
     setPendingWikiId(null);
     setWikiCheckEntry(entry);
   };
   const openWikiLint = () => openWikiCheck({ view: 'lint' });
   const openWikiInspection = (inspectionId?: string) => openWikiCheck({ view: 'active-check', inspectionId });
   const openWorkItem = (id: string, focusMaterials = false) => {
-    nav('work');
+    if (!nav('work')) return;
     setWorkItemTarget({ id, focusMaterials });
   };
   const openReminders = () => {
-    nav('automation');
+    if (!nav('automation')) return;
     setFocusReminders(true);
   };
   const openWeeklyReview = (weekKey: string) => {
-    nav('home');
+    if (!nav('home')) return;
     setWeeklyReviewWeekKey(weekKey);
   };
   const openWeeklyPlan = (weekKey?: string) => {
+    if (!confirmLeave(page === 'blueprint')) return;
     window.history.replaceState({ ...window.history.state, appPage: page }, '');
     updateRouteQuery(
       (params) => {
@@ -350,19 +382,19 @@ function Workspace() {
       { push: true },
     );
     window.history.replaceState({ ...window.history.state, appPage: 'blueprint' }, '');
-    nav('blueprint');
+    nav('blueprint', undefined, true);
   };
   const openReviewReference = (target: WeeklyReviewTarget) => {
     const { kind, id } = target;
     if (kind === 'wiki') {
-      nav('wiki');
+      if (!nav('wiki')) return;
       setPendingWikiId(id);
     } else if (kind === 'work') openWorkItem(id);
     else if (kind === 'weekly-plan') openWeeklyPlan(target.weekKey);
     else if (kind === 'raw') nav('raw', id);
     else if (kind === 'inspection') openWikiInspection(id);
     else if (kind === 'run' || kind === 'lint') {
-      nav('automation');
+      if (!nav('automation')) return;
       setAutomationRunEntry(id);
     }
   };
@@ -396,13 +428,13 @@ function Workspace() {
     const target = item.target;
     if (item.kind === 'raw-task' && target.rawId) nav('raw', target.rawId);
     else if (item.kind === 'draft' && target.draftId) {
-      nav('home');
+      if (!nav('home')) return;
       setReviewDraftId(target.draftId);
     } else if (item.kind === 'workflow' && target.workflowId) {
-      nav('home');
+      if (!nav('home')) return;
       setWorkflowId(target.workflowId);
     } else if (item.kind === 'audit' && target.wikiId && target.auditId && target.revision && target.wikiRevision) {
-      nav('wiki');
+      if (!nav('wiki')) return;
       setPendingWikiId(target.wikiId);
       setPendingAudit({
         wikiId: target.wikiId,
@@ -416,9 +448,12 @@ function Workspace() {
   const currentBreadcrumb = workflowId ? '更新与综合审阅' : reviewDraftId ? 'AI 知识整理预览' : pageTitle;
   const canBreadcrumbBack = Boolean(workflowId || reviewDraftId || page === 'news');
   const handleBreadcrumbBack = () => {
-    if (workflowId) setWorkflowId(null);
-    else if (reviewDraftId) setReviewDraftId(null);
-    else if (page === 'news') nav('home');
+    if (workflowId || reviewDraftId) {
+      if (!confirmLeave()) return;
+      setDirty(false);
+      if (workflowId) setWorkflowId(null);
+      else setReviewDraftId(null);
+    } else if (page === 'news') nav('home');
   };
   const draftBackLabel =
     page === 'home' ? '返回工作台' : page === 'automation' ? '返回自动化' : page === 'wiki' ? '返回知识库' : '返回 Raw';
@@ -557,7 +592,9 @@ function Workspace() {
             {workflowId ? (
               <KnowledgeWorkflowPage
                 workflowId={workflowId}
-                onBack={() => setWorkflowId(null)}
+                onBack={handleBreadcrumbBack}
+                onDirtyChange={setDirty}
+                onOpenRaw={(id) => nav('raw', id)}
                 onDone={async () => {
                   setWorkflowId(null);
                   await refresh();
@@ -568,16 +605,18 @@ function Workspace() {
                 key={reviewDraftId}
                 draftId={reviewDraftId}
                 backLabel={draftBackLabel}
-                onBack={() => setReviewDraftId(null)}
+                onBack={handleBreadcrumbBack}
+                onDirtyChange={setDirty}
                 onCommitted={refresh}
-                onOpenWorkflow={setWorkflowId}
+                onOpenWorkflow={(id) => {
+                  if (confirmLeave()) setWorkflowId(id);
+                }}
                 onOpenWiki={(id) => {
+                  if (!nav('wiki')) return;
                   setPendingWikiId(id);
-                  nav('wiki');
                 }}
                 onOpenRaw={(id, target) => {
-                  setReviewDraftId(null);
-                  nav('raw', id);
+                  if (!nav('raw', id)) return;
                   setRawCitation(target ?? null);
                 }}
               />
@@ -592,7 +631,7 @@ function Workspace() {
                     onOpenAutomation={() => nav('automation')}
                     onOpenReminders={openReminders}
                     onOpenPipeline={(filter) => {
-                      nav('automation');
+                      if (!nav('automation')) return;
                       setPipelineEntry(filter);
                     }}
                     onOpenNews={() => nav('news')}
@@ -601,38 +640,38 @@ function Workspace() {
                     onOpenWorkItem={openWorkItem}
                     onOpenAction={openHomeAction}
                     onCreateMeeting={() => {
-                      nav('meeting');
+                      if (!nav('meeting')) return;
                       setMeetingCreate(true);
                     }}
                     stats={stats}
                     items={raws}
                     onOpenRaw={(id) => nav('raw', id)}
                     onOpenWiki={(id) => {
+                      if (!nav('wiki')) return;
                       setPendingWikiId(id ?? null);
-                      nav('wiki');
                     }}
                     onOpenPrompt={() => nav('prompt')}
                     onImport={() => {
-                      nav('raw');
+                      if (!nav('raw')) return;
                       setOpenImport(true);
                     }}
                     onCreateWiki={() => {
-                      nav('wiki');
+                      if (!nav('wiki')) return;
                       routeAction.current = new CustomEvent('wiki:new');
                     }}
                     onCreatePrompt={() => {
-                      nav('prompt');
+                      if (!nav('prompt')) return;
                       routeAction.current = new CustomEvent('prompt:new');
                     }}
                     onGeneratePrompt={() => {
-                      nav('prompt');
+                      if (!nav('prompt')) return;
                       routeAction.current = new CustomEvent('prompt:generator');
                     }}
                     onLint={openWikiLint}
                     onOpenInspection={openWikiInspection}
                     onOpenWorkflow={setWorkflowId}
                     onGenerateFromRaw={() => {
-                      nav('wiki');
+                      if (!nav('wiki')) return;
                       routeAction.current = new CustomEvent('wiki:generate');
                     }}
                   />
@@ -663,7 +702,7 @@ function Workspace() {
                     onOpenDraft={setReviewDraftId}
                     onOpenWiki={(id) => openReviewReference({ kind: 'wiki', id })}
                     onOpenRaw={(id) => {
-                      nav('raw', id);
+                      if (!nav('raw', id)) return;
                       setRawOriginal(true);
                     }}
                   />
@@ -675,7 +714,7 @@ function Workspace() {
                     initialFocusMaterials={workItemTarget?.focusMaterials}
                     raws={raws}
                     onOpenRaw={(id) => {
-                      nav('raw', id);
+                      if (!nav('raw', id)) return;
                       setRawOriginal(true);
                     }}
                     onChanged={() => setWorkItemsRevision((value) => value + 1)}
@@ -684,12 +723,13 @@ function Workspace() {
                 {page === 'blueprint' && (
                   <ProductBlueprintPage
                     onOpenWeeklyReview={openWeeklyReview}
-                    key={navigationGeneration}
+                    navigationGeneration={navigationGeneration}
                     onOpenWorkItem={openWorkItem}
-                    onDirtyChange={setBlueprintDirty}
+                    onDirtyChange={setDirty}
+                    onStudioDirtyChange={setStudioDirty}
                     onBusyChange={setBlueprintBusy}
                     onOpenRaw={(id) => {
-                      nav('raw', id);
+                      if (!nav('raw', id)) return;
                       setRawOriginal(true);
                     }}
                   />
@@ -734,7 +774,7 @@ function Workspace() {
                     initialAudit={pendingAudit}
                     initialCheck={wikiCheckEntry}
                     onOpenRaw={(id, target) => {
-                      nav('raw', id);
+                      if (!nav('raw', id)) return;
                       setRawCitation(target ?? null);
                     }}
                     onChanged={refresh}
@@ -746,13 +786,14 @@ function Workspace() {
                     onOpenDraft={setReviewDraftId}
                     onOpenWorkflow={setWorkflowId}
                     onImport={() => {
-                      nav('raw');
+                      if (!nav('raw')) return;
                       setOpenImport(true);
                     }}
                   />
                 )}
                 {page === 'prompt' && (
                   <PromptLibraryPage
+                    onDirtyChange={setDirty}
                     onChanged={refresh}
                     onOpenWiki={(id) => openReviewReference({ kind: 'wiki', id })}
                   />
@@ -768,7 +809,7 @@ function Workspace() {
                   <SettingsPage
                     onImported={refresh}
                     onOpenExampleTask={(task) => {
-                      nav('prompt');
+                      if (!nav('prompt')) return;
                       routeAction.current = new CustomEvent('prompt:generator', { detail: { task } });
                     }}
                   />

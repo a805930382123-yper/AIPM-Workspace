@@ -146,6 +146,7 @@ export function WikiPage({
       <div role="tabpanel" id="wiki-view-ask" aria-labelledby="wiki-tab-ask" hidden={activeSubView !== 'ask'}>
         {hasOpenedAsk && (
           <WikiQuestionPanel
+            active={activeSubView === 'ask'}
             onOpenWiki={openWiki}
             onOpenRaw={onOpenRaw}
             onOpenDraft={(id) => onOpenDraft?.(id)}

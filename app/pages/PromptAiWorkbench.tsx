@@ -92,6 +92,7 @@ export function PromptAiWorkbench({
   onLibrary,
   onSaved,
   categories,
+  onDirtyChange,
   initialTask = '',
 }: {
   mode: 'generator' | 'optimizer';
@@ -99,6 +100,7 @@ export function PromptAiWorkbench({
   onSaved: (promptId?: string) => void;
   categories: PromptCategory[];
   initialTask?: string;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const modelDisabled = useLlmDisabled();
   const [schema, setSchema] = useState<{ templates: Array<{ id: string; label: string }> } | null>(null);
@@ -130,6 +132,11 @@ export function PromptAiWorkbench({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const dirty = !confirmed && Boolean(task.trim() || brief || original.trim() || supplement.trim() || preview);
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [onDirtyChange, dirty]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   const sequence = useRef(0);
   const restoreGeneration = useRef(0);
   const activeController = useRef<AbortController | null>(null);
@@ -458,7 +465,13 @@ export function PromptAiWorkbench({
           <p className="eyebrow">{mode === 'generator' ? 'Prompt Generator' : 'Prompt Optimizer'} · 预览草稿</p>
           <h2>{mode === 'generator' ? '从任务生成 Prompt' : '检查并优化 Prompt'}</h2>
         </div>
-        <button type="button" className="secondary-button" onClick={() => onLibrary()}>
+        <button
+          type="button"
+          className="secondary-button"
+          onClick={() => {
+            if (!dirty || window.confirm('存在未保存的输入，确定切换页签吗？')) onLibrary();
+          }}
+        >
           返回模板库
         </button>
       </div>

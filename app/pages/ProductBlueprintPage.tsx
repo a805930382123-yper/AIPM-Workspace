@@ -1,5 +1,6 @@
 import { SlidingIndicator } from '../motion';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { hasStudioDrafts, type StudioSessions } from './product-blueprint/studioSessionStore';
 import { BlueprintWorkspace } from './product-blueprint/BlueprintWorkspace';
 import { WeeklyPlanPanel } from './weekly-plan/WeeklyPlanPanel';
 import { updateRouteQuery } from '../router/routes';
@@ -12,16 +13,29 @@ export function ProductBlueprintPage({
   onOpenWeeklyReview,
   onDirtyChange,
   onBusyChange,
+  onStudioDirtyChange,
+  navigationGeneration = 0,
 }: {
   onOpenRaw: (id: string) => void;
   onOpenWorkItem?: (id: string) => void;
   onOpenWeeklyReview?: (week: string) => void;
   onDirtyChange: (dirty: boolean) => void;
   onBusyChange: (busy: boolean) => void;
+  onStudioDirtyChange?: (dirty: boolean) => void;
+  navigationGeneration?: number;
 }) {
-  const [tab, setTab] = useState(() =>
-    new URLSearchParams(window.location.search).get('blueprintTab') === 'weekly' ? 'weekly' : 'blueprint',
+  const readTab = () =>
+    new URLSearchParams(window.location.search).get('blueprintTab') === 'weekly' ? 'weekly' : 'blueprint';
+  const [tab, setTab] = useState(readTab);
+  useEffect(() => {
+    setTab(readTab());
+  }, [navigationGeneration]);
+  const [studioSessions] = useState<StudioSessions>(() => new Map());
+  const reportStudioDirty = useCallback(
+    () => onStudioDirtyChange?.(hasStudioDrafts(studioSessions)),
+    [onStudioDirtyChange, studioSessions],
   );
+  useEffect(() => () => onStudioDirtyChange?.(false), [onStudioDirtyChange]);
   const dirty = useRef(false);
   const busy = useRef(false);
   const reportDirty = useCallback(
@@ -79,9 +93,12 @@ export function ProductBlueprintPage({
         )}
       </nav>
       {tab === 'weekly' ? (
-        <WeeklyPlanPanel onDirtyChange={reportDirty} onBusyChange={reportBusy} />
+        <WeeklyPlanPanel key={navigationGeneration} onDirtyChange={reportDirty} onBusyChange={reportBusy} />
       ) : (
         <BlueprintWorkspace
+          key={navigationGeneration}
+          studioSessions={studioSessions}
+          onStudioChange={reportStudioDirty}
           onOpenRaw={onOpenRaw}
           onOpenWorkItem={onOpenWorkItem}
           onDirtyChange={reportDirty}

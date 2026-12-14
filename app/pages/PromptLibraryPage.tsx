@@ -1,5 +1,5 @@
 import { SlidingIndicator } from '../motion';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { promptSourceLabels } from '../api';
 import '../prompt.css';
 import { PromptAiWorkbench } from './PromptAiWorkbench.tsx';
@@ -13,10 +13,14 @@ import { usePromptLibrary } from './prompt/usePromptLibrary';
 export function PromptLibraryPage({
   onChanged,
   onOpenWiki,
+  onDirtyChange,
 }: {
   onChanged: () => void;
   onOpenWiki: (id: string) => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
+  const [feedbackDirty, setFeedbackDirty] = useState(false);
+  const [workbenchDirty, setWorkbenchDirty] = useState(false);
   const [showTemplates, setShowTemplates] = useState(false);
   const {
     workbench,
@@ -37,6 +41,8 @@ export function PromptLibraryPage({
     selectedId,
     activeDetail,
     form,
+    editorDirty,
+    variablesDirty,
     baseVersion,
     versions,
     viewVersion,
@@ -77,6 +83,11 @@ export function PromptLibraryPage({
     wikiTitle,
     openLibrary,
   } = usePromptLibrary(onChanged);
+  const dirty = workbench === 'library' ? editorDirty || variablesDirty || feedbackDirty : workbenchDirty;
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [onDirtyChange, dirty]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
   return (
     <div className="page prompt-page">
@@ -126,7 +137,13 @@ export function PromptLibraryPage({
             className={`prompt-tab ${workbench === id ? 'active' : ''}`}
             aria-current={workbench === id ? 'page' : undefined}
             onClick={() => {
+              if (id === workbench) return;
+              if (dirty && !window.confirm('存在未保存的输入，确定切换页签吗？')) return;
               if (id !== 'library') setShowTemplates(false);
+              if (workbench === 'library' && dirty) {
+                cancelEdit();
+                updateValues({});
+              }
               setWorkbench(id);
             }}
           >
@@ -142,6 +159,7 @@ export function PromptLibraryPage({
           onLibrary={openLibrary}
           onSaved={refreshCommittedPrompt}
           categories={categories}
+          onDirtyChange={setWorkbenchDirty}
         />
       ) : (
         <>
@@ -290,6 +308,7 @@ export function PromptLibraryPage({
                   linkById={linkById}
                   onBack={backToCurrent}
                   onOpenWiki={onOpenWiki}
+                  onFeedbackDirtyChange={setFeedbackDirty}
                 />
               ) : shownPrompt ? (
                 <PromptDetail
@@ -317,6 +336,7 @@ export function PromptLibraryPage({
                   }}
                   onOpenVersion={openVersion}
                   onOpenWiki={onOpenWiki}
+                  onFeedbackDirtyChange={setFeedbackDirty}
                 />
               ) : (
                 <div className="detail-empty">

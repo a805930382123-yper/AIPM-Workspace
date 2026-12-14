@@ -2,7 +2,8 @@ import { BlurSwap, SlidingIndicator } from '../../motion';
 import { StudioPanel } from './StudioPanel';
 import { BlueprintCanvas } from './BlueprintCanvas';
 import { equalFields } from '../../equalFields';
-import { useEffect, useState } from 'react';
+import type { StudioSessions } from './studioSessionStore';
+import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, dateText } from '../../api/client';
 import {
   createBlueprint,
@@ -103,12 +104,16 @@ export function BlueprintWorkspace({
   onDirtyChange,
   onBusyChange,
   onOpenWeek,
+  studioSessions,
+  onStudioChange,
 }: {
   onOpenRaw: (id: string) => void;
   onOpenWorkItem: (id: string) => void;
   onDirtyChange: (dirty: boolean) => void;
   onBusyChange: (busy: boolean) => void;
   onOpenWeek: (week: string) => void;
+  studioSessions: StudioSessions;
+  onStudioChange: () => void;
 }) {
   const [items, setItems] = useState<Blueprint[]>([]);
   const [listErrors, setListErrors] = useState<{ id: string; message: string }[]>([]);
@@ -119,6 +124,7 @@ export function BlueprintWorkspace({
     return extraTabs.find(([key]) => key === section)?.[0] ?? 'background';
   });
   const [canvas, setCanvas] = useState(!new URLSearchParams(window.location.search).has('blueprintSection'));
+  const detailRequest = useRef(0);
   const [studioKey, setStudioKey] = useState(0);
   const [restricted, setRestricted] = useState<[string, string][]>([]);
   const [review, setReview] = useState<string | null>(null);
@@ -189,10 +195,12 @@ export function BlueprintWorkspace({
   }, [canvas]);
   const open = async (id: string) => {
     if (hasUnsavedChanges && !window.confirm('存在未保存的修改，确定离开当前构想吗？')) return;
+    const request = ++detailRequest.current;
     setError('');
     setBusy(true);
     try {
       const next = await getBlueprint(id);
+      if (request !== detailRequest.current) return;
       setDetail(next);
       setDraft(next.blueprint);
       setReview(null);
@@ -201,9 +209,9 @@ export function BlueprintWorkspace({
       setCanvas(true);
       setStudioKey((v) => v + 1);
     } catch (e) {
-      fail(e);
+      if (request === detailRequest.current) fail(e);
     } finally {
-      setBusy(false);
+      if (request === detailRequest.current) setBusy(false);
     }
   };
   useEffect(() => {
@@ -222,13 +230,23 @@ export function BlueprintWorkspace({
       )
       .catch(fail);
     const id = new URLSearchParams(window.location.search).get('blueprint');
+    const request = ++detailRequest.current;
     if (id)
       void getBlueprint(id)
         .then((next) => {
+          if (request !== detailRequest.current) return;
           setDetail(next);
           setDraft(next.blueprint);
+          setStudioKey((v) => v + 1);
         })
-        .catch(fail);
+        .catch((error) => {
+          if (request === detailRequest.current) fail(error);
+        });
+    return () => {
+      detailRequest.current++;
+      onDirtyChange(false);
+      onBusyChange(false);
+    };
   }, []);
   const save = async () => {
     if (!draft || !detail || tab === 'ai' || tab === 'verification' || tab === 'snapshots') return;
@@ -246,6 +264,7 @@ export function BlueprintWorkspace({
     }
   };
   const create = async () => {
+    detailRequest.current++;
     setBusy(true);
     setError('');
     try {
@@ -267,6 +286,7 @@ export function BlueprintWorkspace({
   };
   const back = () => {
     if (hasUnsavedChanges && !window.confirm('存在未保存的修改，确定返回列表吗？')) return;
+    detailRequest.current++;
     setCanvas(true);
     setStudioKey((v) => v + 1);
     setDetail(null);
@@ -282,6 +302,8 @@ export function BlueprintWorkspace({
     setError('');
     try {
       await deleteBlueprint(detail.blueprint.id, detail.blueprint.revision);
+      studioSessions.delete(detail.blueprint.id);
+      onStudioChange();
       setCanvas(true);
       setStudioKey((v) => v + 1);
       setDetail(null);
@@ -382,14 +404,19 @@ export function BlueprintWorkspace({
         <StudioPanel
           key={studioKey}
           detail={detail}
+          sessions={studioSessions}
+          onSessionChange={onStudioChange}
           choices={choices}
           restricted={restricted}
-          dirty={anyDirty}
+          dirty={hasUnsavedChanges}
           busy={busy}
           setBusy={setBusy}
           create={async (brief) => {
+            const request = ++detailRequest.current;
             const next = await createBlueprint(brief.trim().slice(0, 80), '', { brief: brief.trim() });
+            if (request !== detailRequest.current) return next;
             applyDetail(next);
+            setItems((current) => [next.blueprint, ...current]);
             setSelectedId(next.blueprint.id);
             return next;
           }}
@@ -445,7 +472,14 @@ export function BlueprintWorkspace({
               </span>
             </div>
             <div>
-              <button type="button" disabled={busy} onClick={() => setCanvas(!canvas)}>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  if (!canvas) selectTab('background');
+                  setCanvas(!canvas);
+                }}
+              >
                 {canvas ? '切换旧表单' : '产品全景画布'}
               </button>
               <button type="button" disabled={busy || !anyDirty} onClick={() => void saveDocument()}>

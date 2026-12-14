@@ -1,3 +1,4 @@
+import { inspectSource } from '../components/InspectorDrawer';
 import { Fragment } from 'react';
 import { AnimatePresence, m } from 'motion/react';
 import { BlurSwap, isMotionDisabled, useToast } from '../motion';
@@ -34,6 +35,7 @@ type Props = {
   body: string;
   onView: (view: DraftView) => void;
   onBack: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
   backLabel?: string;
   onOpenRaw: (id: string, target?: RawCitationTarget) => void;
   onOpenWiki?: (id: string) => void;
@@ -102,6 +104,7 @@ function RawOutcomeReviewContent({
   body,
   onView,
   onBack,
+  onDirtyChange,
   backLabel,
   onOpenRaw,
   onOpenWiki,
@@ -256,6 +259,15 @@ function RawOutcomeReviewContent({
   const disabled =
     !!busy || readOnly || !!recovering || pendingRecovery || deferred || advancedDirty || advancedBusy || noteSaving;
   const editing = !!edit || noteDirty;
+  const dirty = editing || Boolean(adjustment) || advancedDirty;
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [onDirtyChange, dirty]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+  const canLeaveReview = !editing || Boolean(onDirtyChange);
+  const openWiki = (id: string) => {
+    if (!inspectSource({ kind: 'wiki', id }) && canLeaveReview) onOpenWiki?.(id);
+  };
   const selectablePageIds = filteredCards
     .filter(
       ({ page, change, committed }) =>
@@ -268,7 +280,8 @@ function RawOutcomeReviewContent({
     )
     .map(({ page }) => page.pageId);
   const allSelectableChosen = selectablePageIds.length > 0 && selectablePageIds.every((id) => chosen.includes(id));
-  const navigationDisabled = !!busy || editing || noteSaving;
+  const previewDisabled = !!busy || noteSaving;
+  const navigationDisabled = previewDisabled || editing;
   const missingDependencies = cards.filter(
     ({ page, change }) =>
       chosen.includes(page.pageId) &&
@@ -486,7 +499,10 @@ function RawOutcomeReviewContent({
         await discardDraft(view.id, view.revision);
         toast({ message: '本次成果已全部不采纳' });
         await onCommitted();
-        if (mounted.current) onBack();
+        if (mounted.current) {
+          onDirtyChange?.(false);
+          onBack();
+        }
         return;
       }
       const next = await finishDraftReview(view.id, view.revision);
@@ -618,10 +634,16 @@ function RawOutcomeReviewContent({
           <DraftModelNotice provenance={view.modelProvenance} />
         </div>
         <div className="heading-actions">
-          <button className="secondary-button" onClick={onBack} disabled={navigationDisabled}>
+          <button className="secondary-button" onClick={onBack} disabled={previewDisabled || !canLeaveReview}>
             {backLabel ?? '返回'}
           </button>
-          <button className="text-button" onClick={() => onOpenRaw(view.rawId)} disabled={navigationDisabled}>
+          <button
+            className="text-button"
+            onClick={() => {
+              if (!inspectSource({ kind: 'raw', id: view.rawId }) && canLeaveReview) onOpenRaw(view.rawId);
+            }}
+            disabled={previewDisabled}
+          >
             查看原始资料
           </button>
         </div>
@@ -698,16 +720,12 @@ function RawOutcomeReviewContent({
           </p>
           <div className="heading-actions">
             {operation.sourceId && (
-              <button
-                className="text-button"
-                disabled={navigationDisabled}
-                onClick={() => onOpenWiki?.(operation.sourceId!)}
-              >
+              <button className="text-button" disabled={previewDisabled} onClick={() => openWiki(operation.sourceId!)}>
                 打开正式来源笔记
               </button>
             )}
             {operation.wikiIds.map((id, index) => (
-              <button className="text-button" disabled={navigationDisabled} key={id} onClick={() => onOpenWiki?.(id)}>
+              <button className="text-button" disabled={previewDisabled} key={id} onClick={() => openWiki(id)}>
                 打开正式主题{operation.wikiIds.length > 1 ? ` ${index + 1}` : ''}
               </button>
             ))}
@@ -725,7 +743,7 @@ function RawOutcomeReviewContent({
           <p>{operation.error?.message ?? '可继续完成已确认的选集。'}</p>
           <p>已落盘 {operation.writtenWikiIds.length} 项。继续时复用上次确认的成果。</p>
           {operation.writtenWikiIds.map((id, index) => (
-            <button key={id} className="text-button" disabled={navigationDisabled} onClick={() => onOpenWiki?.(id)}>
+            <button key={id} className="text-button" disabled={previewDisabled} onClick={() => openWiki(id)}>
               打开已落盘记录 {index + 1}
             </button>
           ))}
@@ -1024,11 +1042,7 @@ function RawOutcomeReviewContent({
                       <span>
                         {change.action === 'noop' ? '已检查，无需变更' : '已入库'}
                         {resultId && (
-                          <button
-                            className="text-button"
-                            disabled={navigationDisabled}
-                            onClick={() => onOpenWiki?.(resultId)}
-                          >
+                          <button className="text-button" disabled={previewDisabled} onClick={() => openWiki(resultId)}>
                             打开正式主题
                           </button>
                         )}
@@ -1070,11 +1084,7 @@ function RawOutcomeReviewContent({
                 {target && (
                   <p>
                     目标{' '}
-                    <button
-                      className="text-button"
-                      disabled={navigationDisabled}
-                      onClick={() => onOpenWiki?.(target.id)}
-                    >
+                    <button className="text-button" disabled={previewDisabled} onClick={() => openWiki(target.id)}>
                       {target.title}
                     </button>{' '}
                     · v{change?.baseRevision}
@@ -1088,8 +1098,8 @@ function RawOutcomeReviewContent({
                       <div key={candidate.id} className="heading-actions">
                         <button
                           className="text-button"
-                          disabled={navigationDisabled}
-                          onClick={() => onOpenWiki?.(candidate.id)}
+                          disabled={previewDisabled}
+                          onClick={() => openWiki(candidate.id)}
                         >
                           {candidate.title}
                         </button>
@@ -1295,8 +1305,10 @@ function RawOutcomeReviewContent({
                             ) : (
                               <button
                                 className="text-button"
-                                disabled={navigationDisabled || !view.rawSha256}
+                                disabled={previewDisabled}
                                 onClick={() =>
+                                  !inspectSource({ kind: 'raw', id: ref.rawId, start: ref.start, quote: ref.quote }) &&
+                                  canLeaveReview &&
                                   view.rawSha256 &&
                                   onOpenRaw(view.rawId, {
                                     rawId: view.rawId,

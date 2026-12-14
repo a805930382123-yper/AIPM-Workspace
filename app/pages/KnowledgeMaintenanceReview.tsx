@@ -2,7 +2,8 @@ import type { RawCitationTarget } from '../components/WikiQuestionPanel';
 import { answerCitation, inspectionEvidence } from '../api';
 import { StructuredNoteEditor } from '../components/StructuredNoteEditor';
 import { moveDraftUnits } from '../api';
-import { useState } from 'react';
+import { inspectSource } from '../components/InspectorDrawer';
+import { useEffect, useRef, useState } from 'react';
 import { api, confirmDraft, draftView, type DraftView } from '../api';
 import { DraftModelNotice } from './draft-review/DraftModelNotice';
 import { renderStructuredNote } from '../../services/wiki/structured-note';
@@ -29,6 +30,7 @@ export function KnowledgeMaintenanceReview({
   body,
   onView,
   onBack,
+  onDirtyChange,
   backLabel,
   onOpenRaw,
   onCommitted,
@@ -38,6 +40,7 @@ export function KnowledgeMaintenanceReview({
   body: string;
   onView: (view: DraftView) => void;
   onBack: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
   backLabel?: string;
   onOpenRaw: (id: string, target?: RawCitationTarget) => void;
   onOpenWiki?: (id: string) => void;
@@ -51,6 +54,33 @@ export function KnowledgeMaintenanceReview({
   const changes = view.maintenance!.changes,
     accepted = changes.filter((c) => c.decision === 'accept' && !c.committedOperationId),
     readOnly = view.status !== 'pending_confirmation';
+  const dirty = Object.keys(editing).length > 0 || noteDirty;
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [onDirtyChange, dirty]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+  const evidenceRequest = useRef(0);
+  useEffect(
+    () => () => {
+      evidenceRequest.current++;
+    },
+    [view.id],
+  );
+  const openEvidence = async (trigger: HTMLElement, read: () => ReturnType<typeof answerCitation>) => {
+    const request = ++evidenceRequest.current;
+    setError('');
+    try {
+      const current = await read();
+      if (request !== evidenceRequest.current) return;
+      const { kind, recordId: id, quote, start, end, bodySha256 } = current;
+      if (inspectSource({ kind, id, quote, start }, trigger)) return;
+      if (kind === 'wiki') onOpenWiki?.(id);
+      else onOpenRaw(id, { rawId: id, quote, start, end, bodySha256 });
+    } catch (error) {
+      if (request === evidenceRequest.current)
+        setError(error instanceof Error && error.message ? error.message : '无法读取依据，请重试。');
+    }
+  };
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
     setError('');
@@ -249,21 +279,13 @@ export function KnowledgeMaintenanceReview({
                   </p>
                   <button
                     className="text-button"
-                    onClick={() =>
-                      void run(async () => {
-                        if (view.input?.kind !== 'inspection') return;
-                        const current = await inspectionEvidence(view.input.inspectionId, f.id, c.id);
-                        if (current.kind === 'wiki') onOpenWiki?.(current.recordId);
-                        else
-                          onOpenRaw(current.recordId, {
-                            rawId: current.recordId,
-                            start: current.start,
-                            end: current.end,
-                            quote: current.quote,
-                            bodySha256: current.bodySha256,
-                          });
-                      })
-                    }
+                    onClick={(event) => {
+                      const input = view.input;
+                      if (input?.kind === 'inspection')
+                        void openEvidence(event.currentTarget, () =>
+                          inspectionEvidence(input.inspectionId, f.id, c.id),
+                        );
+                    }}
                   >
                     打开检查真实依据
                   </button>
@@ -294,21 +316,11 @@ export function KnowledgeMaintenanceReview({
               <p>原句：{c.quote}</p>
               <button
                 className="text-button"
-                onClick={() =>
-                  void run(async () => {
-                    if (view.input?.kind !== 'question_answer') return;
-                    const current = await answerCitation(view.input.resultId, c.id);
-                    if (current.kind === 'wiki') onOpenWiki?.(current.recordId);
-                    else
-                      onOpenRaw(current.recordId, {
-                        rawId: current.recordId,
-                        start: current.start,
-                        end: current.end,
-                        quote: current.quote,
-                        bodySha256: current.bodySha256,
-                      });
-                  })
-                }
+                onClick={(event) => {
+                  const input = view.input;
+                  if (input?.kind === 'question_answer')
+                    void openEvidence(event.currentTarget, () => answerCitation(input.resultId, c.id));
+                }}
               >
                 打开真实依据
               </button>
@@ -318,7 +330,10 @@ export function KnowledgeMaintenanceReview({
       ) : (
         <details className="panel draft-card-body">
           <summary>原文、来源笔记与事实目录</summary>
-          <button className="text-button" onClick={() => onOpenRaw(view.rawId)}>
+          <button
+            className="text-button"
+            onClick={() => inspectSource({ kind: 'raw', id: view.rawId }) || onOpenRaw(view.rawId)}
+          >
             打开 Raw
           </button>
           <pre className="draft-raw-preview">{body}</pre>
@@ -344,6 +359,20 @@ export function KnowledgeMaintenanceReview({
               {p.source_evidence.map((e) => (
                 <p key={e.id}>
                   原句 [{e.start}, {e.end})：{e.quote}
+                  <button
+                    className="text-button"
+                    onClick={() => {
+                      if (!inspectSource({ kind: 'raw', id: e.rawId, quote: e.quote, start: e.start }))
+                        onOpenRaw(
+                          e.rawId,
+                          view.rawSha256 && e.rawId === view.rawId
+                            ? { rawId: e.rawId, quote: e.quote, start: e.start, end: e.end, bodySha256: view.rawSha256 }
+                            : undefined,
+                        );
+                    }}
+                  >
+                    打开原句
+                  </button>
                 </p>
               ))}
             </section>
@@ -488,6 +517,19 @@ export function KnowledgeMaintenanceReview({
                 </label>
                 <button className="secondary-button" disabled={disabled} onClick={() => void review(c, edit)}>
                   保存编辑并重新审核
+                </button>
+                <button
+                  className="text-button"
+                  disabled={busy}
+                  onClick={() =>
+                    setEditing((current) => {
+                      const next = { ...current };
+                      delete next[c.changeId];
+                      return next;
+                    })
+                  }
+                >
+                  取消编辑
                 </button>
               </>
             ) : (

@@ -1,3 +1,4 @@
+import { inspectSource } from '../components/InspectorDrawer';
 import { useEffect, useRef } from 'react';
 import { BlurSwap, useToast } from '../motion';
 import { KnowledgeMaintenanceReview } from './KnowledgeMaintenanceReview';
@@ -18,13 +19,23 @@ export function DraftReviewPage(props: DraftReviewPageProps) {
 function DraftReviewPageContent({
   draftId,
   onBack,
+  onDirtyChange,
   onCommitted,
   onOpenRaw,
   onOpenWorkflow,
   onOpenWiki,
   backLabel,
 }: DraftReviewPageProps) {
-  const state = useDraftReviewState({ draftId, onBack, onCommitted, onOpenRaw, onOpenWorkflow, onOpenWiki, backLabel });
+  const state = useDraftReviewState({
+    draftId,
+    onBack,
+    onDirtyChange,
+    onCommitted,
+    onOpenRaw,
+    onOpenWorkflow,
+    onOpenWiki,
+    backLabel,
+  });
   const {
     noteDirty,
     setNoteDirty,
@@ -51,6 +62,12 @@ function DraftReviewPageContent({
     discard,
     confirm,
   } = state;
+  const legacyView = view && !view.maintenance && !view.input && !view.outcomeDigest;
+  const unsaved = legacyDirty || noteDirty;
+  useEffect(() => {
+    if (legacyView) onDirtyChange?.(unsaved);
+  }, [legacyView, onDirtyChange, unsaved]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   const toast = useToast();
   const reported = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -90,6 +107,7 @@ function DraftReviewPageContent({
         body={body}
         onView={applyMaintenance}
         onBack={onBack}
+        onDirtyChange={onDirtyChange}
         backLabel={backLabel}
         onOpenRaw={onOpenRaw}
         onOpenWiki={onOpenWiki}
@@ -106,6 +124,7 @@ function DraftReviewPageContent({
         body={body}
         onView={applyView}
         onBack={onBack}
+        onDirtyChange={onDirtyChange}
         backLabel={backLabel}
         onOpenRaw={onOpenRaw}
         onOpenWiki={onOpenWiki}
@@ -159,6 +178,7 @@ function DraftReviewPageContent({
         body={body}
         onView={applyMaintenance}
         onBack={onBack}
+        onDirtyChange={onDirtyChange}
         backLabel={backLabel}
         onOpenRaw={onOpenRaw}
         onOpenWiki={onOpenWiki}
@@ -363,7 +383,10 @@ function DraftReviewPageContent({
                   {sourceLabels[view.raw?.sourceType ?? 'other']} · {view.raw?.sourceName ?? ''}
                 </p>
               </div>
-              <button className="text-button" onClick={() => onOpenRaw(view.rawId)}>
+              <button
+                className="text-button"
+                onClick={() => inspectSource({ kind: 'raw', id: view.rawId }) || onOpenRaw(view.rawId)}
+              >
                 打开 Raw <span>›</span>
               </button>
             </div>

@@ -101,6 +101,10 @@ export type KnowledgeAnswer = {
   saves: SaveAttempt[];
   draftId?: string;
 };
+export type KnowledgeAnswerSummary = Pick<
+  KnowledgeAnswer,
+  'id' | 'question' | 'status' | 'stage' | 'createdAt' | 'updatedAt'
+>;
 const object = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v),
   uuid = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9-]{36}$/i.test(v);
 function validAnswer(v: unknown): v is KnowledgeAnswer {
@@ -367,7 +371,13 @@ export class KnowledgeAnswerService {
   }
   async initialize() {
     await mkdir(this.dir(), { recursive: true });
-    for (const { value } of (await scanJsonRecords<KnowledgeAnswer>(this.dir(), validAnswer, this.deps.root)).records)
+    for (const { value } of (await scanJsonRecords<KnowledgeAnswer>(this.dir(), validAnswer, this.deps.root)).records) {
+      const save = value.saves.at(-1);
+      const saveInterrupted = value.stage === 'saving_draft' || save?.status === 'planning';
+      if (save && saveInterrupted) {
+        save.status = 'failed';
+        save.error = '上次保存中断，原回答已保留。';
+      }
       if (value.status === 'running') {
         await this.put({
           ...value,
@@ -375,7 +385,10 @@ export class KnowledgeAnswerService {
           stage: 'failed',
           error: { code: 'ANSWER_INTERRUPTED', message: '上次回答中断，已用次数保留；不会自动重发，请明确重试。' },
         });
+      } else if (saveInterrupted) {
+        await this.put({ ...value, stage: value.status === 'partial' ? 'completed' : value.status });
       }
+    }
   }
   async get(id: string): Promise<KnowledgeAnswer | undefined> {
     if (!uuid(id)) return;
@@ -386,6 +399,37 @@ export class KnowledgeAnswerService {
       .map((r) => r.value)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     return records[0] ? this.read(records[0].id) : undefined;
+  }
+  async listSummaries(limit = 20): Promise<{ items: KnowledgeAnswerSummary[]; latestSuccessfulId: string | null }> {
+    const records = (await scanJsonRecords(this.dir(), validAnswer, this.deps.root)).records
+      .map(({ value }) => value)
+      .sort(
+        (a, b) =>
+          b.updatedAt.localeCompare(a.updatedAt) || b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id),
+      );
+    const items: KnowledgeAnswerSummary[] = [];
+    let latestSuccessfulId: string | null = null;
+    for (const { id } of records) {
+      let answer;
+      try {
+        answer = await this.read(id);
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          'code' in error &&
+          ['MEETING_SOURCE_RESTRICTED', 'KNOWLEDGE_SOURCE_MISSING'].includes(String(error.code))
+        )
+          continue;
+        throw error;
+      }
+      if (!answer) continue;
+      const { question, status, stage, createdAt, updatedAt } = answer;
+      if (items.length < limit) items.push({ id, question, status, stage, createdAt, updatedAt });
+      if (!latestSuccessfulId && (status === 'completed' || status === 'partial') && answer.sections.length)
+        latestSuccessfulId = id;
+      if (items.length >= limit && latestSuccessfulId) break;
+    }
+    return { items, latestSuccessfulId };
   }
   async read(id: string): Promise<KnowledgeAnswer | undefined> {
     const r = await this.get(id);

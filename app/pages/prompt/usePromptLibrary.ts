@@ -31,6 +31,7 @@ export function usePromptLibrary(onChanged: () => void) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<{ prompt: Prompt; wikiLinks: PromptWikiLink[] } | null>(null);
   const [form, setForm] = useState<PromptInput | null>(null);
+  const [initialForm, setInitialForm] = useState<PromptInput | null>(null);
   const [baseVersion, setBaseVersion] = useState<number | null>(null);
   const [versions, setVersions] = useState<PromptVersion[]>([]);
   const [viewVersion, setViewVersion] = useState<PromptVersion | null>(null);
@@ -108,7 +109,9 @@ export function usePromptLibrary(onChanged: () => void) {
       setError('');
       setNotice('');
       setBaseVersion(null);
-      setForm(initial ?? emptyInput(defaultCategoryId));
+      const next = initial ?? emptyInput(defaultCategoryId);
+      setInitialForm(next);
+      setForm(next);
       // A retry of the *same* new-prompt session keeps its requestId; an id already claimed by an
       // in-flight create belongs to a different form and must never be reused for this one.
       if (initial || (requestId.current && inflightRequestIds.current.has(requestId.current))) requestId.current = null;
@@ -299,7 +302,9 @@ export function usePromptLibrary(onChanged: () => void) {
     setPreviewMissing([]);
     setCopy({ status: 'idle', text: '', message: '' });
     setBaseVersion(target.version);
-    setForm(inputOf(target));
+    const next = inputOf(target);
+    setInitialForm(next);
+    setForm(next);
   };
 
   const cancelEdit = () => {
@@ -494,10 +499,13 @@ export function usePromptLibrary(onChanged: () => void) {
       });
       return;
     }
+    const turn = renderRequest.current;
     try {
       await clipboard.writeText(finalBody);
+      if (turn !== renderRequest.current) return;
       setCopy({ status: 'done', text: finalBody, message: '已复制本次最终正文到剪贴板（模板与版本未改变）。' });
     } catch (e) {
+      if (turn !== renderRequest.current) return;
       setCopy({
         status: 'failed',
         text: finalBody,
@@ -591,6 +599,9 @@ export function usePromptLibrary(onChanged: () => void) {
     selectedId,
     activeDetail,
     form,
+    editorDirty: !!form && JSON.stringify(form) !== JSON.stringify(initialForm),
+    variablesDirty:
+      Object.values(values).some((value) => value.trim()) && (copy.status !== 'done' || finalBody !== copy.text),
     baseVersion,
     versions,
     viewVersion,

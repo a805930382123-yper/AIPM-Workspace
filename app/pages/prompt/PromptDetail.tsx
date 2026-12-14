@@ -1,3 +1,4 @@
+import { inspectSource } from '../../components/InspectorDrawer';
 import { useEffect, useRef, useState } from 'react';
 import { BlurSwap, useToast } from '../../motion';
 import { renderTemplate } from '../../../services/prompt/variables';
@@ -30,6 +31,7 @@ export function PromptDetail({
   onDelete,
   onOpenVersion,
   onOpenWiki,
+  onFeedbackDirtyChange,
 }: {
   prompt: Prompt;
   activeCategory?: PromptCategory;
@@ -53,6 +55,7 @@ export function PromptDetail({
   onDelete: () => void;
   onOpenVersion: (version: number) => void;
   onOpenWiki: (id: string) => void;
+  onFeedbackDirtyChange?: (dirty: boolean) => void;
 }) {
   const toast = useToast();
   const reported = useRef<CopyState | null>(null);
@@ -224,7 +227,10 @@ export function PromptDetail({
                   {link.status === 'resolved' && link.title ? (
                     <>
                       <code>{link.title}</code>
-                      <button className="text-button" onClick={() => onOpenWiki(link.id)}>
+                      <button
+                        className="text-button"
+                        onClick={() => inspectSource({ kind: 'wiki', id: link.id }) || onOpenWiki(link.id)}
+                      >
                         打开 Wiki ›
                       </button>
                     </>
@@ -251,6 +257,7 @@ export function PromptDetail({
         )}
       </details>
       <PromptFeedback
+        onDirtyChange={onFeedbackDirtyChange}
         key={`${prompt.id}-${prompt.version}`}
         promptId={prompt.id}
         promptName={prompt.name}

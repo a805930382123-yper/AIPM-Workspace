@@ -1,8 +1,14 @@
 import { ProposalDiff } from './ProposalDiff';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { api } from '../../api/client';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { newStudioDraft, type StudioDraftSnapshot, type StudioSessions } from './studioSessionStore';
+import { listBlueprintStudioRuns } from '../../api/product-blueprints';
+import { api, ApiError } from '../../api/client';
 import { getWeeklyPlanWriteToken } from '../../api/weekly-plans';
-import type { StudioEvent, StudioItem as Row } from '../../../services/product-blueprints/studio-runs';
+import type {
+  StudioEvent,
+  StudioItem as Row,
+  StudioRunSummary,
+} from '../../../services/product-blueprints/studio-runs';
 import type { BlueprintDetail } from '../../../services/product-blueprints/types';
 
 type Run = { id: string; status: string; rejected: number; items: Row[]; selectedRawIds: string[] };
@@ -25,6 +31,8 @@ const kinds: Record<Row['kind'], string> = {
 const labels = { raw: 'Raw', wiki: 'Wiki', workItems: '工作事项' };
 export function StudioPanel({
   detail,
+  sessions,
+  onSessionChange,
   choices,
   restricted,
   dirty,
@@ -34,6 +42,8 @@ export function StudioPanel({
   apply,
 }: {
   detail: BlueprintDetail | null;
+  sessions: StudioSessions;
+  onSessionChange: () => void;
   choices: Sources;
   restricted: [string, string][];
   dirty: boolean;
@@ -43,49 +53,126 @@ export function StudioPanel({
   apply: (d: BlueprintDetail) => void;
 }) {
   const b = detail?.blueprint;
-  const [brief, setBrief] = useState(''),
-    [query, setQuery] = useState(''),
-    [target, setTarget] = useState(''),
-    [selected, setSelected] = useState<Record<keyof Sources, string[]>>({ raw: [], wiki: [], workItems: [] });
-  const [runId, setRunId] = useState(''),
-    [items, setItems] = useState<Row[]>([]),
-    [ids, setIds] = useState<string[]>([]),
-    [phase, setPhase] = useState(''),
-    [error, setError] = useState(''),
-    [complete, setComplete] = useState(false);
-  const [corrections, setCorrections] = useState<Record<string, { quote?: string; rawId?: string }>>({});
+  const scope = useRef(b?.id ?? '__new__');
+  const [snapshot, setSnapshot] = useState(() => sessions.get(b?.id ?? '__new__') ?? newStudioDraft());
+  const draftRef = useRef(snapshot);
+  const update = useCallback(
+    (patch: Partial<StudioDraftSnapshot>) => {
+      const next = { ...draftRef.current, ...patch };
+      draftRef.current = next;
+      sessions.set(scope.current, next);
+      setSnapshot(next);
+      onSessionChange();
+    },
+    [onSessionChange, sessions],
+  );
+  const { brief, query, target, selected, activeRunId: runId } = snapshot;
+  const ids = snapshot.idsByRun[runId] ?? [];
+  const corrections = snapshot.correctionsByRun[runId] ?? {};
+  const setIds = (next: string[]) => update({ idsByRun: { ...draftRef.current.idsByRun, [runId]: next } });
+  const setCorrections = (next: typeof corrections) =>
+    update({ correctionsByRun: { ...draftRef.current.correctionsByRun, [runId]: next } });
+
+  const [items, setItems] = useState<Row[]>([]);
+  const [phase, setPhase] = useState('');
+  const [error, setError] = useState('');
+  const [listError, setListError] = useState('');
+  const [complete, setComplete] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [rejected, setRejected] = useState(0);
-  const controller = useRef<AbortController | null>(null);
-  useEffect(() => () => controller.current?.abort(), []);
+  const [runs, setRuns] = useState<StudioRunSummary[]>([]);
+  const [historyRefresh, refreshHistory] = useState(0);
   const [runSources, setRunSources] = useState<string[]>([]);
+  const [baseRevision, setBaseRevision] = useState<number>();
+  const controller = useRef<AbortController | null>(null);
+  const cancelledRun = useRef('');
+  useEffect(() => () => controller.current?.abort(), []);
+  const chooseRun = useCallback(
+    (id: string) => {
+      setItems([]);
+      setRunSources([]);
+      setRejected(0);
+      setComplete(false);
+      setBaseRevision(undefined);
+      setError('');
+      setPhase('');
+      update({ activeRunId: id });
+    },
+    [update],
+  );
+  useEffect(() => {
+    if (!b?.id) return;
+    const id = b.id;
+    const abort = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = async (remaining: number) => {
+      try {
+        const result = await listBlueprintStudioRuns(id, abort.signal);
+        if (abort.signal.aborted) return;
+        setRuns(result);
+        setListError('');
+        if (!controller.current && !draftRef.current.activeRunId && result[0]) chooseRun(result[0].id);
+        if (
+          remaining &&
+          cancelledRun.current &&
+          !result.some((run) => run.id === cancelledRun.current && !['running', 'interrupted'].includes(run.status))
+        )
+          timer = setTimeout(() => void load(remaining - 1), 200);
+      } catch (error) {
+        if (abort.signal.aborted) return;
+        setRuns([]);
+        if (error instanceof ApiError && [403, 404, 409].includes(error.status)) {
+          setItems([]);
+          setRunSources([]);
+          setComplete(false);
+          setPhase('');
+        }
+        setListError('无法读取历史生成轮次，请重新打开构想。');
+      }
+    };
+    void load(8);
+    return () => {
+      abort.abort();
+      clearTimeout(timer);
+    };
+  }, [b?.id, chooseRun, historyRefresh]);
+  const summary = runs.find((run) => run.id === runId);
   useEffect(() => {
     const id = b?.id;
-    if (!id || controller.current) return;
-    const last = window.sessionStorage.getItem('pb-studio-' + id);
-    if (!last) return;
+    if (!id || !runId || generating || summary?.accessible === false) return;
     const abort = new AbortController();
     void getWeeklyPlanWriteToken()
       .then((token) =>
-        api<Run>('/api/product-blueprints/' + id + '/ai-runs-v2/' + last, {
-          signal: abort.signal,
-          headers: { 'X-FMCG-Weekly-Plan-Token': token },
-        }),
+        token && !abort.signal.aborted
+          ? api<Run & { baseRevision: number }>('/api/product-blueprints/' + id + '/ai-runs-v2/' + runId, {
+              signal: abort.signal,
+              headers: { 'X-FMCG-Weekly-Plan-Token': token },
+            })
+          : null,
       )
       .then((run) => {
-        if (abort.signal.aborted || controller.current) return;
-        setRunId(run.id);
+        if (!run || abort.signal.aborted || controller.current) return;
         setItems(run.items);
         setRunSources(run.selectedRawIds);
         setRejected(run.rejected);
         setComplete(run.status === 'completed');
-        setPhase(run.status === 'completed' ? '已恢复上次草稿' : '上次生成未完成');
+        setBaseRevision(run.baseRevision);
+        setError('');
+        setPhase(run.status === 'completed' ? '已读取草稿' : run.status === 'cancelled' ? '已取消' : '生成未完成');
       })
       .catch((e) => {
-        if (!abort.signal.aborted) setError(e instanceof Error ? e.message : '无法恢复上次草稿');
+        if (abort.signal.aborted) return;
+        setItems([]);
+        setRunSources([]);
+        setRejected(0);
+        setComplete(false);
+        setPhase('');
+        setError(
+          e instanceof ApiError && [403, 404, 409].includes(e.status) ? '该轮次来源已受限或缺失。' : '无法读取该轮次。',
+        );
       });
     return () => abort.abort();
-  }, [b?.id]);
+  }, [b?.id, runId, generating, summary?.accessible, summary?.status]);
   const targets = b
     ? [
         ...b.features.map((x) => ['feature', x.id, x.title]),
@@ -120,11 +207,19 @@ export function StudioPanel({
     setPhase('正在准备草稿');
     setComplete(false);
     setItems([]);
-    setIds([]);
-    setRunId('');
-    setCorrections({});
+    setBaseRevision(undefined);
+    update({ activeRunId: '' });
+    cancelledRun.current = '';
+    let started = '';
     try {
       const doc = b ?? (await create(brief)).blueprint;
+      if (abort.signal.aborted) return;
+      if (scope.current === '__new__') {
+        sessions.delete(scope.current);
+        scope.current = doc.id;
+        update({});
+      }
+      setBaseRevision(doc.revision);
       const token = await getWeeklyPlanWriteToken();
       const [kind, id] = target.split(':');
       const response = await fetch('/api/product-blueprints/' + doc.id + '/ai-runs/stream', {
@@ -150,9 +245,9 @@ export function StudioPanel({
         if (!line.trim()) return;
         const e: StudioEvent | { type: 'error'; message: string } = JSON.parse(line);
         if (e.type === 'start') {
-          setRunId(e.runId);
+          started = e.runId;
+          update({ activeRunId: started });
           setRunSources(selected.raw);
-          window.sessionStorage.setItem('pb-studio-' + doc.id, e.runId);
           setPhase('正在生成草稿');
         } else if (e.type === 'item') setItems((old) => [...old, e.item]);
         else if (e.type === 'error') throw new Error(e.message);
@@ -174,6 +269,7 @@ export function StudioPanel({
       receive(buffer);
       if (!finished) throw new Error('草稿流已中断，请重试。');
     } catch (e) {
+      if (abort.signal.aborted) cancelledRun.current = started;
       setPhase(abort.signal.aborted ? '已取消' : '生成失败');
       if (!abort.signal.aborted) setError(e instanceof Error ? e.message : '生成失败');
     } finally {
@@ -181,10 +277,11 @@ export function StudioPanel({
       controller.current = null;
       setGenerating(false);
       setBusy(false);
+      refreshHistory((value) => value + 1);
     }
   };
   const action = async (mode: 'adopt' | 'infer' | 'discard' | 'correct', itemId?: string) => {
-    if (!b || busy || dirty) return;
+    if (!b || busy || dirty || (stale && mode !== 'adopt')) return;
     setBusy(true);
     setError('');
     try {
@@ -206,14 +303,48 @@ export function StudioPanel({
           body: JSON.stringify({ itemId, action: mode, ...(mode === 'correct' && itemId ? corrections[itemId] : {}) }),
         });
         setItems(run.items);
+        if (itemId) {
+          const next = { ...corrections };
+          delete next[itemId];
+          setCorrections(next);
+        }
+        refreshHistory((value) => value + 1);
       }
     } catch (e) {
+      if (
+        e instanceof ApiError &&
+        (e.status === 403 ||
+          (e.status === 409 && ['MEETING_SOURCE_RESTRICTED', 'KNOWLEDGE_SOURCE_MISSING'].includes(e.code)))
+      ) {
+        setItems([]);
+        setComplete(false);
+        refreshHistory((value) => value + 1);
+      }
       setError(e instanceof Error ? e.message : '操作失败');
     } finally {
       setBusy(false);
     }
   };
   const adopted = new Set(b?.batchAdoptions?.filter((x) => x.runId === runId).map((x) => x.itemId));
+  const revision = baseRevision ?? summary?.baseRevision;
+  const lastReceipt = b?.batchAdoptions?.filter((receipt) => receipt.runId === runId).at(-1);
+  const stale = revision !== undefined && b?.revision !== (lastReceipt?.revision ?? revision);
+  const recentComplete = runs.find((run) => run.accessible && run.status === 'completed' && run.itemCount > 0);
+  const emptyLatest =
+    !generating &&
+    summary &&
+    runs[0]?.id === summary.id &&
+    summary.accessible &&
+    !summary.itemCount &&
+    ['cancelled', 'failed', 'interrupted'].includes(summary.status);
+  const statuses: Record<StudioRunSummary['status'], string> = {
+    running: '生成中',
+    completed: '已完成',
+    cancelled: '已取消',
+    failed: '失败',
+    interrupted: '已中断',
+    restricted: '来源受限',
+  };
   return (
     <section className="pb-panel pb-studio">
       <h2>构想工作室</h2>
@@ -224,14 +355,14 @@ export function StudioPanel({
             rows={3}
             maxLength={12000}
             value={brief}
-            onChange={(e) => setBrief(e.target.value)}
+            onChange={(e) => update({ brief: e.target.value })}
             placeholder="描述目标用户、遇到的问题或希望验证的想法"
           />
         </label>
         <details>
           <summary>选择参考资料（已选 {Object.values(selected).flat().length}）</summary>
           <label>
-            搜索资料 <input value={query} onChange={(e) => setQuery(e.target.value)} />
+            搜索资料 <input value={query} onChange={(e) => update({ query: e.target.value })} />
           </label>
           {(Object.keys(labels) as (keyof Sources)[]).map((k) => (
             <fieldset key={k}>
@@ -244,9 +375,11 @@ export function StudioPanel({
                       type="checkbox"
                       checked={selected[k].includes(id)}
                       onChange={(e) =>
-                        setSelected({
-                          ...selected,
-                          [k]: e.target.checked ? [...selected[k], id] : selected[k].filter((v) => v !== id),
+                        update({
+                          selected: {
+                            ...selected,
+                            [k]: e.target.checked ? [...selected[k], id] : selected[k].filter((v) => v !== id),
+                          },
                         })
                       }
                     />
@@ -266,7 +399,7 @@ export function StudioPanel({
         {!!targets.length && (
           <label>
             深化目标{' '}
-            <select value={target} onChange={(e) => setTarget(e.target.value)}>
+            <select value={target} onChange={(e) => update({ target: e.target.value })}>
               <option value="">整份构想</option>
               {targets.map(([k, id, label]) => (
                 <option key={id} value={k + ':' + id}>
@@ -300,14 +433,40 @@ export function StudioPanel({
       </fieldset>
       {dirty && <p>请先保存画布修改。</p>}
       {generating && <button onClick={() => controller.current?.abort()}>取消生成</button>}
-      {phase && (
+      {!!runs.length && (
+        <label className="pb-field">
+          历史生成轮次
+          <select disabled={busy} value={runId} onChange={(event) => chooseRun(event.target.value)}>
+            {!runs.some((run) => run.id === runId) && <option value={runId}>当前轮次</option>}
+            {runs.map((run, index) => (
+              <option key={run.id} value={run.id}>
+                {runs.length - index} · {run.capability === 'refine_section' ? '局部深化' : '综合起草'} ·{' '}
+                {statuses[run.status]} · {run.itemCount} 项
+                {(run.updatedAt ?? run.createdAt) ? ' · ' + (run.updatedAt ?? run.createdAt) : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {emptyLatest && recentComplete && (
+        <p>
+          最近一轮没有留下候选。{' '}
+          <button disabled={busy} onClick={() => chooseRun(recentComplete.id)}>
+            切回最近已完成轮次
+          </button>
+        </p>
+      )}
+      {summary?.accessible === false && <p role="alert">该轮次来源已受限或缺失。</p>}
+      {listError && <p role="alert">{listError}</p>}
+      {stale && summary?.accessible !== false && <p>该轮次基于旧版构想，仅供参考。</p>}
+      {phase && summary?.accessible !== false && (
         <p role="status">
           {phase}
           {rejected > 0 && ' · ' + rejected + ' 条未通过校验，已排除'}
         </p>
       )}
       {error && <p role="alert">{error}</p>}
-      {!!items.length && (
+      {!!items.length && summary?.accessible !== false && (
         <section>
           <h3>草稿差异 · 待采纳内容</h3>
           {Object.entries(kinds).map(([kind, label]) => {
@@ -340,7 +499,7 @@ export function StudioPanel({
                             : '证据待核'}
                     </label>
                     <ProposalDiff row={row} b={b} />
-                    {row.status === 'evidence_pending' && (
+                    {row.status === 'evidence_pending' && !stale && (
                       <>
                         <p>{row.reason}</p>
                         <label>
