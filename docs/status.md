@@ -3,21 +3,13 @@
 <!-- ENG03 inserted:start -->
 ## 当前状态摘要
 
+- **FIX01 独立完整开发副本恢复整体 PASS（2026-12-14）**：标准全克隆基线 `0bc5137`（含 Agent Router V2 与 `GPT-6.3-Astra Medium` 升级），三份受损源码零 NUL 匹配、6,561/6,561 逐字节及重插冷读 0 漂移，首轮 `check` 1,336/1,336、`hygiene` 与双视口 Edge 三页通过；旧目录原位保全，下一批 `FLOW01` 待授权。[优化路线图](batches/AIPM-OPT-ROADMAP-20261212.md) · [任务卡](handoffs/FIX01-20261212-task.md) · [施工记录](reports/FIX01-20261214-builder.md) · [独立验收](reports/FIX01-20261214-review.md) · [Router 核查](reports/AGENT-ROUTER-20261212-check.md)
+
 - **UX01–UX03 收官 PASS（2026-12-11）**：全站暖石与动效通过，1,336/1,336、三离线 eval、双视口 Edge 达标。[UX01](reports/UX01-20261210-review.md)·[UX02](reports/UX02-20261210-review.md)·[UX03](reports/UX03-20261210-review.md)
 
 - **会议纪要阅读重构整体 PASS**（产品 `bc74721`）：添加、替换、历史抽屉、双尺寸 Edge 与定向 65/65 通过。软删后旧下载返回 404，Raw 独立保留，彻底清空移除原件；删除与清空回归 21/21，全量 1,298/1,298。[重构验收](reports/MEETING-REFACTOR-review.md) · [上一轮多分场验收](reports/MEETING-MULTI-3-review.md)。
 
-- **PB05 假设验证、产品模板与阶段评审整体 PASS（2026-12-01）**。价值假设、待验证痛点均可创建分析事项，已确认结论可凭共同关联 Raw 的逐字引文回填事实。模板库提供两份产品模板，构想详情可保存阶段快照。双尺寸 Edge、新旧备份恢复、独立定向 42/42、全量 1,282/1,282、三项离线评测通过。产品提交 `44e7c0e` 的 Windows Node 22/24 CI 通过，真实模型请求 0。[任务卡](handoffs/PB05-20261201-task.md) · [施工记录](reports/PB05-20261201-builder.md) · [独立验收](reports/PB05-20261201-review.md) · [产品 CI](https://github.com/a805930382123-yper/AIPM-Workspace/actions/runs/46565347884)。
-
-- **PB04 门店场景试用（2026-12-01 复测）**。保存模型配置后，同一份合成访谈的「提炼角色和痛点」真实请求成功 1 次，4 条草稿的 4 处引文逐字匹配。采纳 1 条事实痛点，刷新后回执及来源一致，余下 3 条保留为草稿。11 月 30 日首试 401，两轮合计 2 次真实生成请求。五种能力已通过模拟模型串联试用。PB05 已获用户授权。[试用报告](reports/PB04-20261130-trial.md)。
-
-- **PB04 产品构想 AI 草稿辅助整体 PASS（2026-11-30）**。详情页支持角色与痛点提炼、价值质疑、从已验证价值反推功能、整体构想和多周任务草稿。逐条采纳可追溯到本轮输入；受限来源阻止历史查看和采纳。独立定向 108/108，双尺寸 Edge 与新旧数据恢复通过。本机 4 个逻辑处理器全量 1,276/1,276，三项离线评测通过。默认并行下旧 HTTP 夹具曾启动超时；详见独立报告。产品提交 `33a94c9` 的 Windows Node 22、24 CI 均成功。工程验收真实调用 0。[任务卡](handoffs/PB04-20261130-task.md) · [施工报告](reports/PB04-20261130-builder.md) · [独立验收](reports/PB04-20261130-review.md) · [产品 CI](https://github.com/a805930382123-yper/AIPM-Workspace/actions/runs/46343674148)。
-
-- **PB03 提醒与周报接入整体 PASS（2026-11-29）**。上海周日提醒未完成周任务，跨周标记逾期。周报按生成时点统计有效计划、完成数及预估投入，显示预期与实际产出，单列顺延记录。PB03-01～07 独立通过。全量 1,265/1,265，周报离线回放 9/9，真实模型请求 0。产品提交 `4148757` 已同步，Windows Node 22、24 CI 均通过。PB04 已于 2026-11-30 交付。[任务卡](handoffs/PB03-20261129-task.md) · [施工报告](reports/PB03-20261129-builder.md) · [独立验收](reports/PB03-20261129-review.md) · [产品 CI](https://github.com/a805930382123-yper/AIPM-Workspace/actions/runs/46249543840)。
-
-- **PB02 跨产品个人周计划整体 PASS（2026-11-29）**。首页「本周计划」和「产品构想 → 周计划」已接通。支持按周安排目标、可用天数、任务和产出，手动顺延、放弃或拆分，按里程碑检查容量与延期。PB02-01～07 独立通过，本地全量 1,251/1,251、定向 81/81；双尺寸真实 Edge 与新旧备份恢复通过，产品模型请求为 0。产品提交 `205df5c` 的 Windows Node 22、24 CI 均成功。用户已确认 PB02 试用通过。[任务卡](handoffs/PB02-20261129-task.md) · [施工报告](reports/PB02-20261129-builder.md) · [独立验收](reports/PB02-20261129-review.md) · [产品 CI](https://github.com/a805930382123-yper/AIPM-Workspace/actions/runs/46239266180)。
-
-- **PB01 产品构想骨架整体 PASS（2026-11-29）**。主导航已支持产品构想和五区保存。PB01-01～06 独立验收通过，覆盖逐字引文、C1–C7、引用与版本冲突、Markdown 导出和新旧备份恢复。双视口实测通过，产品模型请求为 0。产品提交 `bd5e1d3` 的 Windows Node 22、24 均通过 1,232/1,232 项测试、三条离线评估及构建。用户已确认 PB01 试用通过。[施工报告](reports/PB01-20261129-builder.md) · [独立验收](reports/PB01-20261129-review.md) · [产品 CI](https://github.com/a805930382123-yper/AIPM-Workspace/actions/runs/46167343859) · [路线图](batches/PB-ROADMAP-20261128.md)。
+- **PB01–PB05 产品构想与周计划系列整体 PASS（2026-11-29～12-01）**：覆盖五区构想骨架（`bd5e1d3`，1,232/1,232）、跨产品个人周计划（`205df5c`，1,251/1,251）、提醒与周报接入（`4148757`，1,265/1,265）、AI 草稿辅助与门店试用（`33a94c9`，1,276/1,276）及假设验证/模板/阶段快照（`44e7c0e`，1,282/1,282），各批双视口 Edge、离线评测与 Windows Node 22/24 CI 均通过。[路线图](batches/PB-ROADMAP-20261128.md) · [PB01](reports/PB01-20261129-review.md) · [PB02](reports/PB02-20261129-review.md) · [PB03](reports/PB03-20261129-review.md) · [PB04](reports/PB04-20261130-review.md) · [PB04 试用](reports/PB04-20261130-trial.md) · [PB05](reports/PB05-20261201-review.md)。
 
 - **FE07 整体 PASS，ENG04 波次 2 前端页面拆分全部收官（2026-11-29）**。AutomationPage 从 955 行缩至 720 行，8 组读取逻辑与原实现等价。定向 41/41、全量 1,225/1,225、三条离线 eval 及双尺寸真实 Edge 验收通过。产品提交 `7e36f48` [Windows Node 22/24 CI](https://github.com/a805930382123-yper/AIPM-Workspace/actions/runs/46166179238) · [Round 2 签发](reports/FE07-20261129-review.md) · [任务卡](handoffs/FE07-20261129-task.md)。
 
