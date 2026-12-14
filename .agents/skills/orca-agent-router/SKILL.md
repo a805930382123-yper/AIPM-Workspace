@@ -38,7 +38,7 @@ description: >-
 | **Hermes（GLM Coding Plan）** | Orca 独立 Hermes Worker（`--agent hermes`） | 常规功能开发、UI 和交互调整、明确 Bug 修复、标准接口接入、文档整理及批量处理；范围明确且风险可控时优先执行并完成自测回传 |
 | **Codex 施工主 Agent** | Orca 独立 Codex Worker（`--agent codex`） | 复杂技术方案、核心业务逻辑、系统架构与重构、跨模块集成、疑难排查与复杂缺陷修复；保留 Codex 内部多 Agent 分工 |
 | **Antigravity 独立审查 Agent** | Orca 独立 Antigravity Worker（区别于主会话的新会话） | 审查产品价值、需求覆盖、业务逻辑、功能完整性与交互体验 |
-| **Codex 独立审查 Agent** | Orca 独立 Codex Worker（区别于施工者的新会话） | 审查技术可行性、架构合理性、代码实现质量、数据一致性与实际功能缺陷 |
+| **Codex 独立审查 Agent** | Orca 独立 Codex Worker（区别于施工者的新会话；本项目默认 **`GPT-6.3-Astra Medium`**） | 审查技术可行性、架构合理性、代码实现质量、数据一致性与实际功能缺陷 |
 
 - 跨平台派发必须实际调用对应平台，**严禁**以 Antigravity 内部子 Agent（如 `invoke_subagent`）或其他平台冒充 Hermes / Codex。
 - 独立审查必须使用区别于方案设计者和代码施工者的新独立会话，并记录实际平台与 `taskId` / `dispatchId`。
@@ -137,8 +137,11 @@ description: >-
    - 审查 Agent 只反馈有明确依据与实际影响的问题，由对应施工 Agent（Hermes 或 Codex）统一修复；修复后仅针对受影响项与必要回归做独立复验。
    - 禁止过度防御性编程、无意义测试、冗余证明材料及无实质收益的循环审查；无实质问题直接 `PASS`，不强行挑刺，不擅自扩大范围。
    - 遵守项目双层独立验收结论：分别判定“本轮施工范围内缺陷/交付是否通过”与“当前批次整体是否通过”。
-2. **资源与模型使用原则**：
+2. **资源与模型使用原则（含本项目 Astra 升级映射）**：
    - 优先使用最适合当前任务的 Agent，不固定全量使用最强模型；Codex 内部继续按用户级 `$agent-router` 合理分配模型与推理强度。
+   - **本项目 Astra 职责统一映射（覆盖旧版 Astra 型号/档位）**：本项目中所有原由 **Astra** 承担的职责——包括 Codex 侧 B 模式独立验收、L3/L4 复杂技术方案审查与独立技术验收、复杂/重复失败根因复核与规划重评，以及 Codex 主会话承担规划或验收职责时——**统一替换为 `GPT-6.3-Astra Medium`**（真实模型标识：`gpt-6.3-astra`，推理强度：`medium`）。
+   - 该项目级配置按用户级 `$agent-router` 选型优先级（用户指定 > 项目生效配置 > 用户级默认偏好）生效：B 模式保持“施工与验收不同实例且默认不同型号”（`Sol` 施工、`GPT-6.3-Astra Medium` 独立验收）；A 轻量 / A 标准（`Luna` / `Terra` / `Sol`）不变。
+   - 派发前仍以当前调用入口实际可见型号与真实创建结果为准（不静默替换、不以提示词冒充型号；如 Orca 启动枚举尚未暴露 `gpt-6.3-astra`，可依赖已配置为 `gpt-6.3-astra` / `medium` 的 Codex 默认配置并在记录中核对实际运行型号）。
    - 遇重大产品取舍、施工范围变化或重大架构调整时，暂停推进并提交用户确认。
 3. **GLM Coding Plan 合规与凭据保护**：
    - **公司 GLM Coding Plan 仅用于获得公司授权的项目及任务**；非授权项目仍使用 Antigravity 和 Codex。
