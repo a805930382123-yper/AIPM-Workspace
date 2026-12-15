@@ -2,11 +2,26 @@ import { AnimatedNumber } from '../motion';
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../components/Icon';
 import { NewsHome } from './NewsHome';
-import type { Wiki, WorkItemSummary } from '../api';
-import { workKindLabel, workStatusLabel } from './work-items/workItemShared';
+import type { Wiki } from '../api';
 import { PeriodReview } from '../components/PeriodReview';
 import { WeeklyPlanHomeCard } from '../components/home/WeeklyPlanHomeCard';
 import type { HomeAction } from '../../services/home/actions';
+import { getHomeAction, getHomeRecent, getHomeToday } from '../api/home';
+import { pruneRecentTargets, readRecentTargets } from './home/recentTargets';
+import {
+  countTodayCategories,
+  matchesTodayCategory,
+  shanghaiDateKey,
+  todayCategories,
+  todayRows,
+  todaySources,
+  type RecentKind,
+  type RecentTarget,
+  type TodayCategory,
+  type TodayResponse,
+  type TodaySource,
+} from '../../services/home/today-model';
+import type { Dispatch, SetStateAction } from 'react';
 import type {
   AutomationStatus,
   CandidateFilter,
@@ -20,12 +35,10 @@ import {
   api,
   automationCandidates,
   automationKnowledgeHealth,
-  automationReminders,
   automationStatus,
   automationTime,
   dateText,
   sourceLabels,
-  workItems,
 } from '../api';
 import '../home.css';
 
@@ -38,6 +51,43 @@ const actionStatuses = {
   partial: '部分已入库',
   'commit-recovery': '提交待恢复',
   deferred: '稍后处理',
+};
+
+const sourceLabelsToday = {
+  actions: '行动事项',
+  'weekly-plan': '周计划',
+  'work-items': '到期跟进',
+  reminders: '提醒',
+  verifications: '假设验证',
+};
+const categories: Record<TodayCategory, string> = {
+  all: '全部',
+  urgent: '逾期与阻塞',
+  due_today: '今日到期',
+  draft: '待审草稿',
+  verification: '假设验证',
+  follow_up: '工作事项',
+};
+const recentLabels: Record<RecentKind, string> = {
+  raw: 'Raw',
+  wiki: 'Wiki',
+  work: '工作事项',
+  blueprint: '产品构想',
+  meeting: '会议',
+  'weekly-plan': '周计划',
+  prompt: 'Prompt',
+};
+export type HomeFilterState = {
+  deferred: boolean;
+  category: TodayCategory;
+  pipelineReview: boolean;
+  activity: '最近知识' | '操作日志' | '最近导入';
+};
+export const defaultHomeFilters: HomeFilterState = {
+  deferred: false,
+  category: 'all',
+  pipelineReview: false,
+  activity: '最近知识',
 };
 
 export function HomePage({
@@ -58,6 +108,11 @@ export function HomePage({
   onLint,
   onOpenInspection,
   initialWeekKey,
+  reviewRequest,
+  filters,
+  onFilterChange,
+  onOpenBlueprint,
+  onOpenMeeting,
   onOpenReviewReference,
   onGenerateFromRaw,
   onOpenAction,
@@ -76,7 +131,7 @@ export function HomePage({
   items: RawListItem[];
   onOpenRaw: (id?: string) => void;
   onOpenWiki: (id?: string) => void;
-  onOpenPrompt: () => void;
+  onOpenPrompt: (id?: string) => void;
   onImport: () => void;
   onCreateWiki: () => void;
   onCreatePrompt: () => void;
@@ -84,6 +139,11 @@ export function HomePage({
   onLint: () => void;
   onOpenInspection?: (id: string) => void;
   initialWeekKey?: string;
+  reviewRequest?: number;
+  filters?: HomeFilterState;
+  onFilterChange?: Dispatch<SetStateAction<HomeFilterState>>;
+  onOpenBlueprint?: (id: string, section?: 'verification') => void;
+  onOpenMeeting?: (id: string) => void;
   onOpenReviewReference?: (target: WeeklyReviewTarget) => void;
   onOpenWorkflow?: (id: string) => void;
   onGenerateFromRaw?: () => void;
@@ -96,19 +156,15 @@ export function HomePage({
 }) {
   const [recentWiki, setRecentWiki] = useState<Wiki[] | null>(null);
   const [wikiError, setWikiError] = useState('');
-  const [deferred, setDeferred] = useState(false);
-  const [activity, setActivity] = useState<'最近知识' | '操作日志' | '最近导入'>('最近知识');
-  const [reviewFilter, setReviewFilter] = useState(false);
-  const [dueItems, setDueItems] = useState<WorkItemSummary[] | null>(null);
-  const [dueError, setDueError] = useState('');
-  const [dueReload, setDueReload] = useState(0);
-  const [reminderSummary, setReminderSummary] = useState('');
+  const [localFilters, setLocalFilters] = useState(defaultHomeFilters);
+  const { deferred, category, pipelineReview, activity } = filters ?? localFilters;
+  const updateFilters = (patch: Partial<HomeFilterState>) =>
+    (onFilterChange ?? setLocalFilters)((previous) => ({ ...previous, ...patch }));
   const [automation, setAutomation] = useState<AutomationStatus | null>(null);
   const [automationError, setAutomationError] = useState(false);
   const [knowledgeHealth, setKnowledgeHealth] = useState<KnowledgeHealth | null>(null);
   const [pipeline, setPipeline] = useState<CandidateList>();
   const [pipelineError, setPipelineError] = useState(false);
-  const [pipelineReview, setPipelineReview] = useState(false);
   const showPipeline = Boolean(onOpenPipeline);
   useEffect(() => {
     if (!showPipeline) return;
@@ -153,42 +209,6 @@ export function HomePage({
       });
     return () => controller.abort();
   }, [showAutomation]);
-  const showDue = Boolean(onOpenWorkItem);
-  useEffect(() => {
-    if (!showDue) return;
-    let active = true;
-    setDueItems(null);
-    setDueError('');
-    void workItems(true)
-      .then((items) => {
-        if (active) setDueItems(items);
-      })
-      .catch(() => {
-        if (active) setDueError('到期跟进读取失败，请刷新后重试。');
-      });
-    return () => {
-      active = false;
-    };
-  }, [showDue, dueReload, workItemsRevision]);
-  const showReminders = showDue && Boolean(onOpenReminders);
-  useEffect(() => {
-    if (!showReminders) return;
-    const controller = new AbortController();
-    void automationReminders(controller.signal)
-      .then((view) => {
-        if (controller.signal.aborted) return;
-        const active = view.items.filter((item) => item.status !== 'snoozed');
-        const ready = active.filter((item) => item.kind === 'new_raw_ready').length;
-        const stale = active.filter((item) => item.kind === 'stale_item').length;
-        setReminderSummary(
-          [ready ? `${ready} 项有新资料待分析` : '', stale ? `${stale} 项久未推进` : ''].filter(Boolean).join(' · '),
-        );
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setReminderSummary('');
-      });
-    return () => controller.abort();
-  }, [showReminders, dueReload, workItemsRevision]);
   useEffect(() => {
     let active = true;
     api<{ items: Wiki[] }>('/api/wiki')
@@ -203,23 +223,57 @@ export function HomePage({
     };
   }, []);
   const [reviewOpen, setReviewOpen] = useState(Boolean(initialWeekKey));
-  const [reviewWeekKey, setReviewWeekKey] = useState(initialWeekKey);
-  const [actions, setActions] = useState<{
-    items: HomeAction[];
-    sources: Record<string, { status: string; message?: string }>;
-  } | null>(null);
+  const [reviewTarget, setReviewTarget] = useState({ weekKey: initialWeekKey, request: reviewRequest });
+  useEffect(() => {
+    if (!initialWeekKey) return;
+    setReviewTarget({ weekKey: initialWeekKey, request: reviewRequest });
+    setReviewOpen(true);
+  }, [initialWeekKey, reviewRequest]);
+  const [today, setToday] = useState<TodayResponse | null>(null);
   const [actionError, setActionError] = useState('');
-  const generation = useRef(0);
-  const loadActions = async () => {
-    const current = ++generation.current;
+  const [retrying, setRetrying] = useState<TodaySource[]>([]);
+  const [retryErrors, setRetryErrors] = useState<TodaySource[]>([]);
+  const requests = useRef<AbortController | null>(null);
+  const actionGeneration = useRef(0);
+  const loadToday = async () => {
+    requests.current?.abort();
+    const controller = new AbortController();
+    requests.current = controller;
+    setRetrying([]);
+    setRetryErrors([]);
     setActionError('');
     try {
-      const result = await api<{ items: HomeAction[]; sources: Record<string, { status: string; message?: string }> }>(
-        '/api/home/actions',
-      );
-      if (current === generation.current) setActions(result);
+      const result = await getHomeToday(undefined, controller.signal);
+      if (!controller.signal.aborted) setToday(result);
     } catch {
-      if (current === generation.current) setActionError('行动事项读取失败，请刷新。');
+      if (!controller.signal.aborted) setActionError('行动事项读取失败，请刷新。');
+    }
+  };
+  const retrySource = async (source: TodaySource) => {
+    const controller = requests.current;
+    if (!today || !controller) return;
+    setRetrying((previous) => [...previous, source]);
+    setRetryErrors((previous) => previous.filter((key) => key !== source));
+    try {
+      const result = await getHomeToday(source, controller.signal);
+      if (controller.signal.aborted) return;
+      if (today.dateKey !== result.dateKey) {
+        await loadToday();
+        return;
+      }
+      if (!result.sources[source]) throw Error('清单来源响应无效。');
+      setToday(
+        (previous) =>
+          previous && {
+            ...previous,
+            sources: { ...previous.sources, [source]: result.sources[source] },
+            buckets: { ...previous.buckets, [source]: result.buckets[source] },
+          },
+      );
+    } catch {
+      if (!controller.signal.aborted) setRetryErrors((previous) => [...previous, source]);
+    } finally {
+      if (!controller.signal.aborted) setRetrying((previous) => previous.filter((key) => key !== source));
     }
   };
   const pipelineDrafts = pipeline?.items
@@ -228,40 +282,96 @@ export function HomePage({
     .join(',');
   const previousPipeline = useRef(pipelineDrafts);
   useEffect(() => {
-    void loadActions();
-    return () => {
-      generation.current++;
+    void loadToday();
+    let date = shanghaiDateKey();
+    const checkDate = () => {
+      const current = shanghaiDateKey();
+      if (current !== date) {
+        date = current;
+        void loadToday();
+      }
     };
-  }, [actionsRevision]);
+    const timer = setInterval(checkDate, 30_000);
+    window.addEventListener('focus', checkDate);
+    document.addEventListener('visibilitychange', checkDate);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', checkDate);
+      document.removeEventListener('visibilitychange', checkDate);
+      requests.current?.abort();
+      actionGeneration.current++;
+    };
+  }, [actionsRevision, workItemsRevision]);
   useEffect(() => {
     const previous = previousPipeline.current;
     previousPipeline.current = pipelineDrafts;
-    if (previous !== undefined && previous !== pipelineDrafts) void loadActions();
+    if (previous !== undefined && previous !== pipelineDrafts) void loadToday();
   }, [pipelineDrafts]);
   const openAction = async (item: HomeAction) => {
-    const current = ++generation.current;
+    const current = ++actionGeneration.current;
     setActionError('');
     try {
-      const target = await api<HomeAction>(
-        `/api/home/actions/${item.kind}/${encodeURIComponent(item.id)}?versionToken=${encodeURIComponent(item.versionToken)}`,
-      );
-      if (current === generation.current) onOpenAction?.(target);
+      const target = await getHomeAction(item);
+      if (current === actionGeneration.current) onOpenAction?.(target);
     } catch (error) {
-      if (current === generation.current)
+      if (current === actionGeneration.current)
         setActionError(error instanceof Error ? error.message : '事项读取失败，请刷新。');
     }
   };
+  const [recent, setRecent] = useState<Array<RecentTarget & { accessedAt: number }>>([]);
+  const [recentStatus, setRecentStatus] = useState<'idle' | 'loading' | 'error'>('idle');
+  useEffect(() => {
+    const pointers = readRecentTargets();
+    if (!pointers.length) return;
+    const controller = new AbortController();
+    setRecentStatus('loading');
+    void getHomeRecent(pointers, controller.signal)
+      .then(({ items }) => {
+        if (controller.signal.aborted) return;
+        pruneRecentTargets(pointers, items);
+        setRecent(
+          pointers
+            .flatMap((pointer) => {
+              const target = items.find(({ kind, id }) => kind === pointer.kind && id === pointer.id);
+              return target ? [{ ...target, accessedAt: pointer.accessedAt }] : [];
+            })
+            .slice(0, 6),
+        );
+        setRecentStatus('idle');
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setRecentStatus('error');
+      });
+    return () => controller.abort();
+  }, []);
+  const recentOpeners = {
+    raw: onOpenRaw,
+    wiki: onOpenWiki,
+    work: onOpenWorkItem,
+    blueprint: onOpenBlueprint,
+    meeting: onOpenMeeting,
+    'weekly-plan': onOpenWeeklyPlan,
+    prompt: onOpenPrompt,
+  };
+  const rows = today ? todayRows(today) : [];
+  const pendingRows = rows.filter((row) => row.kind !== 'action' || row.action.status !== 'deferred');
+  const deferredRows = rows.filter((row) => row.kind === 'action' && row.action.status === 'deferred');
   const todaysDrafts = new Set(pipelineDrafts?.split(','));
-  const currentActions =
-    actions?.items.filter(
-      (item) =>
-        item.status !== 'deferred' &&
-        (pipelineReview
-          ? item.kind === 'draft' && todaysDrafts.has(item.id)
-          : !reviewFilter || item.kind === 'draft' || item.kind === 'workflow'),
-    ) ?? [];
-  const deferredActions =
-    actions?.items.filter((item) => item.status === 'deferred' && (!pipelineReview || todaysDrafts.has(item.id))) ?? [];
+  const pipelineRows = pendingRows.filter(
+    (row) => row.kind === 'action' && row.action.kind === 'draft' && todaysDrafts.has(row.id),
+  );
+  const pipelineDraftCount = pipelineRows.length;
+  const counts = countTodayCategories(pendingRows);
+  const currentRows = pipelineReview ? pipelineRows : pendingRows.filter((row) => matchesTodayCategory(row, category));
+  const childrenErrors = Object.entries(today?.buckets.actions?.sources ?? {}).filter(
+    ([, state]) => state.status === 'error',
+  );
+  const sourceErrors = todaySources.filter(
+    (key) =>
+      today?.sources[key]?.status === 'error' ||
+      retryErrors.includes(key) ||
+      (key === 'actions' && childrenErrors.length),
+  );
   const lintAdded = knowledgeHealth?.lint?.addedCount ?? 0;
   const activeInspection = knowledgeHealth?.inspection;
   const inspectionToReview =
@@ -313,33 +423,88 @@ export function HomePage({
       </article>
     );
   };
+  const renderRow = (row: ReturnType<typeof todayRows>[number]) => {
+    if (row.kind === 'action') return renderAction(row.action);
+    const due = row.tier === 0 ? '已逾期' : row.dueToday ? '今日到期' : '';
+    const control =
+      row.kind === 'weekly_task'
+        ? {
+            label: '周计划任务',
+            button: '查看周计划',
+            open: onOpenWeeklyPlan && (() => onOpenWeeklyPlan(row.task.scheduledWeek)),
+            detail: (row.dueToday ? '本周到期 · ' : '') + row.task.scheduledWeek,
+          }
+        : row.kind === 'work_item'
+          ? {
+              label: row.item.followUpOn && row.item.followUpOn <= (today?.dateKey ?? '') ? '到期跟进' : '工作事项',
+              button: '查看事项',
+              open: onOpenWorkItem && (() => onOpenWorkItem(row.id)),
+              detail: [
+                due && row.item.followUpOn,
+                row.reasons.includes('stale_item') && '久未推进',
+                row.reasons.includes('new_raw_ready') && '新资料待分析',
+              ]
+                .filter(Boolean)
+                .join(' · '),
+            }
+          : {
+              label: '假设验证',
+              button: row.verification.readyToBackfill ? '去回填' : '去验证',
+              open: row.verification.readyToBackfill
+                ? onOpenBlueprint && (() => onOpenBlueprint(row.verification.blueprintId, 'verification'))
+                : onOpenWorkItem && (() => onOpenWorkItem(row.verification.workItemId)),
+              detail: '',
+            };
+    return (
+      <article
+        className="home-action-row"
+        aria-label={row.title}
+        key={row.key}
+        data-status={row.tier === 0 ? 'blocked' : undefined}
+        data-tone={row.tier === 0 ? 'warning' : 'neutral'}
+      >
+        <div>
+          <b title={row.title}>{row.title}</b>
+          <p>
+            {control.label}
+            {control.detail && ' · ' + control.detail}
+          </p>
+          {'unread' in row && row.unread && <small className="action-badge action-review">未读提醒</small>}
+        </div>
+        {due && (
+          <span className={row.tier === 0 ? 'action-badge action-warning' : 'action-badge action-neutral'}>{due}</span>
+        )}
+        {control.open && (
+          <button className="secondary-button" onClick={control.open}>
+            {control.button}
+          </button>
+        )}
+      </article>
+    );
+  };
   const cards = [
     { label: 'Raw 原始资料', value: stats.rawCount, detail: '持续积累的来源材料', action: onOpenRaw },
     { label: 'Wiki 知识', value: stats.wikiCount, detail: '当前知识页面', action: onOpenWiki },
     { label: '本周新增', value: stats.thisWeekNewCount, detail: 'Raw 与 Wiki 新建 · 周一开始', action: undefined },
     {
       label: '待审核',
-      value: stats.pendingConfirmationCount,
+      value: counts.draft,
       detail: 'AI 知识草稿等待你审核',
       action: () => {
-        setDeferred(false);
-        setPipelineReview(false);
-        setReviewFilter(true);
+        updateFilters({ deferred: false, pipelineReview: false, category: 'draft' });
         document.getElementById('home-actions')?.scrollIntoView?.();
       },
     },
     {
       label: 'Open Audit',
-      value: stats.openAuditCount,
+      value: pendingRows.filter((row) => row.kind === 'action' && row.action.kind === 'audit').length,
       detail: '尚未处理的知识纠错',
       action: () => {
-        setDeferred(false);
-        setPipelineReview(false);
-        setReviewFilter(false);
-        document.getElementById('home-actions')?.scrollIntoView();
+        updateFilters({ deferred: false, pipelineReview: false, category: 'all' });
+        document.getElementById('home-actions')?.scrollIntoView?.();
       },
     },
-    { label: 'Prompt', value: stats.promptCount, detail: 'Library 中的有效模板', action: onOpenPrompt },
+    { label: 'Prompt', value: stats.promptCount, detail: 'Library 中的有效模板', action: () => onOpenPrompt() },
   ];
   return (
     <div className="page home-page">
@@ -367,10 +532,8 @@ export function HomePage({
             description: '查看待审核事项',
             icon: 'file',
             action: () => {
-              setDeferred(false);
-              setPipelineReview(false);
-              setReviewFilter(true);
-              document.getElementById('home-actions')?.scrollIntoView();
+              updateFilters({ deferred: false, pipelineReview: false, category: 'draft' });
+              document.getElementById('home-actions')?.scrollIntoView?.();
             },
           },
           { title: '生成 Prompt', description: '打开生成工作台', icon: 'code', action: onGeneratePrompt },
@@ -388,19 +551,150 @@ export function HomePage({
           </button>
         ))}
       </div>
-      {onOpenWeeklyPlan && <WeeklyPlanHomeCard onOpenWeeklyPlan={onOpenWeeklyPlan} />}
       {reviewOpen && (
         <PeriodReview
           onClose={() => {
             setReviewOpen(false);
-            setReviewWeekKey(undefined);
+            setReviewTarget({ weekKey: undefined, request: undefined });
           }}
-          initialWeekKey={reviewWeekKey}
+          initialWeekKey={reviewTarget.weekKey}
+          weekRequest={reviewTarget.request}
           onOpenReference={onOpenReviewReference}
           onOpenWiki={(id) => onOpenWiki(id)}
           onOpenAction={(item) => onOpenAction?.(item)}
         />
       )}
+      <div className="home-workspace">
+        <section className="panel home-actions" id="home-actions">
+          <div className="panel-heading">
+            <div>
+              <h2>今日工作清单</h2>
+              <p>
+                {pipelineReview
+                  ? '今日资讯待审草稿'
+                  : today
+                    ? `当前显示 ${deferred ? deferredRows.length : currentRows.length} 项`
+                    : actionError
+                      ? '事项暂不可用'
+                      : '正在读取事项…'}
+              </p>
+            </div>
+            <div className="home-a-tabs" role="tablist" aria-label="事项分类">
+              {([false, true] as const).map((later) => (
+                <button
+                  key={String(later)}
+                  id={later ? 'home-tab-later' : 'home-tab-pending'}
+                  aria-controls={later ? 'home-panel-later' : 'home-panel-pending'}
+                  role="tab"
+                  aria-selected={deferred === later}
+                  onClick={() => updateFilters(later ? { deferred: true, pipelineReview: false } : { deferred: false })}
+                >
+                  {later ? '稍后处理' : '待处理'}{' '}
+                  <span>{today ? (later ? deferredRows.length : currentRows.length) : '—'}</span>
+                </button>
+              ))}
+            </div>
+            <button className="text-button" onClick={() => void loadToday()}>
+              刷新
+            </button>
+          </div>
+          {!deferred && !pipelineReview && (
+            <div className="home-a-tabs home-categories" aria-label="工作清单筛选">
+              {todayCategories.map((key) => (
+                <button key={key} aria-pressed={category === key} onClick={() => updateFilters({ category: key })}>
+                  {categories[key]} {today ? counts[key] : '—'}
+                </button>
+              ))}
+            </div>
+          )}
+          {!deferred && (category !== 'all' || pipelineReview) && (
+            <button className="text-button" onClick={() => updateFilters({ category: 'all', pipelineReview: false })}>
+              显示全部事项
+            </button>
+          )}
+          {actionError && (
+            <p className="form-error" role="alert">
+              {actionError}
+            </p>
+          )}
+          {sourceErrors.map((key) => {
+            const busy = retrying.includes(key);
+            return (
+              <div className="home-source-error form-error" role="alert" key={key}>
+                <div>
+                  {key === 'actions' &&
+                    childrenErrors.map(([source, state]) => (
+                      <p key={source}>
+                        {source === 'draft' ? '草稿' : actionKinds[source as keyof typeof actionKinds]}：{state.message}
+                      </p>
+                    ))}
+                  {(key !== 'actions' || !childrenErrors.length || retryErrors.includes(key)) && (
+                    <p>
+                      {sourceLabelsToday[key]}：{today?.sources[key]?.message ?? '读取失败，请重试。'}
+                    </p>
+                  )}
+                </div>
+                <button
+                  className="secondary-button"
+                  disabled={busy}
+                  onClick={() => void retrySource(key)}
+                  aria-label={busy ? sourceLabelsToday[key] + '重试中…' : '重试' + sourceLabelsToday[key]}
+                >
+                  {busy ? '重试中…' : '重试'}
+                </button>
+              </div>
+            );
+          })}
+          <div role="tabpanel" id="home-panel-pending" aria-labelledby="home-tab-pending" hidden={deferred}>
+            {today && !currentRows.length && !sourceErrors.length && (
+              <p className="empty-recent">
+                {pipelineReview ? '今日没有待审核的资讯草稿。' : '当前没有需要处理的事项。'}
+              </p>
+            )}
+            <div className="home-action-list">{currentRows.map(renderRow)}</div>
+          </div>
+          <div role="tabpanel" id="home-panel-later" aria-labelledby="home-tab-later" hidden={!deferred}>
+            {today?.buckets.actions?.sources.draft?.status === 'ok' && !deferredRows.length && (
+              <p className="empty-recent">暂时没有稍后处理的整理成果。</p>
+            )}
+            <div className="home-action-list">{deferredRows.map(renderRow)}</div>
+          </div>
+          {onOpenReminders && (
+            <button className="text-button home-reminder-summary" onClick={onOpenReminders}>
+              查看全部提醒 ›
+            </button>
+          )}
+        </section>
+        <div className="home-workspace-side">
+          {onOpenWeeklyPlan && <WeeklyPlanHomeCard onOpenWeeklyPlan={onOpenWeeklyPlan} />}
+          <section className="panel home-recent-targets" aria-labelledby="home-recent-title">
+            <h2 id="home-recent-title">继续上次工作</h2>
+            {recentStatus === 'loading' ? (
+              <p role="status">正在核对最近使用…</p>
+            ) : recentStatus === 'error' ? (
+              <p role="status">最近使用读取失败，返回首页后可重试。</p>
+            ) : recent.length ? (
+              <ul>
+                {recent.map((target) => (
+                  <li key={target.kind + ':' + target.id}>
+                    <button className="recent-row" onClick={() => recentOpeners[target.kind]?.(target.id)}>
+                      <span className="recent-copy">
+                        <b>{target.title}</b>
+                        <small>{recentLabels[target.kind]}</small>
+                      </span>
+                      <time dateTime={new Date(target.accessedAt).toISOString()}>
+                        {dateText(new Date(target.accessedAt).toISOString())}
+                      </time>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="empty-recent">打开一条工作记录后，可在这里继续。</p>
+            )}
+          </section>
+        </div>
+      </div>
       {(showPipeline || showAutomation) && (
         <div className="panel home-status-banner home-a-banner">
           {onOpenPipeline && (
@@ -426,7 +720,7 @@ export function HomePage({
                       ['failed', '失败'],
                     ] as const
                   ).map(([stage, label]) => {
-                    const count = pipeline.counts[stage];
+                    const count = stage === 'drafts' ? pipelineDraftCount : pipeline.counts[stage];
                     return (
                       <button
                         key={stage}
@@ -443,8 +737,7 @@ export function HomePage({
                         aria-label={`${label} ${count} ${stage === 'drafts' ? '份' : '条'}`}
                         onClick={() => {
                           if (stage !== 'drafts') return onOpenPipeline(stage);
-                          setDeferred(false);
-                          setPipelineReview(true);
+                          updateFilters({ deferred: false, pipelineReview: true, category: 'draft' });
                           document.getElementById('home-actions')?.scrollIntoView?.();
                         }}
                       >
@@ -471,7 +764,7 @@ export function HomePage({
               }
             >
               <div className="panel-heading">
-                <h2 id="home-automation-heading">自动化</h2>
+                <h2 id="home-automation-heading">自动化运行状态</h2>
                 <button className="text-button" onClick={onOpenAutomation}>
                   查看自动化 ›
                 </button>
@@ -512,162 +805,14 @@ export function HomePage({
           )}
         </div>
       )}
-      <div className="home-workspace">
-        <section className="panel home-actions" id="home-actions">
-          <div className="panel-heading">
-            <div>
-              <h2>需要你处理</h2>
-              <p
-                style={
-                  actions && !pipelineReview && !reviewFilter
-                    ? { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)' }
-                    : undefined
-                }
-              >
-                {pipelineReview
-                  ? '今日资讯待审草稿'
-                  : actions
-                    ? `${reviewFilter ? `当前筛选待审草稿与工作流 ${currentActions.length} 项（共 ${actions.items.length} 项）` : `当前待处理 ${currentActions.length} 项`} · 稍后处理 ${deferredActions.length} 项`
-                    : actionError
-                      ? '事项暂不可用'
-                      : '正在读取事项…'}
-              </p>
-            </div>
-            <div className="home-a-tabs" role="tablist" aria-label="事项分类">
-              {([false, true] as const).map((later) => {
-                const count = later ? deferredActions.length : currentActions.length;
-                return (
-                  <button
-                    key={String(later)}
-                    id={`home-tab-${later ? 'later' : 'pending'}`}
-                    aria-controls={`home-panel-${later ? 'later' : 'pending'}`}
-                    role="tab"
-                    aria-selected={deferred === later}
-                    onClick={() => setDeferred(later)}
-                  >
-                    {later ? '稍后处理' : '待处理'} <span data-active={count > 0}>{actions ? count : '—'}</span>
-                  </button>
-                );
-              })}
-            </div>
-            <button className="text-button" onClick={() => void loadActions()}>
-              刷新
-            </button>
-          </div>
-          {(reviewFilter || pipelineReview) && (
-            <button
-              className="text-button"
-              onClick={() => {
-                setReviewFilter(false);
-                setPipelineReview(false);
-              }}
-            >
-              显示全部事项
-            </button>
-          )}
-          {actionError && (
-            <p className="form-error" role="alert">
-              {actionError}
-            </p>
-          )}
-          {actions &&
-            Object.entries(actions.sources).map(
-              ([source, state]) =>
-                state.status === 'error' && (
-                  <p className="form-error" role="alert" key={source}>
-                    {
-                      (
-                        { 'raw-task': '整理任务', draft: '草稿', workflow: '更新与综合', audit: 'Audit' } as Record<
-                          string,
-                          string
-                        >
-                      )[source]
-                    }
-                    ：{state.message}
-                  </p>
-                ),
-            )}
-          <div role="tabpanel" id="home-panel-pending" aria-labelledby="home-tab-pending" hidden={deferred}>
-            {actions &&
-              !currentActions.length &&
-              Object.values(actions.sources).every((source) => source.status === 'ok') && (
-                <p className="empty-recent">
-                  {pipelineReview
-                    ? '今日没有待审核的资讯草稿。'
-                    : reviewFilter
-                      ? '当前没有待审核草稿或工作流。'
-                      : '当前没有需要处理的事项。'}
-                </p>
-              )}
-            <div className="home-action-list">{currentActions.map(renderAction)}</div>
-          </div>
-          <div role="tabpanel" id="home-panel-later" aria-labelledby="home-tab-later" hidden={!deferred}>
-            {actions?.sources.draft?.status === 'ok' && !deferredActions.length && (
-              <p className="empty-recent">暂时没有稍后处理的整理成果。</p>
-            )}
-            <div className="home-action-list">{deferredActions.map(renderAction)}</div>
-          </div>
-        </section>
-        <div className="home-workspace-side">
-          {onOpenWorkItem && (
-            <section className="panel home-actions work-due" aria-labelledby="work-due-heading">
-              <div className="panel-heading">
-                <div>
-                  <h2 id="work-due-heading">到期跟进</h2>
-                  <p>工作事项 · 上海日期</p>
-                </div>
-                <button
-                  className="text-button"
-                  title="刷新到期跟进"
-                  aria-label="刷新到期跟进"
-                  onClick={() => setDueReload((value) => value + 1)}
-                >
-                  刷新
-                </button>
-              </div>
-              {dueError ? (
-                <p className="form-error" role="alert">
-                  {dueError}
-                </p>
-              ) : dueItems === null ? (
-                <p role="status">正在读取到期跟进…</p>
-              ) : dueItems.length === 0 ? (
-                <p>
-                  <span aria-hidden="true">✓ </span>暂无到期的工作事项。
-                </p>
-              ) : (
-                <div className="home-action-list">
-                  {dueItems.map((item) => (
-                    <article className="home-action-row" key={item.id} aria-label={item.title}>
-                      <div>
-                        <b>{item.title}</b>
-                        <p>
-                          {workKindLabel(item.kind)} ·{' '}
-                          {item.followUpOn && <time dateTime={item.followUpOn}>{item.followUpOn}</time>} ·{' '}
-                          {workStatusLabel(item.kind, item.status)}
-                        </p>
-                      </div>
-                      <button className="secondary-button" onClick={() => onOpenWorkItem(item.id)}>
-                        查看事项
-                      </button>
-                    </article>
-                  ))}
-                </div>
-              )}
-              {onOpenReminders && reminderSummary && (
-                <button className="text-button home-reminder-summary" onClick={onOpenReminders}>
-                  另有 {reminderSummary}
-                </button>
-              )}
-            </section>
-          )}
-          {onOpenNews && <NewsHome onOpen={onOpenNews} />}
-        </div>
-      </div>
+      {onOpenNews && <NewsHome onOpen={onOpenNews} />}
       <div className="home-workspace home-a-secondary">
         <section className="panel recent-panel">
           <div className="panel-heading">
-            <h2>知识动态</h2>
+            <div>
+              <h2>知识动态</h2>
+              <p>工作区近期更新</p>
+            </div>
             <button className="text-button" onClick={() => (activity === '最近导入' ? onOpenRaw() : onOpenWiki())}>
               {activity === '操作日志' ? '查看知识库 ›' : '查看全部 ›'}
             </button>
@@ -680,7 +825,7 @@ export function HomePage({
                 aria-controls={`home-panel-${tab}`}
                 role="tab"
                 aria-selected={activity === tab}
-                onClick={() => setActivity(tab)}
+                onClick={() => updateFilters({ activity: tab })}
               >
                 {tab}
               </button>

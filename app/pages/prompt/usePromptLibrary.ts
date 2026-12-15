@@ -17,7 +17,7 @@ import { PROMPT_LIMITS } from '../../../services/prompt/limits.ts';
 import { extractVariables } from '../../../services/prompt/variables.ts';
 import { emptyInput, inputOf, newRequestId, signatureOf, type CopyState, type Preview } from './promptState';
 
-export function usePromptLibrary(onChanged: () => void) {
+export function usePromptLibrary(onChanged: () => void, targetId?: string, selectionRequest?: number) {
   const [workbench, setWorkbench] = useState<'library' | 'generator' | 'optimizer'>('library');
   const [taskSeed, setTaskSeed] = useState('');
   const [schema, setSchema] = useState<PromptSchema | null>(null);
@@ -171,6 +171,13 @@ export function usePromptLibrary(onChanged: () => void) {
     },
     [releaseBusy],
   );
+
+  useEffect(() => {
+    if (!targetId) return;
+    initialSelectionDone.current = true;
+    setWorkbench('library');
+    selectId(targetId);
+  }, [targetId, selectionRequest, selectId]);
 
   /**
    * B07 repair (F07-06): a list response is written only while it is still the newest query. The

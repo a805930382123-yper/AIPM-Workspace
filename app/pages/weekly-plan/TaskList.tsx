@@ -5,6 +5,7 @@ import type { WeeklyTaskView } from '../../../services/weekly-plans/types';
 import { dateText } from '../../api/client';
 import { taskStatusLabels } from './TaskEditor';
 import { SplitHistory } from './SplitHistory';
+import type { WorkspaceTab } from '../product-blueprint/BlueprintWorkspace';
 
 export type TaskAction = 'edit' | 'carry' | 'abandon' | 'split';
 const historyLabels = {
@@ -22,14 +23,25 @@ const linkLabels = {
   workItemId: '工作事项',
 };
 
+const linkSections = {
+  blueprintId: 'background',
+  milestoneId: 'concept',
+  featureId: 'features',
+  hypothesisId: 'values',
+} as const;
+
 export function TaskList({
   tasks,
   busy,
   onAction,
+  onOpenWorkItem,
+  onOpenBlueprint,
 }: {
   tasks: WeeklyTaskView[];
   busy: boolean;
   onAction: (task: WeeklyTaskView, action: TaskAction) => void;
+  onOpenWorkItem?: (id: string) => void;
+  onOpenBlueprint?: (id: string, section: WorkspaceTab) => void;
 }) {
   const animated = !isMotionDisabled() && tasks.length <= 50;
   const Presence = animated ? AnimatePresence : Fragment;
@@ -71,17 +83,30 @@ export function TaskList({
               </p>
             )}
             <ul className="weekly-link-labels">
-              {(Object.keys(task.links) as (keyof typeof task.links)[]).map(
-                (key) =>
-                  task.links[key] && (
-                    <li key={key}>
-                      {linkLabels[key]}：
-                      {task.linkLabels[key]?.available
-                        ? task.linkLabels[key]?.title
-                        : (task.linkLabels[key]?.message ?? '关联不可用')}
-                    </li>
-                  ),
-              )}
+              {(Object.keys(linkLabels) as (keyof typeof task.links)[]).map((key) => {
+                const id = task.links[key];
+                if (!id) return null;
+                const label = task.linkLabels[key];
+                const blueprintId = task.links.blueprintId;
+                const open =
+                  key === 'workItemId'
+                    ? onOpenWorkItem && (() => onOpenWorkItem(id))
+                    : onOpenBlueprint && blueprintId && (() => onOpenBlueprint(blueprintId, linkSections[key]));
+                return (
+                  <li key={key}>
+                    {linkLabels[key]}：
+                    {label?.available && open ? (
+                      <button className="text-button" type="button" disabled={busy} onClick={open}>
+                        {label.title}
+                      </button>
+                    ) : label?.available ? (
+                      label.title
+                    ) : (
+                      (label?.message ?? '关联不可用')
+                    )}
+                  </li>
+                );
+              })}
             </ul>
             <div className="weekly-actions">
               {task.status !== 'abandoned' && task.status !== 'split' && (

@@ -19,6 +19,7 @@ import {
   saveMeetingFilters,
 } from './meeting/meetingFilters';
 import '../meeting.css';
+import { recordRecentTarget } from './home/recentTargets';
 
 export function MeetingPage({
   onRawChanged,
@@ -34,6 +35,10 @@ export function MeetingPage({
     [loading, setLoading] = useState(true),
     [error, setError] = useState(''),
     [notice, setNotice] = useState('');
+  const openedId = detail?.meeting_id === selectedId && detail?.confidentiality !== 'Restricted' ? selectedId : null;
+  useEffect(() => {
+    if (openedId) recordRecentTarget('meeting', openedId);
+  }, [openedId]);
   const [form, setForm] = useState<'create' | 'edit' | null>(initialCreate ? 'create' : null),
     [policy, setPolicy] = useState(false),
     [manage, setManage] = useState<'types' | 'tags' | null>(null),

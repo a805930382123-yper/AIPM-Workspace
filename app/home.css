@@ -23,7 +23,7 @@
   flex-direction: column;
   gap: 16px;
 }
-.home-page .home-workspace-side .news-home {
+.home-page .news-home {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -405,8 +405,50 @@
 .home-page .home-a-stage[data-tone='neutral'] {
   color: var(--ink);
 }
-.home-page .work-due > p {
-  margin: 8px 0;
+.home-page .home-categories {
+  margin-bottom: 10px;
+}
+.home-page .home-categories button[aria-pressed='true'] {
+  background: var(--surface, #fff);
+  color: var(--ink);
+  box-shadow: 0 1px 3px #22154b1a;
+}
+.home-page .home-source-error {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.home-page .home-source-error p {
+  margin: 4px 0;
+}
+.home-page .home-source-error button {
+  flex-shrink: 0;
+}
+.home-page .home-recent-targets h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+.home-page .home-recent-targets ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.home-page .home-recent-targets .recent-row {
+  width: 100%;
+  justify-content: space-between;
+  gap: 8px;
+}
+.home-page .home-recent-targets time {
+  font-size: 11px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.home-page .home-recent-targets .recent-copy {
+  min-width: 0;
+}
+.home-page .home-status-banner + .news-home {
+  margin-bottom: 20px;
 }
 .home-page .home-a-tabs {
   display: flex;

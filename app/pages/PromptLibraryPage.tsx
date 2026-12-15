@@ -9,15 +9,20 @@ import { VersionDetail } from './prompt/VersionDetail';
 import { PromptDetail } from './prompt/PromptDetail';
 import { ProductPromptTemplates } from './prompt/ProductPromptTemplates';
 import { usePromptLibrary } from './prompt/usePromptLibrary';
+import { recordRecentTarget } from './home/recentTargets';
 
 export function PromptLibraryPage({
   onChanged,
   onOpenWiki,
   onDirtyChange,
+  selectId: targetId,
+  selectionRequest,
 }: {
   onChanged: () => void;
   onOpenWiki: (id: string) => void;
   onDirtyChange?: (dirty: boolean) => void;
+  selectId?: string;
+  selectionRequest?: number;
 }) {
   const [feedbackDirty, setFeedbackDirty] = useState(false);
   const [workbenchDirty, setWorkbenchDirty] = useState(false);
@@ -82,7 +87,11 @@ export function PromptLibraryPage({
     linkById,
     wikiTitle,
     openLibrary,
-  } = usePromptLibrary(onChanged);
+  } = usePromptLibrary(onChanged, targetId, selectionRequest);
+  const openedId = workbench === 'library' ? activeDetail?.prompt.id : undefined;
+  useEffect(() => {
+    if (openedId) recordRecentTarget('prompt', openedId);
+  }, [openedId]);
   const dirty = workbench === 'library' ? editorDirty || variablesDirty || feedbackDirty : workbenchDirty;
   useEffect(() => {
     onDirtyChange?.(dirty);

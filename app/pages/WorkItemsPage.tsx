@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { recordRecentTarget } from './home/recentTargets';
 import { BlurSwap } from '../motion';
 import type { RawListItem, WorkItemKind } from '../api';
 import { WorkItemDetail } from './work-items/WorkItemDetail';
@@ -44,6 +45,10 @@ export function WorkItemsPage({
     hasFilters,
     filteredItems,
   } = state;
+  const openedId = mode === 'detail' && item?.id === id ? item?.id : undefined;
+  useEffect(() => {
+    if (openedId) recordRecentTarget('work', openedId);
+  }, [openedId]);
   if (mode === 'detail' && item?.id === id && item) {
     return (
       <BlurSwap block swapKey={item.id}>

@@ -159,6 +159,7 @@ test('all app/api submodules stay under 40 KiB and 800 lines with type-only serv
   const apiFiles = [
     'app/api.ts',
     'app/api/client.ts',
+    'app/api/home.ts',
     'app/api/meeting.ts',
     'app/api/wiki.ts',
     'app/api/raw.ts',

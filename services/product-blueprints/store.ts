@@ -15,6 +15,7 @@ import { checksFor } from './checks.ts';
 import type { BlueprintAiReceipt } from './ai-types.ts';
 import type { WeeklyPlanSources } from '../weekly-plans/types.ts';
 import { weeklyBlueprintSummary } from '../weekly-plans/sources.ts';
+import type { VerificationCandidate } from '../home/today-model.ts';
 import type { Blueprint, BlueprintDetail, BlueprintVerification, SourceDisplay } from './types.ts';
 
 type AiAdoption = { receipt: BlueprintAiReceipt; apply?: (blueprint: Blueprint) => void };
@@ -490,6 +491,40 @@ export class ProductBlueprintStore {
         }
       }
     return { blueprint: projected, checks: checksFor(b, invalidEvidence), sources };
+  }
+  async listPendingVerifications(): Promise<VerificationCandidate[]> {
+    const scan = await this.scanBlueprints();
+    if (scan.issues.length || scan.partial || scan.overflow) throw Error('Incomplete blueprint scan');
+    const pending: VerificationCandidate[] = [];
+    for (const { value } of scan.records) {
+      let blueprint: Blueprint;
+      try {
+        blueprint = await this.getForAi(value.id);
+      } catch {
+        continue;
+      }
+      for (const verification of blueprint.verifications ?? []) {
+        const { source, workItemId, result } = verification;
+        if (result !== undefined || !blueprint.links.workItemIds.includes(workItemId)) continue;
+        try {
+          const item = await this.work.get(workItemId);
+          if (item.kind !== 'product_analysis') continue;
+          for (const id of item.rawIds) assertRawNotMeeting(await this.raws.get(id));
+          pending.push({
+            blueprintId: blueprint.id,
+            source,
+            workItemId,
+            title: item.title,
+            updatedAt: item.updatedAt > blueprint.updatedAt ? item.updatedAt : blueprint.updatedAt,
+            readyToBackfill: Boolean(item.analysis?.confirmedConclusions?.trim()),
+          });
+        } catch (error) {
+          if (!(error instanceof SourcePolicyError) && !(error instanceof StorageError && error.status === 404))
+            throw error;
+        }
+      }
+    }
+    return pending;
   }
   async get(id: string) {
     return this.detail(await this.current(id));

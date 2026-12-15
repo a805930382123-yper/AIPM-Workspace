@@ -14,7 +14,9 @@ import type {
   WeeklyPlanView,
   WeeklyTaskView,
 } from '../../../services/weekly-plans/types';
-import { weeksBetween } from '../../../services/weekly-plans/week';
+import { recordRecentTarget } from '../home/recentTargets';
+import type { WorkspaceTab } from '../product-blueprint/BlueprintWorkspace';
+import { validWeekKey, weeksBetween } from '../../../services/weekly-plans/week';
 import { updateRouteQuery } from '../../router/routes';
 import { TaskEditor } from './TaskEditor';
 import { TaskResolution } from './TaskResolution';
@@ -26,12 +28,25 @@ type Editor = { action: 'new' } | { action: TaskAction; task: WeeklyTaskView };
 export function WeeklyPlanPanel({
   onDirtyChange,
   onBusyChange,
+  onWeekViewed,
+  onOpenWorkItem,
+  onOpenBlueprint,
 }: {
   onDirtyChange: (dirty: boolean) => void;
   onBusyChange: (busy: boolean) => void;
+  onWeekViewed?: (week: string) => void;
+  onOpenWorkItem?: (id: string) => void;
+  onOpenBlueprint?: (id: string, section: WorkspaceTab) => void;
 }) {
   const toast = useToast();
   const [view, setView] = useState<WeeklyPlanView | null>(null);
+  const viewedWeek = view?.weekKey;
+  useEffect(() => {
+    if (viewedWeek) {
+      recordRecentTarget('weekly-plan', viewedWeek);
+      onWeekViewed?.(viewedWeek);
+    }
+  }, [viewedWeek, onWeekViewed]);
   const [sources, setSources] = useState<WeeklyPlanSources | null>(null);
   const [weekInput, setWeekInput] = useState(() => new URLSearchParams(window.location.search).get('week') ?? '');
   const [goal, setGoal] = useState('');
@@ -77,24 +92,25 @@ export function WeeklyPlanPanel({
   useEffect(() => {
     let active = true;
     const week = new URLSearchParams(window.location.search).get('week');
-    void Promise.allSettled([week ? getWeeklyPlan(week) : getCurrentWeeklyPlan(), getWeeklyPlanSources()]).then(
-      ([plan, refs]) => {
-        if (!active) return;
-        if (plan.status === 'fulfilled') {
-          setView(plan.value);
-          setGoal(plan.value.goal);
-          setAvailableDays(plan.value.availableDays ?? 5);
-          setWeekInput(plan.value.weekKey);
-          updateRouteQuery((params) => {
-            params.set('blueprintTab', 'weekly');
-            params.set('week', plan.value.weekKey);
-          });
-        } else setReadError(plan.reason instanceof Error ? plan.reason.message : '周计划读取失败，请重试。');
-        if (refs.status === 'fulfilled') setSources(refs.value);
-        else setSourceError('关联候选读取失败，请重试；容量和里程碑提示可能不完整。');
-        setBusy(false);
-      },
-    );
+    void Promise.allSettled([
+      validWeekKey(week) ? getWeeklyPlan(week) : getCurrentWeeklyPlan(),
+      getWeeklyPlanSources(),
+    ]).then(([plan, refs]) => {
+      if (!active) return;
+      if (plan.status === 'fulfilled') {
+        setView(plan.value);
+        setGoal(plan.value.goal);
+        setAvailableDays(plan.value.availableDays ?? 5);
+        setWeekInput(plan.value.weekKey);
+        updateRouteQuery((params) => {
+          params.set('blueprintTab', 'weekly');
+          params.set('week', plan.value.weekKey);
+        });
+      } else setReadError(plan.reason instanceof Error ? plan.reason.message : '周计划读取失败，请重试。');
+      if (refs.status === 'fulfilled') setSources(refs.value);
+      else setSourceError('关联候选读取失败，请重试；容量和里程碑提示可能不完整。');
+      setBusy(false);
+    });
     return () => {
       active = false;
     };
@@ -396,7 +412,13 @@ export function WeeklyPlanPanel({
               </button>
             </div>
             {!view.tasks.length && <p>这一周还没有任务。可以先安排一项，无需先创建产品构想。</p>}
-            <TaskList tasks={view.tasks} busy={busy} onAction={openTask} />
+            <TaskList
+              tasks={view.tasks}
+              busy={busy}
+              onAction={openTask}
+              onOpenWorkItem={onOpenWorkItem}
+              onOpenBlueprint={onOpenBlueprint}
+            />
           </section>
           {editor &&
             (editor.action === 'new' || editor.action === 'edit' ? (
@@ -430,7 +452,13 @@ export function WeeklyPlanPanel({
             </h2>
             <p>汇总 {view.currentWeek} 之前的待开始与进行中任务。仅查看不会顺延或关闭任务。</p>
             {!view.overdueTasks.length && <p>没有往周未完成任务。</p>}
-            <TaskList tasks={view.overdueTasks} busy={busy} onAction={openTask} />
+            <TaskList
+              tasks={view.overdueTasks}
+              busy={busy}
+              onAction={openTask}
+              onOpenWorkItem={onOpenWorkItem}
+              onOpenBlueprint={onOpenBlueprint}
+            />
           </section>
           <section className="pb-panel" aria-label="离开本周的历史">
             <h2>离开本周的历史</h2>

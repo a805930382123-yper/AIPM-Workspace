@@ -3,6 +3,8 @@
 <!-- ENG03 inserted:start -->
 ## 当前状态摘要
 
+- **HOME01 首页今日工作清单、继续上次工作与周计划直达整体 PASS（2026-12-15）**：新增 `GET /api/home/today`（5 源桶权威去重、3 档排序、单源重试与上海跨年时钟）及 `GET /api/home/recent`（7 类受限复核、仅存三字段指针），移除旧重复面板并下移资讯/统计/运行状态，补齐 7 类直达、返回保留筛选、周计划关联跳转与历史周回顾联动；定向 75/75、全量 1,357/1,357、双视口 Edge 首轮 0 缺陷通过，真实模型请求 0。[任务卡](handoffs/HOME01-20261215-task.md) · [施工报告](reports/HOME01-20261215-builder.md) · [独立验收](reports/HOME01-20261215-review.md)
+
 - **FLOW01 核对来源、切页与返回续做整体 PASS（2026-12-14）**：审阅与 Prompt 侧边预览保焦点/滚动及整页离页守卫、产品构想 Studio 按构想/轮次隔离与 v2 历史轮次找回、知识库问答按请求 ID 自动回 `ask` 子页只读恢复进度与历史入口（恢复 0 额外生成请求）；Round 2 关闭 3 项真机缺陷，定向 82/82、4 并发全量 1,347/1,347、双视口 Edge 全通，真实模型请求 0。[任务卡](handoffs/FLOW01-20261214-task.md) · [施工报告](reports/FLOW01-20261214-builder.md) · [独立验收](reports/FLOW01-20261214-review.md)
 
 - **FIX01 独立完整开发副本恢复整体 PASS（2026-12-14）**：标准全克隆基线 `0bc5137`（含 Agent Router V2 与 `GPT-6.3-Astra Medium` 升级），三份受损源码零 NUL 匹配、6,561/6,561 逐字节及重插冷读 0 漂移，首轮 `check` 1,336/1,336、`hygiene` 与双视口 Edge 三页通过；旧目录原位保全，后续路线按批授权推进。[优化路线图](batches/AIPM-OPT-ROADMAP-20261212.md) · [任务卡](handoffs/FIX01-20261212-task.md) · [施工记录](reports/FIX01-20261214-builder.md) · [独立验收](reports/FIX01-20261214-review.md) · [Router 核查](reports/AGENT-ROUTER-20261212-check.md)

@@ -441,6 +441,7 @@ const chooseRound = (value: string) => {
 };
 
 test('Studio preserves each blueprint and round across section, weekly plan, cancellation and a second reopen', async (t) => {
+  window.localStorage.clear();
   const a = bp(20, '合成构想甲');
   const b = bp(21, '合成构想乙');
   const first = id(22),
@@ -552,7 +553,16 @@ test('Studio preserves each blueprint and round across section, weekly plan, can
   await until(() => document.querySelector('.pb-studio .pb-card textarea'), 'second reopen');
   assert.equal(element<HTMLTextAreaElement>('.pb-studio .pb-card textarea').value, '乙轮手改');
   assert.equal(confirm.mock.callCount(), 0);
-  assert.equal(window.localStorage.length, 0);
+  assert.equal(window.localStorage.length, 1);
+  const pointers: Array<{ kind: string; id: string; accessedAt: number }> = JSON.parse(
+    window.localStorage.getItem('aipm.recentTargets')!,
+  );
+  assert.deepEqual(new Set(pointers.map(({ id }) => id)), new Set([a.id, b.id]));
+  for (const pointer of pointers) {
+    assert.equal(pointer.kind, 'blueprint');
+    assert.equal(typeof pointer.accessedAt, 'number');
+    assert.deepEqual(Object.keys(pointer).sort(), ['accessedAt', 'id', 'kind']);
+  }
 });
 
 test('Studio inline create migrates the draft while a pending old deep link cannot replace or abort the stream', async (t) => {

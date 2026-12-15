@@ -24,6 +24,7 @@ import type {
   WeeklyReviewTarget,
 } from '../api';
 import type { HomeAction } from '../../services/home/actions';
+import { currentWeek } from '../../services/weekly-plans/week';
 import { taskStatusLabels } from '../pages/weekly-plan/TaskEditor';
 import type { periodReview } from '../../services/home/review';
 type Review = Awaited<ReturnType<typeof periodReview>>;
@@ -46,10 +47,12 @@ export function PeriodReview({
   onOpenWiki,
   onOpenAction,
   initialWeekKey,
+  weekRequest,
   onOpenReference,
 }: ReviewNavigation & {
   onClose: () => void;
   initialWeekKey?: string;
+  weekRequest?: number;
   onOpenReference?: (target: WeeklyReviewTarget) => void;
 }) {
   const [tab, setTab] = useState<'realtime' | 'weekly'>(initialWeekKey ? 'weekly' : 'realtime');
@@ -57,8 +60,11 @@ export function PeriodReview({
   const [openedWeekly, setOpenedWeekly] = useState(Boolean(initialWeekKey));
   const weeklyTab = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (initialWeekKey) weeklyTab.current?.focus();
-  }, [initialWeekKey]);
+    if (!initialWeekKey) return;
+    setTab('weekly');
+    setOpenedWeekly(true);
+    weeklyTab.current?.focus();
+  }, [initialWeekKey, weekRequest]);
   const selectTab = (value: typeof tab) => {
     setTab(value);
     if (value === 'weekly') setOpenedWeekly(true);
@@ -134,7 +140,13 @@ export function PeriodReview({
         aria-labelledby="period-review-tab-weekly"
         hidden={tab !== 'weekly'}
       >
-        {openedWeekly && <WeeklyReviewArchive initialWeekKey={initialWeekKey} onOpenReference={onOpenReference} />}
+        {openedWeekly && (
+          <WeeklyReviewArchive
+            initialWeekKey={initialWeekKey}
+            weekRequest={weekRequest}
+            onOpenReference={onOpenReference}
+          />
+        )}
       </div>
     </section>
   );
@@ -377,9 +389,11 @@ function ReviewBadges({ value }: { value: WeeklyReviewSummary }) {
 
 function WeeklyReviewArchive({
   initialWeekKey,
+  weekRequest,
   onOpenReference,
 }: {
   initialWeekKey?: string;
+  weekRequest?: number;
   onOpenReference?: (target: WeeklyReviewTarget) => void;
 }) {
   const [archive, setArchive] = useState<WeeklyReviewList | null>(null);
@@ -405,6 +419,7 @@ function WeeklyReviewArchive({
   const dirty = Boolean(review && markdown !== review.userMarkdown);
   const protectedReview = Boolean(review && (review.userMarkdown.length > 0 || review.status === 'reviewed'));
   const locked = busy || Boolean(runningId);
+  const futureWeek = selectedWeek > currentWeek();
   const canWrite = Boolean(writeToken && !locked && !reading && !conflict);
 
   useEffect(() => {
@@ -485,19 +500,36 @@ function WeeklyReviewArchive({
     };
   }, [runningId, finishRun]);
 
-  const choose = (key: string) => {
-    if (key === selectedWeek || locked || (dirty && !window.confirm('切换周报会丢弃当前未保存的编辑。继续切换吗？')))
+  const choose = useCallback(
+    (key: string) => {
+      if (key === selectedWeek) {
+        setWeekInput(key);
+        return;
+      }
+      if (locked || (dirty && !window.confirm('切换周报会丢弃当前未保存的编辑。继续切换吗？'))) return;
+      setReview(null);
+      setMarkdown('');
+      setReading(false);
+      setConflict(null);
+      setConfirmRegenerate(false);
+      setFeedback(null);
+      setDetailError('');
+      setRun(null);
+      setSelectedWeek(key);
+      setWeekInput(key);
+    },
+    [selectedWeek, locked, dirty],
+  );
+  const lastWeekRequest = useRef({ weekKey: initialWeekKey, request: weekRequest });
+  useEffect(() => {
+    if (
+      !initialWeekKey ||
+      (lastWeekRequest.current.weekKey === initialWeekKey && lastWeekRequest.current.request === weekRequest)
+    )
       return;
-    setReview(null);
-    setMarkdown('');
-    setReading(false);
-    setConflict(null);
-    setConfirmRegenerate(false);
-    setFeedback(null);
-    setDetailError('');
-    setRun(null);
-    setSelectedWeek(key);
-  };
+    lastWeekRequest.current = { weekKey: initialWeekKey, request: weekRequest };
+    choose(initialWeekKey);
+  }, [initialWeekKey, weekRequest, choose]);
   const action = async (area: WeeklyAction, operation: () => Promise<void>) => {
     if (locked) return;
     setBusy(true);
@@ -536,7 +568,7 @@ function WeeklyReviewArchive({
     });
   };
   const regenerate = (overwriteEdited: boolean) => {
-    if (!canWrite) return;
+    if (!canWrite || futureWeek) return;
     setConfirmRegenerate(false);
     setRun(null);
     void action('generation', async () => {
@@ -710,7 +742,9 @@ function WeeklyReviewArchive({
             周报读取失败。{detailError}
           </p>
         )}
-        {archive && selectedWeek && !knownWeek && <p>所选周尚无周报。生成后会保存该周的事实快照。</p>}
+        {archive && selectedWeek && !knownWeek && (
+          <p>{futureWeek ? '未来周尚无周期回顾。' : '所选周尚无周报。生成后会保存该周的事实快照。'}</p>
+        )}
         {showFeedback('copy')}
         {(detailError || archiveError) && reloadButton}
 
@@ -775,7 +809,7 @@ function WeeklyReviewArchive({
                   <button
                     type="button"
                     className="primary-button"
-                    disabled={!canWrite}
+                    disabled={!canWrite || futureWeek}
                     onClick={() => regenerate(protectedReview)}
                   >
                     确认重新生成
@@ -789,7 +823,8 @@ function WeeklyReviewArchive({
               <button
                 type="button"
                 className="secondary-button"
-                disabled={!canWrite}
+                disabled={!canWrite || futureWeek}
+                title={futureWeek ? '未来周尚无周期回顾' : undefined}
                 onClick={() => {
                   if (protectedReview || dirty) setConfirmRegenerate(true);
                   else regenerate(false);

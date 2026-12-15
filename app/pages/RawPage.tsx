@@ -1,3 +1,5 @@
+import { useEffect } from 'react';
+import { recordRecentTarget } from './home/recentTargets';
 import { SlidingIndicator } from '../motion';
 import type { RawStatus } from '../api';
 import { dateText, rawStatusLabels, sourceLabels } from '../api';
@@ -79,6 +81,10 @@ export function RawPage({
     onOpenWorkflow,
     onRefresh,
   });
+  const openedId = selected?.id;
+  useEffect(() => {
+    if (openedId) recordRecentTarget('raw', openedId);
+  }, [openedId]);
   return (
     <div className="page raw-page">
       <div className="page-heading raw-heading">

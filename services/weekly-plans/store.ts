@@ -131,8 +131,10 @@ export class WeeklyPlanStore {
       title: weekKey + ' ' + goal,
     }));
   }
-  current(now = new Date()) {
-    return this.get(currentWeek(now), now);
+  async current(now = new Date()) {
+    const weekKey = currentWeek(now);
+    const snapshot = await this.snapshot(true);
+    return projectPlan(snapshot.records, await this.sourceSnapshot(), weekKey, weekKey, snapshot.revision);
   }
 
   async execute(weekKey: string, value: unknown, now = new Date()): Promise<WeeklyPlanResult> {

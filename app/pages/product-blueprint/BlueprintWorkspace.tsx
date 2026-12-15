@@ -21,10 +21,11 @@ import { BlueprintAiPanel } from './BlueprintAiPanel';
 import { BlueprintSnapshotsPanel } from './BlueprintSnapshotsPanel';
 import { BlueprintVerificationPanel } from './BlueprintVerificationPanel';
 import { updateRouteQuery } from '../../router/routes';
+import { recordRecentTarget } from '../home/recentTargets';
 import '../../product-blueprint.css';
 
 type Section = 'background' | 'users' | 'values' | 'features' | 'concept';
-type WorkspaceTab = Section | 'ai' | 'verification' | 'snapshots';
+export type WorkspaceTab = Section | 'ai' | 'verification' | 'snapshots';
 const tabs: [Section, string][] = [
   ['background', '背景'],
   ['users', '使用者'],
@@ -121,9 +122,14 @@ export function BlueprintWorkspace({
   const [draft, setDraft] = useState<Blueprint | null>(null);
   const [tab, setTab] = useState<WorkspaceTab>(() => {
     const section = new URLSearchParams(window.location.search).get('blueprintSection');
-    return extraTabs.find(([key]) => key === section)?.[0] ?? 'background';
+    return [...tabs, ...extraTabs].find(([key]) => key === section)?.[0] ?? 'background';
   });
-  const [canvas, setCanvas] = useState(!new URLSearchParams(window.location.search).has('blueprintSection'));
+  const [canvas, setCanvas] = useState(
+    () =>
+      ![...tabs, ...extraTabs].some(
+        ([key]) => key === new URLSearchParams(window.location.search).get('blueprintSection'),
+      ),
+  );
   const detailRequest = useRef(0);
   const [studioKey, setStudioKey] = useState(0);
   const [restricted, setRestricted] = useState<[string, string][]>([]);
@@ -143,13 +149,17 @@ export function BlueprintWorkspace({
     !!draft && !!saved && sectionKeys[section].some((key) => !equalFields(draft[key], saved[key]));
   const anyDirty = !!draft && !!saved && !equalFields(draft, saved);
   const hasUnsavedChanges = anyDirty || Boolean(review?.trim());
-  const selectTab = (next: WorkspaceTab) => {
+  const selectTab = (next: WorkspaceTab, showSection = true) => {
     setTab(next);
     updateRouteQuery((params) => {
-      if (extraTabs.some(([key]) => key === next)) params.set('blueprintSection', next);
+      if (showSection) params.set('blueprintSection', next);
       else params.delete('blueprintSection');
     });
   };
+  const openedId = detail?.blueprint.id;
+  useEffect(() => {
+    if (openedId) recordRecentTarget('blueprint', openedId);
+  }, [openedId]);
   useEffect(() => {
     onDirtyChange(hasUnsavedChanges);
   }, [hasUnsavedChanges, onDirtyChange]);
@@ -204,7 +214,7 @@ export function BlueprintWorkspace({
       setDetail(next);
       setDraft(next.blueprint);
       setReview(null);
-      selectTab('background');
+      selectTab('background', false);
       setSelectedId(id);
       setCanvas(true);
       setStudioKey((v) => v + 1);
@@ -272,7 +282,7 @@ export function BlueprintWorkspace({
       setDetail(next);
       setDraft(next.blueprint);
       setSelectedId(next.blueprint.id);
-      selectTab('background');
+      selectTab('background', false);
       setCanvas(true);
       setStudioKey((v) => v + 1);
       setTitle('');
@@ -292,7 +302,7 @@ export function BlueprintWorkspace({
     setDetail(null);
     setDraft(null);
     setReview(null);
-    selectTab('background');
+    selectTab('background', false);
     setSelectedId(null);
     setError('');
   };
@@ -309,7 +319,7 @@ export function BlueprintWorkspace({
       setDetail(null);
       setDraft(null);
       setReview(null);
-      selectTab('background');
+      selectTab('background', false);
       setSelectedId(null);
       await refresh();
     } catch (e) {
@@ -476,7 +486,8 @@ export function BlueprintWorkspace({
                 type="button"
                 disabled={busy}
                 onClick={() => {
-                  if (!canvas) selectTab('background');
+                  if (!canvas) selectTab('background', false);
+                  else selectTab(tab);
                   setCanvas(!canvas);
                 }}
               >

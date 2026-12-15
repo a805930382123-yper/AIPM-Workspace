@@ -787,7 +787,19 @@ app.delete('/api/wiki/:id', async (req, res, next) => {
     next(error);
   }
 });
-registerHomeRoutes(app, { root, raws: store, wiki: wikiStore, runner, prompts });
+registerHomeRoutes(app, {
+  root,
+  raws: store,
+  wiki: wikiStore,
+  runner,
+  prompts,
+  weeklyPlans,
+  workItems,
+  reminders,
+  productBlueprints,
+  meetings,
+  workAnalysis,
+});
 registerWorkItemRoutes(app, workItems, workAnalysis);
 const canWriteWeek = registerWeeklyPlanRoutes(app, weeklyPlans);
 registerProductBlueprintRoutes(

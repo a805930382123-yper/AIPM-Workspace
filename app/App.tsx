@@ -15,9 +15,10 @@ import type {
 } from './api';
 import { api, extractionJob, rawProcessing } from './api';
 import { useLatestAsync } from './hooks/useLatestAsync';
-import { parseLocation, type AppPage, updateRouteQuery } from './router/routes';
-import { useAppRoute } from './router/useAppRoute';
-import { HomePage } from './pages/HomePage';
+import { parseLocation, type AppPage } from './router/routes';
+import { useAppRoute, type AppRouteTarget } from './router/useAppRoute';
+import { defaultHomeFilters, HomePage } from './pages/HomePage';
+import type { WorkspaceTab } from './pages/product-blueprint/BlueprintWorkspace';
 import type { WikiCheckEntry } from './pages/WikiPage';
 import type { AutomationTab } from './components/automation/automationMeta';
 import { Icon } from './components/Icon';
@@ -141,6 +142,9 @@ function Workspace() {
   const [workItemTarget, setWorkItemTarget] = useState<{ id: string; focusMaterials: boolean } | null>(null);
   const [focusReminders, setFocusReminders] = useState(false);
   const [weeklyReviewWeekKey, setWeeklyReviewWeekKey] = useState<string>();
+  const [weeklyReviewRequest, setWeeklyReviewRequest] = useState(0);
+  const [meetingRequest, setMeetingRequest] = useState(0);
+  const [homeFilterState, setHomeFilterState] = useState(defaultHomeFilters);
   const [automationRunEntry, setAutomationRunEntry] = useState<string>();
   const [automationTabEntry, setAutomationTabEntry] = useState<AutomationTab>();
   const [initialLoading, setInitialLoading] = useState(true);
@@ -323,13 +327,13 @@ function Workspace() {
     };
   }, [confirmLeave, setDirty, warnUnload]);
   const routeAction = useRef<CustomEvent | null>(null);
-  const nav = (destination: AppPage, preferredRawId?: string, confirmed = false): boolean => {
+  const nav = (destination: AppPage, preferredRawId?: string, target?: AppRouteTarget): boolean => {
     const overlay = Boolean(reviewDraftId || workflowId);
-    if (!confirmed && page === destination && !overlay && (page === 'blueprint' || page === 'prompt')) return true;
-    if (!confirmed && !confirmLeave(page === 'blueprint' && destination === 'blueprint')) return false;
+    if (!target && page === destination && !overlay && (page === 'blueprint' || page === 'prompt')) return true;
+    if (!confirmLeave(page === 'blueprint' && destination === 'blueprint')) return false;
     setDirty(false);
     routeAction.current = null;
-    navigateRoute(destination);
+    navigateRoute(destination, target);
     setPipelineEntry(undefined);
     setRawCitation(null);
     setRawOriginal(false);
@@ -369,21 +373,41 @@ function Workspace() {
   const openWeeklyReview = (weekKey: string) => {
     if (!nav('home')) return;
     setWeeklyReviewWeekKey(weekKey);
+    setWeeklyReviewRequest((value) => value + 1);
   };
   const openWeeklyPlan = (weekKey?: string) => {
-    if (!confirmLeave(page === 'blueprint')) return;
-    window.history.replaceState({ ...window.history.state, appPage: page }, '');
-    updateRouteQuery(
-      (params) => {
+    nav('blueprint', undefined, {
+      query: (params) => {
         params.set('blueprintTab', 'weekly');
         if (weekKey) params.set('week', weekKey);
         else params.delete('week');
       },
-      { push: true },
-    );
-    window.history.replaceState({ ...window.history.state, appPage: 'blueprint' }, '');
-    nav('blueprint', undefined, true);
+    });
   };
+  const openBlueprint = (id: string, section?: WorkspaceTab) => {
+    nav('blueprint', undefined, {
+      query: (params) => {
+        params.set('blueprint', id);
+        params.delete('blueprintTab');
+        params.delete('week');
+        if (section) params.set('blueprintSection', section);
+        else params.delete('blueprintSection');
+      },
+    });
+  };
+  const openMeeting = (id: string) => {
+    if (
+      nav('meeting', undefined, {
+        query: (params) => {
+          params.set('meeting', id);
+          params.delete('minuteItem');
+          params.delete('minuteView');
+        },
+      })
+    )
+      setMeetingRequest((value) => value + 1);
+  };
+  const openPrompt = (id?: string) => nav('prompt', undefined, id ? { promptId: id } : undefined);
   const openReviewReference = (target: WeeklyReviewTarget) => {
     const { kind, id } = target;
     if (kind === 'wiki') {
@@ -626,6 +650,11 @@ function Workspace() {
                   <HomePage
                     onOpenWeeklyPlan={openWeeklyPlan}
                     initialWeekKey={weeklyReviewWeekKey}
+                    reviewRequest={weeklyReviewRequest}
+                    filters={homeFilterState}
+                    onFilterChange={setHomeFilterState}
+                    onOpenBlueprint={openBlueprint}
+                    onOpenMeeting={openMeeting}
                     onOpenReviewReference={openReviewReference}
                     onQuickCapture={() => setQuickCaptureOpen(true)}
                     onOpenAutomation={() => nav('automation')}
@@ -650,7 +679,7 @@ function Workspace() {
                       if (!nav('wiki')) return;
                       setPendingWikiId(id ?? null);
                     }}
-                    onOpenPrompt={() => nav('prompt')}
+                    onOpenPrompt={openPrompt}
                     onImport={() => {
                       if (!nav('raw')) return;
                       setOpenImport(true);
@@ -793,6 +822,8 @@ function Workspace() {
                 )}
                 {page === 'prompt' && (
                   <PromptLibraryPage
+                    selectId={window.history.state?.promptId}
+                    selectionRequest={navigationGeneration}
                     onDirtyChange={setDirty}
                     onChanged={refresh}
                     onOpenWiki={(id) => openReviewReference({ kind: 'wiki', id })}
@@ -800,6 +831,7 @@ function Workspace() {
                 )}
                 {page === 'meeting' && (
                   <MeetingPage
+                    key={meetingRequest}
                     initialCreate={meetingCreate}
                     onRawChanged={refresh}
                     onOpenRaw={(id) => nav('raw', id)}

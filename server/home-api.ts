@@ -1,14 +1,27 @@
 import type { Express } from 'express';
-import type { RawStore } from '../services/raw/store.ts';
-import type { WikiStore } from '../services/wiki/store.ts';
-import type { ExtractionRunner } from '../services/llm/jobs.ts';
-import type { PromptStore } from '../services/prompt/store.ts';
+import { homeRecent, homeToday, parseRecentRefs, type HomeTodayDeps } from '../services/home/today.ts';
+import { todaySources, type TodaySource } from '../services/home/today-model.ts';
+import { localOrigin } from './automation-api.ts';
 import { periodReview, validReviewDate } from '../services/home/review.ts';
 import { homeActions, type HomeKind } from '../services/home/actions.ts';
-export function registerHomeRoutes(
-  app: Express,
-  deps: { root: string; raws: RawStore; wiki: WikiStore; runner: ExtractionRunner; prompts?: PromptStore },
-) {
+export function registerHomeRoutes(app: Express, deps: HomeTodayDeps) {
+  app.get('/api/home/today', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (!localOrigin(req)) return res.status(403).json({ error: { message: '仅允许本机访问。' } });
+    const source = req.query.source as TodaySource | undefined;
+    if (source !== undefined && !todaySources.includes(source))
+      return res.status(400).json({ error: { message: '未知的清单来源。' } });
+    if (!deps.weeklyPlans && !deps.workItems && !deps.reminders && !deps.productBlueprints)
+      return res.status(404).json({ error: { message: '今日工作清单不可用。' } });
+    return res.json(await homeToday(deps, source));
+  });
+  app.get('/api/home/recent', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (!localOrigin(req)) return res.status(403).json({ error: { message: '仅允许本机访问。' } });
+    const refs = parseRecentRefs(req.query.refs);
+    if (!refs) return res.status(400).json({ error: { message: '最近使用参数无效。' } });
+    return res.json({ items: await homeRecent(deps, refs) });
+  });
   app.get('/api/home/review', async (req, res) => {
     const { start, end } = req.query;
     if (!validReviewDate(start) || !validReviewDate(end) || start >= end)

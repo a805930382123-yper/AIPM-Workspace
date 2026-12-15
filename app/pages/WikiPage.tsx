@@ -1,3 +1,5 @@
+import { useEffect } from 'react';
+import { recordRecentTarget } from './home/recentTargets';
 import { SlidingIndicator } from '../motion';
 import { WikiInspectionPanel } from '../components/WikiInspectionPanel';
 import { WikiQuestionPanel, type RawCitationTarget } from '../components/WikiQuestionPanel';
@@ -81,6 +83,10 @@ export function WikiPage({
     confirmDelete,
     chooseItem,
   } = workspace;
+  const openedId = activeSubView === 'overview' && workspace.selected?.id === selectedId ? selectedId : null;
+  useEffect(() => {
+    if (openedId) recordRecentTarget('wiki', openedId);
+  }, [openedId]);
   return (
     <div className="page wiki-page">
       <div className="page-heading wiki-heading">

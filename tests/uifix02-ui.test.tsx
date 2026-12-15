@@ -139,10 +139,15 @@ test('U2-01: 首页「待审核」统计卡统一触发审核筛选并区分 #ho
   globalThis.fetch = (async (input: unknown) => {
     const url = String(input);
     if (url === '/api/wiki') return jsonResponse({ items: [] });
-    if (url === '/api/home/actions') {
+    if (url === '/api/home/today') {
       if (failActions) throw new Error('network down');
       await actionsGate.promise;
-      return jsonResponse(actionsPayload);
+      return jsonResponse({
+        dateKey: '2026-11-19',
+        currentWeek: '2026-W47',
+        sources: { actions: { status: 'ok' } },
+        buckets: { actions: actionsPayload },
+      });
     }
     if (url.startsWith('/api/automation/candidates')) {
       return jsonResponse({
@@ -202,10 +207,11 @@ test('U2-01: 首页「待审核」统计卡统一触发审核筛选并区分 #ho
     assert.equal(subheading(), '正在读取事项…');
 
     actionsGate.resolve();
-    await waitFor(() => subheading().includes('当前待处理'), '行动事项加载完成');
-    assert.equal(subheading(), '当前待处理 4 项 · 稍后处理 1 项');
+    await waitFor(() => subheading().includes('当前显示'), '行动事项加载完成');
+    assert.equal(subheading(), '当前显示 4 项');
+    assert.equal(homeActions.querySelector('#home-tab-later span')?.textContent, '1');
 
-    // 先切换到“今日资讯待审草稿”，验证点击「待审核」统计卡会关闭 pipelineReview 并打开 reviewFilter
+    // 「待审核」统计卡关闭资讯草稿过滤，进入统一的草稿分类。
     const pipelineDraftsBtn = container.querySelector('button[aria-label^="待审草稿"]') as HTMLButtonElement;
     await click(pipelineDraftsBtn);
     assert.equal(subheading(), '今日资讯待审草稿');
@@ -215,18 +221,19 @@ test('U2-01: 首页「待审核」统计卡统一触发审核筛选并区分 #ho
       btn.textContent?.includes('待审核'),
     ) as HTMLButtonElement;
     assert.ok(pendingStatCard, '底部「待审核」统计卡应存在');
+    assert.equal(pendingStatCard.querySelector('strong')?.textContent, '1');
     await click(pendingStatCard);
 
     assert.ok(
       scrollCalls.some((call) => call.id === 'home-actions'),
       '点击「待审核」统计卡应滚动到 #home-actions',
     );
-    assert.equal(subheading(), '当前筛选待审草稿与工作流 2 项（共 5 项） · 稍后处理 1 项');
+    assert.equal(subheading(), '当前显示 1 项');
     const actionTitles = [...homeActions.querySelectorAll('.home-action-row b')].map((el) => el.textContent);
-    assert.deepEqual(actionTitles, ['待审草稿一', '待审工作流一', '稍后草稿一']);
+    assert.deepEqual(actionTitles, ['待审草稿一', '稍后草稿一']);
 
     await click(findButton(homeActions, '显示全部事项'));
-    assert.equal(subheading(), '当前待处理 4 项 · 稍后处理 1 项');
+    assert.equal(subheading(), '当前显示 4 项');
   } finally {
     await act(async () => {
       root.unmount();
