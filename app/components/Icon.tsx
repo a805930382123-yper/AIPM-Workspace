@@ -1,5 +1,11 @@
 import type { ReactNode } from 'react';
 const paths: Record<string, ReactNode> = {
+  search: (
+    <>
+      <circle cx="10.5" cy="10.5" r="6.5" />
+      <path d="m16 16 4 4" />
+    </>
+  ),
   home: (
     <>
       <path d="M3 10.5 12 3l9 7.5" />

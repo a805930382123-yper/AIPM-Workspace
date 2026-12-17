@@ -43,6 +43,8 @@ import {
 import { LLMService } from '../services/llm/service.ts';
 import { ExtractionJobStore, ExtractionRunner } from '../services/llm/jobs.ts';
 import { loadExtractionRules } from '../services/llm/rules.ts';
+import { registerWorkspaceSearchRoutes, workspaceReadBoundary, workspaceReadError } from './workspace-search-api.ts';
+import { workspaceVisibility } from '../services/workspace/visibility.ts';
 import { registerHomeRoutes } from './home-api.ts';
 import { registerB04Routes } from './llm-api.ts';
 import { registerLlmConfigRoutes } from './llm-config-api.ts';
@@ -326,7 +328,16 @@ const lintSnapshots = new WikiLintSnapshots(root);
 const wikiHealth = new WikiHealth(root, lintSnapshots, knowledgeInspections);
 const workItems = new WorkItemStore(root, store);
 const productBlueprints = new ProductBlueprintStore(root, store, wikiStore, workItems, metadata);
-const weeklyPlans = new WeeklyPlanStore(root, productBlueprints, workItems, metadata);
+const searchStores = {
+  raws: store,
+  wiki: wikiStore,
+  work: workItems,
+  blueprints: productBlueprints,
+  meetings,
+  prompts,
+};
+const visibility = workspaceVisibility(searchStores);
+const weeklyPlans = new WeeklyPlanStore(root, productBlueprints, workItems, metadata, visibility);
 const blueprintAiRuns = new BlueprintAiRuns(root, (id) => productBlueprints.getForAi(id), store, providerFactory);
 const blueprintStudio = new BlueprintStudioRuns(
   root,
@@ -416,35 +427,7 @@ app.use((...args) => {
 });
 registerNewsRoutes(app, news);
 app.get('/api/health', (_req, res) => res.json({ ok: true }));
-app.get('/api/workspace/search-summary', async (_req, res) => {
-  const [sources, blueprints, minutes, templates, weeks] = await Promise.all([
-    productBlueprints.candidates(),
-    productBlueprints.list(),
-    meetings.list(),
-    prompts.quickSearchSummary(),
-    weeklyPlans.quickSearchSummary(),
-  ]);
-  const allowedRaw = new Set(sources.raw.map((row) => row.id));
-  const work = (await workItems.scanForReminders()).items.filter((row) => row.rawIds.every((id) => allowedRaw.has(id)));
-  const kinds = {
-    raw: sources.raw,
-    wiki: sources.wiki,
-    work,
-    blueprint: blueprints.items,
-    meeting: minutes.map((m) => ({ id: m.meeting_id, title: m.title })),
-    prompt: templates,
-    week: weeks,
-  };
-  res.json(Object.entries(kinds).flatMap(([kind, rows]) => rows.map(({ id, title }) => ({ kind, id, title }))));
-});
-app.get('/api/workspace/inspect-work/:id', async (req, res) => {
-  const item = await workItems.get(req.params.id);
-  for (const rawId of item.rawIds) assertRawNotMeeting(await store.get(rawId));
-  res.json({
-    title: item.title,
-    ...(item.kind === 'product_analysis' ? { analysis: { goal: item.analysis.goal } } : { feedback: item.feedback }),
-  });
-});
+registerWorkspaceSearchRoutes(app, { ...searchStores, root, weeklyPlans, visibility });
 app.get('/api/stats', async (_req, res, next) => {
   try {
     res.json(await getStats(root, store, new Date(), prompts, wikiStore));
@@ -511,16 +494,19 @@ app.get('/api/raw/:id/references', async (req, res, next) => {
   }
 });
 app.get('/api/raw/:id', async (req, res, next) => {
+  const inspector = req.query.inspector === 'true';
+  if (inspector && !workspaceReadBoundary(req, res)) return;
   try {
     const item = await store.get(req.params.id);
     if (!item) {
       res.status(404).json({ error: { code: 'NOT_FOUND', message: '没有找到这条原始资料。' } });
       return;
     }
-    if (req.query.inspector === 'true') assertRawNotMeeting(item);
+    if (inspector) assertRawNotMeeting(item);
     res.json(item);
   } catch (error) {
-    next(error);
+    if (inspector) workspaceReadError(res, error);
+    else next(error);
   }
 });
 app.get('/api/raw/:id/body-history/:revision', async (req, res, next) => {
@@ -747,7 +733,8 @@ app.get('/api/wiki/:id/references', async (req, res, next) => {
     next(error);
   }
 });
-app.get('/api/wiki/:id', async (req, res, next) => {
+app.get('/api/wiki/:id', async (req, res) => {
+  if (!workspaceReadBoundary(req, res)) return;
   try {
     const item = await wikiStore.get(req.params.id);
     if (!item) {
@@ -764,7 +751,7 @@ app.get('/api/wiki/:id', async (req, res, next) => {
     const backlinks = await wikiStore.backlinks(item);
     res.json({ ...item, links, backlinks, ...(freshness ? { freshness } : {}) });
   } catch (error) {
-    next(error);
+    workspaceReadError(res, error);
   }
 });
 app.put('/api/wiki/:id', async (req, res, next) => {
@@ -796,7 +783,14 @@ registerHomeRoutes(app, {
   weeklyPlans,
   workItems,
   reminders,
-  productBlueprints,
+  productBlueprints: {
+    listPendingVerifications: () => productBlueprints.listPendingVerifications(),
+    async getForAi(id) {
+      const result = await visibility.blueprint(id);
+      if (result.status !== 'visible') throw new Error('Recent blueprint unavailable');
+      return result.value;
+    },
+  },
   meetings,
   workAnalysis,
 });

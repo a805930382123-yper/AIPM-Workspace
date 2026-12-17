@@ -1,5 +1,6 @@
 docs/
 workspace/
+!/services/workspace/
 dist/
 node_modules/
 evals/

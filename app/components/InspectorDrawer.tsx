@@ -1,18 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, ApiError } from '../api/client';
+import { ApiError } from '../api/client';
+import {
+  readSearchSource,
+  searchWorkspace,
+  type SearchHit,
+  type SearchKind,
+  type SearchSource as Source,
+} from '../api/search';
 
-type Source = {
-  kind: 'raw' | 'wiki' | 'prompt' | 'work' | 'blueprint' | 'week' | 'meeting';
-  id: string;
-  quote?: string;
-  start?: number;
-};
 export function inspectSource(source: Source, trigger?: HTMLElement) {
   return !window.dispatchEvent(
     new window.CustomEvent('workspace-inspect', { detail: { source, trigger }, cancelable: true }),
   );
 }
-type Hit = Source & { title: string };
+export function openWorkspaceSearch(trigger: HTMLElement) {
+  window.dispatchEvent(new window.CustomEvent('workspace-search', { detail: trigger }));
+}
 const labels = {
   raw: 'Raw',
   wiki: 'Wiki',
@@ -22,44 +25,24 @@ const labels = {
   week: '周计划',
   meeting: '会议',
 };
-async function readSource({ kind, id }: Source, signal: AbortSignal) {
-  const url = (domain: string) => '/api/' + domain + '/' + encodeURIComponent(id);
-  if (kind === 'raw' || kind === 'wiki')
-    return api<{ title: string; body: string }>(url(kind) + (kind === 'raw' ? '?inspector=true' : ''), { signal });
-  if (kind === 'prompt') {
-    const { prompt } = await api<{ prompt: { name: string; body: string } }>(url('prompts'), { signal });
-    return { title: prompt.name, body: prompt.body };
-  }
-  if (kind === 'blueprint') {
-    const { blueprint } = await api<{
-      blueprint: { title: string; oneLiner: string; context: { background: string } };
-    }>(url('product-blueprints'), { signal });
-    return {
-      title: blueprint.title,
-      body: [blueprint.oneLiner, blueprint.context.background].filter(Boolean).join('\n'),
-    };
-  }
-  if (kind === 'meeting') {
-    const m = await api<{ title: string; meeting_date: string; description?: string }>(url('meetings'), { signal });
-    return { title: m.title, body: [m.meeting_date, m.description].filter(Boolean).join('\n') };
-  }
-  if (kind === 'week') {
-    const w = await api<{ weekKey: string; goal: string; tasks: { title: string }[] }>(url('weekly-plans'), { signal });
-    return { title: w.weekKey, body: [w.goal, ...w.tasks.map((x) => x.title)].join('\n') };
-  }
-  const w = await api<{ title: string; feedback?: string; analysis?: { goal: string } }>(
-    url('workspace/inspect-work'),
-    { signal },
-  );
-  return { title: w.title, body: w.analysis?.goal ?? w.feedback ?? '' };
-}
-export function InspectorDrawer() {
-  const [source, select] = useState<Source | null>(null),
-    [search, setSearch] = useState(false),
-    [query, setQuery] = useState('');
-  const [hits, setHits] = useState<Hit[]>([]),
-    [doc, setDoc] = useState<{ title: string; body: string } | null>(null),
-    [error, setError] = useState('');
+const categories = ['all', ...(Object.keys(labels) as SearchKind[])] as const;
+type Category = (typeof categories)[number];
+type Mode = 'closed' | 'search' | 'result' | 'source';
+
+export function InspectorDrawer({ onNavigate }: { onNavigate?: (source: Source) => boolean } = {}) {
+  const [mode, setMode] = useState<Mode>('closed');
+  const [source, select] = useState<Source | null>(null);
+  const [query, setQuery] = useState('');
+  const [category, setCategory] = useState<Category>('all');
+  const [hits, setHits] = useState<SearchHit[]>([]);
+  const [indexStatus, setIndexStatus] = useState<'loading' | 'failed' | 'ready'>('loading');
+  const [request, setRequest] = useState(0);
+  const [doc, setDoc] = useState<{ title: string; body: string } | null>(null);
+  const [error, setError] = useState('');
+  const searchInput = useRef<HTMLInputElement>(null);
+  const backButton = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const search = mode === 'search';
   const mark = useRef<HTMLElement>(null);
   const drawer = useRef<HTMLElement>(null);
   const editor = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
@@ -75,7 +58,7 @@ export function InspectorDrawer() {
   } | null>(null);
   const close = () => {
     select(null);
-    setSearch(false);
+    setMode('closed');
     const saved = previous.current;
     previous.current = null;
     if (!saved) return;
@@ -95,6 +78,14 @@ export function InspectorDrawer() {
       focus.focus({ preventScroll: true });
       if (focus === saved.input && saved.selection) saved.input.setSelectionRange(...saved.selection);
     }
+  };
+  const loadIndex = () => {
+    setIndexStatus('loading');
+    setRequest((id) => id + 1);
+  };
+  const back = () => {
+    select(null);
+    setMode('search');
   };
   useEffect(() => {
     const focusIn = (event: FocusEvent) => {
@@ -133,69 +124,84 @@ export function InspectorDrawer() {
       capture(trigger);
       setDoc(null);
       setError('');
-      setSearch(false);
       select(source);
+      setMode('source');
     };
-    const keys = (e: KeyboardEvent) => {
+    const startSearch = (trigger?: HTMLElement) => {
+      if (mode === 'search') {
+        searchInput.current?.focus();
+        searchInput.current?.select();
+        return;
+      }
+      capture(trigger);
+      if (mode !== 'result') {
+        if (mode === 'closed' && trigger && previous.current) previous.current.input = null;
+        setQuery('');
+        setCategory('all');
+        setHits([]);
+        loadIndex();
+      }
+      back();
+    };
+    const shortcut = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        capture();
-        setDoc(null);
-        setQuery('');
-        setHits([]);
-        setError('');
-        select(null);
-        setSearch(true);
-      }
-    };
-    document.addEventListener('focusin', focusIn);
-    window.addEventListener('workspace-inspect', open);
-    window.addEventListener('keydown', keys);
-    return () => {
-      document.removeEventListener('focusin', focusIn);
-      window.removeEventListener('workspace-inspect', open);
-      window.removeEventListener('keydown', keys);
-    };
-  }, []);
-  useEffect(() => {
-    if (!source && !search) return;
-    const esc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+        startSearch();
+      } else if (e.key === 'Escape' && mode !== 'closed') {
         e.preventDefault();
         close();
       }
     };
-    window.addEventListener('keydown', esc);
-    const controller = new AbortController();
-    const init = { signal: controller.signal };
-    if (source)
-      void readSource(source, controller.signal)
-        .then((d) => {
-          if (!controller.signal.aborted) setDoc(d);
-        })
-        .catch((e) => {
-          if (!controller.signal.aborted) {
-            setError(
-              e instanceof ApiError && [403, 404, 409].includes(e.status)
-                ? '来源已受限、缺失或发生变化。'
-                : '无法读取来源，请重试。',
-            );
-          }
-        });
-    else
-      void api<Hit[]>('/api/workspace/search-summary', init)
-        .then((data) => {
-          if (!controller.signal.aborted) setHits(data);
-        })
-        .catch((e) => {
-          if (!controller.signal.aborted)
-            setError(e instanceof Error && e.message ? e.message : '无法读取搜索结果，请重试。');
-        });
+    const openSearch = (e: Event) => startSearch((e as CustomEvent<HTMLElement>).detail);
+    document.addEventListener('focusin', focusIn);
+    window.addEventListener('workspace-inspect', open);
+    window.addEventListener('workspace-search', openSearch);
+    window.addEventListener('keydown', shortcut);
     return () => {
-      controller.abort();
-      window.removeEventListener('keydown', esc);
+      document.removeEventListener('focusin', focusIn);
+      window.removeEventListener('workspace-inspect', open);
+      window.removeEventListener('workspace-search', openSearch);
+      window.removeEventListener('keydown', shortcut);
     };
-  }, [source, search]);
+  }, [mode]);
+  useEffect(() => {
+    if (!search || indexStatus !== 'loading') return;
+    const controller = new AbortController();
+    void searchWorkspace(controller.signal).then(
+      (data) => {
+        if (controller.signal.aborted) return;
+        setHits(data);
+        setIndexStatus('ready');
+      },
+      () => {
+        if (!controller.signal.aborted) setIndexStatus('failed');
+      },
+    );
+    return () => controller.abort();
+  }, [search, request, indexStatus]);
+  useEffect(() => {
+    if (!source) return;
+    const controller = new AbortController();
+    void readSearchSource(source, controller.signal).then(
+      (d) => {
+        if (!controller.signal.aborted) setDoc(d);
+      },
+      (e: unknown) => {
+        if (controller.signal.aborted) return;
+        const revoked = e instanceof ApiError && [403, 404, 409].includes(e.status);
+        if (revoked) setHits((rows) => rows.filter((x) => x.kind !== source.kind || x.id !== source.id));
+        setError(revoked ? '来源已受限、缺失或发生变化。' : '无法读取来源，请重试。');
+      },
+    );
+    return () => controller.abort();
+  }, [source]);
+  useEffect(() => {
+    if (search) {
+      searchInput.current?.focus();
+      searchInput.current?.select();
+    } else if (mode === 'result') backButton.current?.focus();
+    else if (mode === 'source') closeButton.current?.focus();
+  }, [mode, search]);
   useEffect(() => {
     if (!mark.current || !drawer.current) return;
     const bounds = drawer.current.getBoundingClientRect();
@@ -203,7 +209,7 @@ export function InspectorDrawer() {
     if (bounds.height > 0)
       drawer.current.scrollTop += quoteBounds.top - bounds.top - (bounds.height - quoteBounds.height) / 2;
   }, [doc]);
-  if (!source && !search) return null;
+  if (mode === 'closed') return null;
   const quote = source?.quote ?? '',
     body = doc?.body ?? '',
     start = source?.start;
@@ -214,52 +220,125 @@ export function InspectorDrawer() {
         ? body.indexOf(quote)
         : -1
     : -1;
+  const matching = hits.filter((x) => x.title.toLowerCase().includes(query.trim().toLowerCase()));
+  const shown = category === 'all' ? matching : matching.filter((x) => x.kind === category);
   return (
     <aside ref={drawer} className="source-inspector" role="dialog" aria-label={search ? '全局快搜' : '来源预览'}>
       <header>
         <h2>{search ? '全局快搜' : (doc?.title ?? '来源预览')}</h2>
-        <button autoFocus={!search} onClick={close}>
+        <button ref={closeButton} type="button" onClick={close}>
           关闭
         </button>
       </header>
-      {error && <p role="alert">{error}</p>}
       {search ? (
         <>
-          <input autoFocus aria-label="搜索工作区" value={query} onChange={(e) => setQuery(e.target.value)} />
-          {hits
-            .filter((x) => x.title.toLowerCase().includes(query.trim().toLowerCase()))
-            .slice(0, 80)
-            .map((x) => (
-              <button
-                key={x.kind + x.id}
-                onClick={() => {
-                  setSearch(false);
-                  setDoc(null);
-                  setError('');
-                  select(x);
-                }}
-              >
-                {labels[x.kind]} · {x.title}
+          <input ref={searchInput} aria-label="搜索工作区" value={query} onChange={(e) => setQuery(e.target.value)} />
+          {indexStatus === 'loading' ? (
+            <p role="status">正在读取工作区索引…</p>
+          ) : indexStatus === 'failed' ? (
+            <div role="alert">
+              无法读取搜索结果。{' '}
+              <button type="button" onClick={loadIndex}>
+                重试
               </button>
-            ))}
-        </>
-      ) : doc ? (
-        <>
-          {quote && i < 0 && <p>当前原件中找不到这段引文。</p>}
-          <pre>
-            {i < 0 ? (
-              body
-            ) : (
-              <>
-                {body.slice(0, i)}
-                <mark ref={mark}>{quote}</mark>
-                {body.slice(i + quote.length)}
-              </>
-            )}
-          </pre>
+            </div>
+          ) : (
+            <>
+              <div className="search-categories" role="group" aria-label="按类型筛选">
+                {categories.map((key) => (
+                  <button key={key} type="button" aria-pressed={category === key} onClick={() => setCategory(key)}>
+                    {key === 'all' ? '全部' : labels[key]}（
+                    {key === 'all' ? matching.length : matching.filter((x) => x.kind === key).length}）
+                  </button>
+                ))}
+              </div>
+              {!hits.length ? (
+                <p>当前工作区还没有可搜索的内容。</p>
+              ) : !shown.length ? (
+                <div className="search-empty">
+                  <p>没有匹配的搜索结果。</p>
+                  {category !== 'all' && matching.length > 0 && (
+                    <button type="button" onClick={() => setCategory('all')}>
+                      查看全部分类（{matching.length}）
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuery('');
+                      searchInput.current?.focus();
+                    }}
+                  >
+                    清空搜索词
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {shown.length > 80 && <p>共 {shown.length} 条结果，显示前 80 条。</p>}
+                  {shown.slice(0, 80).map((x) => (
+                    <button
+                      key={x.kind + x.id}
+                      type="button"
+                      onClick={() => {
+                        setDoc(null);
+                        setError('');
+                        select(x);
+                        setMode('result');
+                      }}
+                    >
+                      {labels[x.kind]} · {x.title}
+                    </button>
+                  ))}
+                </>
+              )}
+            </>
+          )}
         </>
       ) : (
-        !error && <p>读取原件中…</p>
+        <>
+          <div className="inspector-actions">
+            {mode === 'result' && (
+              <button ref={backButton} type="button" onClick={back}>
+                返回搜索结果
+              </button>
+            )}
+            {source && onNavigate && !error && (
+              <button
+                type="button"
+                disabled={doc === null}
+                onClick={() => {
+                  if (doc !== null && onNavigate(source)) {
+                    previous.current = null;
+                    editor.current = null;
+                    close();
+                  }
+                }}
+              >
+                直达所在页面
+              </button>
+            )}
+          </div>
+          {error ? (
+            <p role="alert">{error}</p>
+          ) : doc ? (
+            <>
+              {quote && i < 0 && <p>当前原件中找不到这段引文。</p>}
+              <pre>
+                {i < 0 ? (
+                  body
+                ) : (
+                  <>
+                    {body.slice(0, i)}
+                    <mark ref={mark}>{quote}</mark>
+                    {body.slice(i + quote.length)}
+                  </>
+                )}
+              </pre>
+            </>
+          ) : (
+            <p role="status">读取原件中…</p>
+          )}
+        </>
       )}
     </aside>
   );

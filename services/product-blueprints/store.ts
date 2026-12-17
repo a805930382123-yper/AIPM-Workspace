@@ -428,6 +428,10 @@ export class ProductBlueprintStore {
       throw error;
     }
   }
+  async searchIds() {
+    const scan = await this.scanBlueprints();
+    return scan.records.map(({ value }) => value.id);
+  }
   async weeklySummaries(): Promise<Pick<WeeklyPlanSources, 'blueprints' | 'errors'>> {
     const scan = await this.scanBlueprints();
     const errors = scan.issues.map((issue) => {
@@ -529,9 +533,11 @@ export class ProductBlueprintStore {
   async get(id: string) {
     return this.detail(await this.current(id));
   }
-  async getForAi(id: string): Promise<Blueprint> {
+  async getForAi(id: string, checkLinks?: (links: Blueprint['links']) => Promise<void>): Promise<Blueprint> {
     const b = await this.current(id);
-    await this.checkStudioSources(b);
+    if (checkLinks) {
+      for (const adoption of b.batchAdoptions ?? []) if (adoption.sources) await checkLinks(adoption.sources);
+    } else await this.checkStudioSources(b);
     return b;
   }
   async aiAdoptions(id: string): Promise<BlueprintAiReceipt[]> {

@@ -10,7 +10,7 @@ import { retrieveKnowledgeContext, retrieveKnowledgeContextDetailed } from '../s
 import type { LlmProvider } from '../services/llm/provider.ts';
 import { PromptAiService } from '../services/prompt-ai/service.ts';
 import { PromptStore } from '../services/prompt/store.ts';
-import { quoteInWikiContext, type ModelWikiContext } from '../services/search/fts-retriever.ts';
+import { quoteInWikiContext, rankWikiChunks, type ModelWikiContext } from '../services/search/fts-retriever.ts';
 import { WikiSearchIndexer } from '../services/search/indexer.ts';
 import { tokenizeForFts } from '../services/search/tokenizer.ts';
 import { wikiReviewDate } from '../services/wiki/freshness.ts';
@@ -50,6 +50,56 @@ const reply = (value: unknown) => {
   return { text, bytes: Buffer.byteLength(text), finishReason: 'stop' as const };
 };
 
+test('SQLite QA evidence respects quantities, negation, bounds, and conditions', async (t) => {
+  const { index, wiki } = await fixture(t);
+  const cases = [
+    {
+      name: '靛蓝气泵',
+      unrelated: '靛蓝气泵每周三巡检一次。',
+      questions: ['靛蓝气泵是否每3周巡检一次'],
+      evidence: '靛蓝气泵每3周巡检一次。',
+    },
+    {
+      name: '榆木水箱',
+      unrelated: '榆木水箱需要清洗。',
+      questions: ['榆木水箱不需要清洗吗'],
+      evidence: '榆木水箱不需要清洗。',
+    },
+    {
+      name: '青石滤芯',
+      unrelated: '青石滤芯的长度是12厘米。',
+      questions: ['青石滤芯的长度至少12厘米吗'],
+      evidence: '青石滤芯的长度至少12厘米。',
+    },
+    {
+      name: '海棠灯塔',
+      unrelated: '海棠灯塔需要重新校准。停水不影响日常值班。',
+      questions: [
+        '如果停水，海棠灯塔是否需要重新校准',
+        '如果停水海棠灯塔是否需要重新校准',
+        '若停水海棠灯塔需要重新校准吗',
+        '假如停水海棠灯塔需要重新校准吗',
+        '要是停水海棠灯塔需要重新校准吗',
+        '一旦停水海棠灯塔需要重新校准吗',
+        '如果停水是否需要重新校准照明设备',
+      ],
+      evidence: '停水时，海棠灯塔的照明设备需要重新校准。',
+    },
+  ];
+  const first = (title: string) => rankWikiChunks(index, query(title), {})[0]?.chunk;
+  const controls = await Promise.all(cases.map(({ name, unrelated }) => wiki.create(bodyInput(name, unrelated))));
+  assert.equal(first('海棠灯塔需要重新校准吗')?.pageId, controls[3].id);
+
+  for (const { name, questions, evidence } of cases) {
+    for (const title of questions) assert.equal(first(title), undefined, title);
+    const page = await wiki.create(bodyInput(name + '规程', evidence));
+    for (const title of questions) {
+      const chunk = first(title);
+      assert.equal(chunk?.pageId, page.id, title);
+      assert.ok(chunk.rawText.includes(evidence), title);
+    }
+  }
+});
 test('Wiki one-hop sends original incoming and outgoing evidence to the answer model', async (t) => {
   const f = await fixture(t);
   const originalSwitch = process.env.SEARCH_WIKI_ONE_HOP;

@@ -1,5 +1,5 @@
 import { WorkspaceMotionProvider, ToastProvider, FloatingToastViewport, BlurSwap, SlidingIndicator } from './motion';
-import { InspectorDrawer } from './components/InspectorDrawer';
+import { InspectorDrawer, openWorkspaceSearch } from './components/InspectorDrawer';
 import './inspector.css';
 import type { RawCitationTarget } from './components/WikiQuestionPanel';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
@@ -327,10 +327,15 @@ function Workspace() {
     };
   }, [confirmLeave, setDirty, warnUnload]);
   const routeAction = useRef<CustomEvent | null>(null);
-  const nav = (destination: AppPage, preferredRawId?: string, target?: AppRouteTarget): boolean => {
+  const nav = (
+    destination: AppPage,
+    preferredRawId?: string,
+    target?: AppRouteTarget,
+    guardStudio = false,
+  ): boolean => {
     const overlay = Boolean(reviewDraftId || workflowId);
     if (!target && page === destination && !overlay && (page === 'blueprint' || page === 'prompt')) return true;
-    if (!confirmLeave(page === 'blueprint' && destination === 'blueprint')) return false;
+    if (!confirmLeave(!guardStudio && page === 'blueprint' && destination === 'blueprint')) return false;
     setDirty(false);
     routeAction.current = null;
     navigateRoute(destination, target);
@@ -362,9 +367,16 @@ function Workspace() {
   };
   const openWikiLint = () => openWikiCheck({ view: 'lint' });
   const openWikiInspection = (inspectionId?: string) => openWikiCheck({ view: 'active-check', inspectionId });
+  const openRaw = (id: string) => nav('raw', id);
+  const openWiki = (id?: string) => {
+    if (!nav('wiki')) return false;
+    setPendingWikiId(id ?? null);
+    return true;
+  };
   const openWorkItem = (id: string, focusMaterials = false) => {
-    if (!nav('work')) return;
+    if (!nav('work')) return false;
     setWorkItemTarget({ id, focusMaterials });
+    return true;
   };
   const openReminders = () => {
     if (!nav('automation')) return;
@@ -376,28 +388,38 @@ function Workspace() {
     setWeeklyReviewRequest((value) => value + 1);
   };
   const openWeeklyPlan = (weekKey?: string) => {
-    nav('blueprint', undefined, {
-      query: (params) => {
-        params.set('blueprintTab', 'weekly');
-        if (weekKey) params.set('week', weekKey);
-        else params.delete('week');
+    return nav(
+      'blueprint',
+      undefined,
+      {
+        query: (params) => {
+          params.set('blueprintTab', 'weekly');
+          if (weekKey) params.set('week', weekKey);
+          else params.delete('week');
+        },
       },
-    });
+      true,
+    );
   };
   const openBlueprint = (id: string, section?: WorkspaceTab) => {
-    nav('blueprint', undefined, {
-      query: (params) => {
-        params.set('blueprint', id);
-        params.delete('blueprintTab');
-        params.delete('week');
-        if (section) params.set('blueprintSection', section);
-        else params.delete('blueprintSection');
+    return nav(
+      'blueprint',
+      undefined,
+      {
+        query: (params) => {
+          params.set('blueprint', id);
+          params.delete('blueprintTab');
+          params.delete('week');
+          if (section) params.set('blueprintSection', section);
+          else params.delete('blueprintSection');
+        },
       },
-    });
+      true,
+    );
   };
   const openMeeting = (id: string) => {
     if (
-      nav('meeting', undefined, {
+      !nav('meeting', undefined, {
         query: (params) => {
           params.set('meeting', id);
           params.delete('minuteItem');
@@ -405,7 +427,9 @@ function Workspace() {
         },
       })
     )
-      setMeetingRequest((value) => value + 1);
+      return false;
+    setMeetingRequest((value) => value + 1);
+    return true;
   };
   const openPrompt = (id?: string) => nav('prompt', undefined, id ? { promptId: id } : undefined);
   const openReviewReference = (target: WeeklyReviewTarget) => {
@@ -486,7 +510,19 @@ function Workspace() {
   );
   return (
     <div className="shell">
-      <InspectorDrawer />
+      <InspectorDrawer
+        onNavigate={({ kind, id }) =>
+          ({
+            raw: openRaw,
+            wiki: openWiki,
+            work: openWorkItem,
+            blueprint: openBlueprint,
+            week: openWeeklyPlan,
+            meeting: openMeeting,
+            prompt: openPrompt,
+          })[kind](id)
+        }
+      />
       <aside className="sidebar">
         <Brand />
         <div className="nav-caption">工作空间</div>
@@ -593,15 +629,27 @@ function Workspace() {
           <div className="topbar-actions">
             <button
               type="button"
+              className="secondary-button topbar-search-btn"
+              aria-label="打开快搜"
+              title="打开快搜（Ctrl+K）"
+              aria-keyshortcuts="Control+K Meta+K"
+              onClick={(e) => openWorkspaceSearch(e.currentTarget)}
+            >
+              <Icon name="search" />
+              <span>搜索</span>
+              <kbd aria-hidden="true">Ctrl+K</kbd>
+            </button>
+            <button
+              type="button"
               className="secondary-button topbar-capture-btn"
               title="快速捕获到 Raw（Alt+N）"
               onClick={() => setQuickCaptureOpen(true)}
             >
               快速记一条
             </button>
-            <div className="local-badge">
+            <div className="local-badge" title="本地工作区" aria-label="本地工作区">
               <i />
-              本地工作区
+              <span>本地工作区</span>
             </div>
           </div>
         </header>

@@ -2132,6 +2132,49 @@ a:focus-visible {
   gap: 8px;
   white-space: nowrap;
 }
+.topbar-search-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  height: 32px;
+  border-color: var(--line);
+  background: transparent;
+  color: color-mix(in srgb, var(--muted) 92%, var(--ink));
+  font-weight: 500;
+}
+.topbar-search-btn:hover:not(:disabled),
+.topbar-search-btn:focus-visible {
+  background: var(--surface-hover);
+  color: var(--ink-soft);
+}
+.topbar-search-btn .nav-icon {
+  width: 16px;
+  height: 16px;
+}
+.topbar-search-btn kbd {
+  font-size: 11px;
+  opacity: 0.75;
+}
+@media (max-width: 640px) {
+  .topbar-actions {
+    gap: 5px;
+  }
+  .topbar-actions .local-badge {
+    display: flex;
+    padding: 3px;
+    border: 0;
+    background: transparent;
+  }
+  .topbar-actions .local-badge span,
+  .topbar-search-btn kbd {
+    display: none;
+  }
+  .topbar-search-btn,
+  .topbar-actions .topbar-capture-btn {
+    padding-inline: 7px;
+  }
+}
 .topbar-capture-btn {
   min-height: 32px;
 }

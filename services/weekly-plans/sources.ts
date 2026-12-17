@@ -3,6 +3,7 @@ import type { ProductBlueprintStore } from '../product-blueprints/store.ts';
 import type { WorkItemStore } from '../work-items/store.ts';
 import { isUuid } from '../storage/record-validators.ts';
 import { StorageError } from '../storage/files.ts';
+import type { WorkspaceVisibility } from '../workspace/visibility.ts';
 import type { WeeklyPlanSources, WeeklyTaskLinks, WeeklyTaskView } from './types.ts';
 import { invalid } from './validation.ts';
 
@@ -58,6 +59,32 @@ export async function loadSources(
   }
   return result;
 }
+export async function visibleSources(sources: WeeklyPlanSources, visibility?: WorkspaceVisibility) {
+  const restrictedWork = new Set<string>(),
+    restrictedBlueprints = new Set<string>();
+  if (!visibility) return { sources, restrictedWork, restrictedBlueprints };
+
+  const errors = new Map(sources.errors.map((issue) => [issue.id, issue]));
+  const blueprints: WeeklyPlanSources['blueprints'] = [];
+  const workItems: WeeklyPlanSources['workItems'] = [];
+  for (const id of new Set([...sources.blueprints.map((b) => b.id), ...errors.keys()].filter(isUuid))) {
+    const result = await visibility.blueprint(id);
+    if (result.status === 'visible') blueprints.push(weeklyBlueprintSummary(result.value));
+    else if (result.status === 'restricted') {
+      restrictedBlueprints.add(id);
+      errors.delete(id);
+    } else errors.set(id, { id, message: '产品关联来源读取失败。' });
+  }
+  for (const item of sources.workItems) {
+    const result = await visibility.work(item.id);
+    if (result.status === 'visible') workItems.push(item);
+    else if (result.status === 'restricted') restrictedWork.add(item.id);
+    else if (result.status === 'unavailable')
+      errors.set(item.id, { id: item.id, message: '工作事项关联来源读取失败。' });
+  }
+  return { sources: { blueprints, workItems, errors: [...errors.values()] }, restrictedWork, restrictedBlueprints };
+}
+
 export function requireCompleteSources(sources: WeeklyPlanSources) {
   if (sources.errors.length)
     throw new StorageError(

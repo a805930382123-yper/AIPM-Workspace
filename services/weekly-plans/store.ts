@@ -15,7 +15,8 @@ import type {
 } from './types.ts';
 import { command, request, validRecord, week, invalid } from './validation.ts';
 import { currentWeek } from './week.ts';
-import { loadSources, requireCompleteSources, validateNewLinks } from './sources.ts';
+import { taskLinksPass, type WorkspaceVisibility } from '../workspace/visibility.ts';
+import { loadSources, requireCompleteSources, validateNewLinks, visibleSources } from './sources.ts';
 import { projectPlan } from './projection.ts';
 
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -37,6 +38,7 @@ export class WeeklyPlanStore {
     private readonly blueprints: WeeklyBlueprintReader,
     private readonly work: Pick<WorkItemStore, 'list'>,
     private readonly metadata?: WorkspaceMetadata,
+    private readonly visibility?: WorkspaceVisibility,
   ) {
     this.directory = path.join(root, 'weekly-plans');
   }
@@ -108,33 +110,50 @@ export class WeeklyPlanStore {
     };
   }
   private async sourceSnapshot() {
-    const sources = await loadSources(this.blueprints, this.work);
-    requireCompleteSources(sources);
-    return sources;
+    const rawSources = await loadSources(this.blueprints, this.work);
+    return visibleSources(rawSources, this.visibility);
+  }
+  private project(
+    snapshot: { records: WeeklyPlanRecord[]; revision: string },
+    view: Awaited<ReturnType<WeeklyPlanStore['sourceSnapshot']>>,
+    weekKey: string,
+    weekNow: string,
+  ) {
+    requireCompleteSources(view.sources);
+    const records = snapshot.records.map((r) => ({
+      ...r,
+      tasks: r.tasks.filter((task) =>
+        taskLinksPass(
+          task,
+          (id) => !view.restrictedWork.has(id),
+          (id) => !view.restrictedBlueprints.has(id),
+        ),
+      ),
+    }));
+    return projectPlan(records, view.sources, weekKey, weekNow, snapshot.revision);
+  }
+  readSnapshot(): Promise<{ revision: string; records: WeeklyPlanRecord[] }> {
+    return this.snapshot(true);
   }
   automationSnapshot(): Promise<{ revision: string; records: WeeklyPlanRecord[] }> {
     return this.queue.run(() => this.snapshot());
   }
-  sources() {
-    return this.queue.run(() => loadSources(this.blueprints, this.work));
+  async sources() {
+    return (await this.sourceSnapshot()).sources;
   }
   async get(weekKey: string, now = new Date()) {
     week(weekKey);
-    return this.queue.run(async () => {
-      const snapshot = await this.snapshot(true);
-      return projectPlan(snapshot.records, await this.sourceSnapshot(), weekKey, currentWeek(now), snapshot.revision);
-    });
+    return this.project(await this.readSnapshot(), await this.sourceSnapshot(), weekKey, currentWeek(now));
   }
   async quickSearchSummary() {
-    return (await this.snapshot(true)).records.map(({ weekKey, goal }) => ({
+    return (await this.readSnapshot()).records.map(({ weekKey, goal }) => ({
       id: weekKey,
       title: weekKey + ' ' + goal,
     }));
   }
   async current(now = new Date()) {
     const weekKey = currentWeek(now);
-    const snapshot = await this.snapshot(true);
-    return projectPlan(snapshot.records, await this.sourceSnapshot(), weekKey, weekKey, snapshot.revision);
+    return this.project(await this.readSnapshot(), await this.sourceSnapshot(), weekKey, weekKey);
   }
 
   async execute(weekKey: string, value: unknown, now = new Date()): Promise<WeeklyPlanResult> {
@@ -171,13 +190,18 @@ export class WeeklyPlanStore {
       // An acknowledged retry is checked before revision and before changing any state.
       if (!receipt && !aiSource && input.baseRevision !== snapshot.revision)
         conflict('周计划已被其他操作更新。请保留输入并刷新后重试。');
-      const sources = await this.sourceSnapshot();
+      const view = await this.sourceSnapshot();
       if (receipt)
         return {
-          view: projectPlan(snapshot.records, sources, weekKey, currentWeek(now), snapshot.revision),
+          view: this.project(snapshot, view, weekKey, currentWeek(now)),
           taskIds: receipt.taskIds,
           replayed: true,
         };
+
+      const { sources } = view;
+      requireCompleteSources(sources);
+      if (aiSource && !sources.blueprints.some(({ id }) => id === aiSource.blueprintId))
+        invalid('AI 任务关联的构想不可用，请重新选择。');
 
       const cmd = input.command;
       const ownerWeek = 'ownerWeek' in cmd ? cmd.ownerWeek : weekKey;
@@ -337,7 +361,11 @@ export class WeeklyPlanStore {
         .concat(record)
         .sort((a, b) => a.weekKey.localeCompare(b.weekKey));
       const revision = digest(nextRecords.map((r) => [r.weekKey + '.json', digest(r)]));
-      return { view: projectPlan(nextRecords, sources, weekKey, currentWeek(now), revision), taskIds, replayed: false };
+      return {
+        view: this.project({ records: nextRecords, revision }, view, weekKey, currentWeek(now)),
+        taskIds,
+        replayed: false,
+      };
     });
   }
 }

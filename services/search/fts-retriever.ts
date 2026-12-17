@@ -1,7 +1,7 @@
 import type { WikiRecord } from '../wiki/store.ts';
 import type { WikiChunk } from './chunking.ts';
 import type { WikiSearchIndexer } from './indexer.ts';
-import { buildFtsQuery, buildStoreFactQuery } from './tokenizer.ts';
+import { buildFtsQuery, buildStoreFactQuery, tokenizeForFts } from './tokenizer.ts';
 
 export type RetrievedChunkItem = Omit<WikiChunk, 'charCount'> & {
   pageTitle: string;
@@ -74,16 +74,20 @@ export function rankWikiChunks(
     .flatMap((row) => [row.title, ...(JSON.parse(row.aliases_json) as string[])])
     .map((s) => s.toLowerCase())
     .filter((s) => s.length >= 2 && queryText.includes(s));
-  const { match, queryGroups } = buildFtsQuery([...keywords, ...queries.map(({ content }) => content)], namesInQuery);
-  if (!match) return [];
-  // For a longer standalone question, broad topic overlap alone is weak evidence.
-  // Count characters so segmentation into single Han characters does not give a
-  // fragmented word multiple votes. Briefs and document-based searches can use
-  // individual concepts from the supplied document or explicitly selected pages.
+  // Pasted documents and scoped searches may use individual concepts independently.
   const standalone =
     !options.pageIds && queries.length === 1 && (!queries[0].content || queries[0].content === queries[0].title);
   const storeFacts = standalone ? buildStoreFactQuery(queries[0].title) : undefined;
-  const informative = queryGroups.filter(({ coverageWeight }) => coverageWeight > 0);
+  const lexicalCoverage = standalone && !storeFacts;
+  const { match, queryGroups } = buildFtsQuery(
+    [...keywords, ...queries.map(({ content }) => content)],
+    namesInQuery,
+    lexicalCoverage,
+  );
+  if (!match) return [];
+  const informative = queryGroups.filter(
+    ({ coverageWeight, span }) => coverageWeight > 0 && (!lexicalCoverage || span),
+  );
   const frequencies = index.read((db) =>
     db
       .prepare<[string], { term: string; doc: number }>(
@@ -95,15 +99,25 @@ export function rankWikiChunks(
   const n = index.read((db) => (db.prepare('SELECT count(*) AS n FROM chunks').get() as { n: number }).n);
   for (const g of informative) {
     const df = Math.max(...g.terms.map((t) => Math.min(...t.split(' ').map((w) => freq.get(w) ?? 0))));
-    g.coverageWeight = 1 + Math.log1p((n - df + 0.5) / (df + 0.5));
+    const idf = 1 + Math.log1p((n - df + 0.5) / (df + 0.5));
+    g.coverageWeight = g.span
+      ? Math.min(g.span.length, 6) * (g.span.fragment ? Math.min(idf, df ? 1 : 0.5) * 0.25 : idf)
+      : idf;
   }
-  // Rare terms that actually occur in the corpus discriminate the subject of a long question.
-  const anchors = informative
-    .filter((g) => g.terms.some((t) => t.length >= 2 && t.split(' ').every((w) => freq.has(w))))
-    .sort((a, b) => b.coverageWeight - a.coverageWeight)
-    .slice(0, 2);
-  const minimumCoverage =
-    standalone && informative.length >= 6 ? informative.reduce((s, g) => s + g.coverageWeight, 0) * 0.48 : 0;
+  // Allocate each original character at most one vote, taking the strongest
+  // group covering that position. A contiguous bigram keeps its full weight.
+  const spanWeight = (groups: typeof informative) => {
+    const positions = new Map<number, number>();
+    for (const { span, coverageWeight } of groups) {
+      if (!span) continue;
+      const unit = coverageWeight / span.length;
+      for (let i = span.start; i < span.start + span.length; i++)
+        positions.set(i, Math.max(positions.get(i) ?? 0, unit));
+    }
+    return [...positions.values()].reduce((sum, weight) => sum + weight, 0);
+  };
+  const minimumCoverage = lexicalCoverage ? spanWeight(informative) * 0.42 : 0;
+  const attributes = informative.filter(({ span }) => span && !span.name && span.length >= 2);
   // Apply the same scope and BM25 limit before joining the wide, vector-bearing chunk rows.
   const fetchMatches = (expression: string) =>
     index.read((db) =>
@@ -142,7 +156,44 @@ export function rankWikiChunks(
 
   const strict = match.replaceAll(') OR (', ') AND (');
   const durationIntent = /(?:多久|多长时间)/u.test(queryText) && /(?:送|到货|配送|履约)/u.test(queryText);
-  const predicate = /(?:是否|能否)(?:必须|需要)?([^，。？? ]+)/u.exec(queries[0]?.title ?? '')?.[1];
+  const question = queries[0]?.title.normalize('NFKC') ?? '';
+  const quotedTerms = lexicalCoverage
+    ? [...question.matchAll(/"([^"\n]+)"/gu)].map(([, term]) => tokenizeForFts(term).join(' ')).filter(Boolean)
+    : [];
+  // Keep identifier suffixes (such as the number in a hyphenated code) out of quantities.
+  const quantity =
+    /(?:(?<![a-z0-9_.])(?<![a-z0-9][/-])[0-9]+(?:\.[0-9]+)?|[零一二两三四五六七八九十百千万]+)\s*(?:小时|分钟|厘米|毫米|毫升|公斤|天|周|月|年|日|秒|米|升|次|克|件|箱|盒|瓶|元|块|人|名|家|个|度|°c|%)/gu;
+  const quantities = lexicalCoverage ? (question.toLowerCase().match(quantity) ?? []) : [];
+  const constraints: string[] = lexicalCoverage
+    ? (question.match(
+        /不超过|不少于|不需要|不允许|未达到|不得|禁止|不能|无需|不必|不用|不可|不准|不予|无须|免于|未满|不满|低于|高于|大于|小于|至少|至多|超过|不足|仅当|除非/gu,
+      ) ?? [])
+    : [];
+  let conditionEnd = 0;
+  const title = queries[0]?.title.toLowerCase() ?? '';
+  if (lexicalCoverage) {
+    for (const { 0: clause, 1: tail, index: start } of title.matchAll(
+      /(?:如果|假如|要是|一旦|若(?!干))([^,，。！？!?;；\n]+)/gu,
+    )) {
+      let end = tail.length;
+      if (!/[,，]/u.test(title[start + clause.length] ?? '')) {
+        // Without a comma, a named subject or an explicit transition can mark the consequent.
+        const transition = tail.search(/那么|是否|是不是|需不需要|该不该|要不要/u);
+        if (transition > 0) end = transition;
+        for (const name of namesInQuery) {
+          const subject = tail.indexOf(name);
+          if (subject > 0) end = Math.min(end, subject);
+        }
+      }
+      constraints.push(tail.slice(0, end).normalize('NFKC'));
+      conditionEnd = start + clause.length - tail.length + end;
+    }
+  }
+  const consequentTerms = conditionEnd
+    ? attributes.flatMap(({ span, terms }) =>
+        span && span.start >= conditionEnd && span.start < title.length ? terms : [],
+      )
+    : [];
   const exact = !storeFacts && strict !== match ? fetchMatches(strict) : [];
   const expression = storeFacts?.match ?? (durationIntent ? '(' + match + ') OR ("配送" OR "履约" OR "分钟")' : match);
   const search = exact.length >= 8 ? exact : fetchMatches(expression);
@@ -161,20 +212,37 @@ export function rankWikiChunks(
         durationIntent &&
         /(?:配送|履约|送达|到货)/u.test(chunk.rawText) &&
         /[0-9一二三四五六七八九十半]+\s*(?:分钟|小时)/u.test(chunk.rawText);
-      if (standalone && predicate && !chunk.rawText.includes(predicate)) return [];
+      if (
+        (constraints.length || quantities.length) &&
+        !chunk.rawText
+          .normalize('NFKC')
+          .toLowerCase()
+          .split(/[。！？!?;；\n]/u)
+          .some((sentence) => {
+            const normalizedSentence = sentence.replace(/\s+/gu, '');
+            const values = (sentence.match(quantity) ?? []).map((value) => value.replace(/\s+/gu, ''));
+            if (
+              !constraints.every((constraint) => normalizedSentence.includes(constraint.replace(/\s+/gu, ''))) ||
+              !quantities.every((value) => values.includes(value.replace(/\s+/gu, '')))
+            )
+              return false;
+            if (!consequentTerms.length) return true;
+            const tokens = ' ' + tokenizeForFts(sentence).join(' ') + ' ';
+            return consequentTerms.some((term) => tokens.includes(' ' + term + ' '));
+          })
+      )
+        return [];
       if (storeFacts) {
         if (!storeFacts.hasEvidence(chunk.rawText, titleTokens, pageAliases)) return [];
       } else {
         if (!covered.length || (covered.length === 1 && covered[0].generic && normalized < 0.35)) return [];
-        if (
-          minimumCoverage > 0 &&
-          !durationEvidence &&
-          !/[啥谁哪]|(?:先.*再)/u.test(queries[0].title) &&
-          !pageNames.includes(queries[0].title.toLowerCase().trim()) &&
-          ((anchors.length > 0 && !anchors.some((g) => covered.includes(g))) ||
-            covered.reduce((sum, group) => sum + group.coverageWeight, 0) < minimumCoverage)
-        )
-          return [];
+        if (lexicalCoverage && !durationEvidence) {
+          const matched = informative.filter((g) => covered.includes(g));
+          const quotedEvidence =
+            quotedTerms.length > 0 && quotedTerms.every((term) => fields.some((f) => f.includes(' ' + term + ' ')));
+          if (!quotedEvidence && spanWeight(matched) < minimumCoverage) return [];
+          if (attributes.length && !attributes.some((g) => covered.includes(g))) return [];
+        }
       }
       const weighted = covered.reduce(
         (s, g) => s + (fields.some((f) => f.includes(' ' + g.terms[0] + ' ')) ? 1 : 0.72),

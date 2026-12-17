@@ -5,9 +5,9 @@
   bottom: 0;
   z-index: 100;
   width: min(490px, 100%);
-  background: white;
-  color: #182720;
-  border-left: 1px solid #ccd6ce;
+  background: #fbf9f5;
+  color: #28231d;
+  border-left: 1px solid #ded8ce;
   box-shadow: -8px 0 30px #162c201c;
   padding: 20px;
   overflow: auto;
@@ -29,4 +29,31 @@
   margin: 6px 0;
   width: 100%;
   text-align: left;
+}
+
+.source-inspector header h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.source-inspector button {
+  overflow-wrap: anywhere;
+}
+.search-categories,
+.inspector-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-block: 12px;
+}
+.search-categories button {
+  border-radius: 16px;
+  padding-inline: 9px;
+  font-size: 12px;
+}
+.search-categories button[aria-pressed='true'] {
+  background: #eee5d7;
+  border-color: #8b7660;
+}
+.search-empty button + button {
+  margin-left: 6px;
 }

@@ -57,31 +57,68 @@ export function tokenizeForFts(text: string) {
   return tokenize(text, indexPattern);
 }
 
+// These particles only affect lexical coverage and do not split named entities.
+const coverageFillers = new Set([...questionFillers, '时', '哪种']);
+type QuerySpan = { start: number; length: number; fragment: boolean; name: boolean };
+
+function querySpans(text: string, pattern: RegExp, names: Set<string>) {
+  const spans = new Map<string, QuerySpan>();
+  let base = 0;
+  for (const [i, part] of text.toLowerCase().split(pattern).entries()) {
+    const add = (term: string, index: number, fragment = false) => {
+      if (!spans.has(term) && !coverageFillers.has(term))
+        spans.set(term, { start: base + index, length: term.length, fragment, name: names.has(term) });
+    };
+    if (i % 2) {
+      add(part, 0);
+      // Component terms still participate in MATCH but share the compound's coverage.
+    } else {
+      let single: { term: string; index: number } | undefined;
+      for (const { segment, index, isWordLike } of segmenter.segment(part)) {
+        const word = isWordLike && !stopWords.has(segment);
+        const fragment = word && /^\p{Script=Han}$/u.test(segment);
+        if (fragment && single && !coverageFillers.has(single.term) && !coverageFillers.has(segment))
+          add(single.term + segment, single.index);
+        if (word) add(segment, index, fragment);
+        single = fragment ? { term: segment, index } : undefined;
+      }
+    }
+    base += part.length;
+  }
+  return spans;
+}
+
 // Limit expression depth for long extracts while keeping titles and tags ahead of body text.
 const MAX_GROUPS = 72;
-export function buildFtsQuery(inputs: string[], names: string[] = []) {
-  const groups = new Map<string, { terms: string[]; generic: boolean; coverageWeight: number }>();
+export function buildFtsQuery(inputs: string[], names: string[] = [], withSpans = false) {
+  const groups = new Map<string, { terms: string[]; generic: boolean; coverageWeight: number; span?: QuerySpan }>();
   const pattern = names.length ? protect(new Set([...names, ...synonyms.keys(), ...generic])) : queryPattern;
+  const named = new Set(names);
+  let offset = 0;
   for (const text of inputs) {
+    // Tags derived from the question already have a span in the title.
+    const spans = withSpans && (!offset || !inputs[0].includes(text)) ? querySpans(text, pattern, named) : undefined;
     for (const token of tokenize(text, pattern)) {
       const alternatives = synonyms.get(token);
       const key = alternatives?.[0] ?? token;
       if (!groups.has(key)) {
         const isGeneric = !alternatives && generic.has(token);
+        const span = spans?.get(token);
         groups.set(key, {
           terms: [token, ...(alternatives ?? []).filter((t) => t !== token)],
           generic: isGeneric,
           coverageWeight: isGeneric || questionFillers.has(token) ? 0 : token.length,
+          ...(span ? { span: { ...span, start: span.start + offset } } : {}),
         });
       }
       if (groups.size === MAX_GROUPS) break;
     }
     if (groups.size === MAX_GROUPS) break;
+    offset += text.length + 1;
   }
   const queryGroups = [...groups.values()]
-    .map(({ terms, generic, coverageWeight }) => ({
-      generic,
-      coverageWeight,
+    .map(({ terms, ...group }) => ({
+      ...group,
       terms: [
         ...new Set(
           terms.map((term) => (isCompound.test(term) ? term : tokenizeForFts(term).join(' '))).filter(Boolean),
