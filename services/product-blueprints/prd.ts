@@ -1,4 +1,16 @@
-import type { BlueprintDetail, BlueprintFlow } from './types.ts';
+import type { BlueprintDetail, BlueprintFlow, Pain } from './types.ts';
+import {
+  factEvidenceState,
+  verificationActionLabels,
+  verificationEvidence,
+  verificationVerdictLabels,
+} from './verification.ts';
+
+const reviewReason = {
+  mismatch: '原文失配',
+  unlinked: '来源已取消关联',
+  missingFact: '原回填事实已移除',
+} as const;
 
 function prose(value: string) {
   return value
@@ -25,6 +37,61 @@ function mermaid(flow: BlueprintFlow) {
 }
 
 export function exportPrd({ blueprint: b, checks, sources }: BlueprintDetail): string {
+  const verifications = (b.verifications ?? []).map((entry) => {
+    const question =
+      entry.source.kind === 'value'
+        ? b.values.find((row) => row.id === entry.source.id)?.advantage
+        : b.pains.find((row) => row.id === entry.source.id)?.text;
+    return { entry, question, ...verificationEvidence(b, entry, checks) };
+  });
+  const mountedFacts = new Set(
+    verifications.flatMap(({ question, fact }) => (question !== undefined && fact ? [fact.id] : [])),
+  );
+  const byAssumption = new Map(verifications.map((v) => [v.entry.source.id, v]));
+  const byDecision = new Map(verifications.map((v) => [v.entry.decision?.decisionId, v]));
+  const evidence = (fact: Pain, state: ReturnType<typeof factEvidenceState>, nested: boolean) => {
+    const label = nested ? '  - 已回填事实' : '- 事实';
+    if (state === 'redacted') return [label + '：来源受限或不可用（内容与依据已隐去，待复核）'];
+    const note = state === 'mismatch' || state === 'unlinked' ? '（' + reviewReason[state] + '，依据待复核）' : '';
+    const output = [label + note + '：' + prose(fact.text)];
+    const raw = sources.raw.find((source) => source.id === fact.evidence?.rawId && source.available);
+    if (state !== 'unlinked' && raw && fact.evidence?.quote) {
+      const sourceNote = state === 'mismatch' ? '，原文失配，待复核' : '';
+      output.push('  - 依据（' + heading(raw.title ?? raw.id) + sourceNote + '）：' + prose(fact.evidence.quote));
+    }
+    return output;
+  };
+  const verificationLines = (id: string) => {
+    const v = byAssumption.get(id);
+    if (!v) return [];
+    const {
+      fact,
+      state,
+      entry: { decision },
+    } = v;
+    const output: string[] = [];
+    if (state === 'redacted') {
+      if (v.entry.result) output.push('  - 已回填事实：来源受限或不可用（内容与依据已隐去，待复核）');
+    } else if (state === 'missingFact') output.push('  - 已回填事实：原回填事实已移除（待复核）');
+    else if (fact && state !== 'pending') output.push(...evidence(fact, state, true));
+    if (decision) {
+      if (state === 'redacted') output.push('  - 验证结论与决策：关联来源受限或不可用（内容已隐去，待复核）');
+      else {
+        const note = state === 'pending' || state === 'valid' ? '' : '（' + reviewReason[state] + '，结论待复核）';
+        output.push(
+          '  - 验证结论：' +
+            verificationVerdictLabels[decision.verdict] +
+            (decision.scope ? '；适用范围：' + prose(decision.scope) : '') +
+            '；产品决策：' +
+            verificationActionLabels[decision.action] +
+            ' — ' +
+            prose(decision.rationale) +
+            note,
+        );
+      }
+    }
+    return output;
+  };
   const lines = [
     '# ' + heading(b.title),
     '',
@@ -52,16 +119,10 @@ export function exportPrd({ blueprint: b, checks, sources }: BlueprintDetail): s
           .join(' · '),
     );
   for (const p of b.pains) {
-    const stale = checks.some((c) => c.code === 'C6' && c.id === p.id);
-    lines.push(
-      '- ' +
-        (p.kind === 'fact' ? (stale ? '事实（依据待复核）' : '事实') : p.kind === 'inference' ? '推断' : '待确认') +
-        '：' +
-        prose(p.text),
-    );
-    const source = sources.raw.find((s) => s.id === p.evidence?.rawId && s.available);
-    if (p.kind === 'fact' && source && p.evidence?.quote && !p.evidenceRedacted)
-      lines.push('  - ' + heading(source.title ?? source.id) + '：' + prose(p.evidence.quote));
+    if (mountedFacts.has(p.id)) continue;
+    if (p.kind === 'fact') lines.push(...evidence(p, factEvidenceState(b, p, checks), false));
+    else lines.push('- ' + (p.kind === 'inference' ? '推断' : '待确认') + '：' + prose(p.text));
+    lines.push(...verificationLines(p.id));
   }
   for (const v of b.values)
     lines.push(
@@ -70,6 +131,7 @@ export function exportPrd({ blueprint: b, checks, sources }: BlueprintDetail): s
         '：' +
         prose(v.advantage) +
         (v.validation ? '；验证方式：' + prose(v.validation) : ''),
+      ...verificationLines(v.id),
     );
   lines.push('', '## 整体业务逻辑', '');
   for (const f of [...(b.businessLogic?.coreFlows ?? []), ...(b.businessLogic?.stateMachines ?? [])])
@@ -106,17 +168,53 @@ export function exportPrd({ blueprint: b, checks, sources }: BlueprintDetail): s
       ...b.dataModel.entities.map((e) => '- ' + heading(e.name) + '：' + e.fields.map(prose).join('、')),
       '',
     );
-  if (b.decisions?.length)
-    lines.push('## 决策取舍', '', ...b.decisions.map((d) => '- ' + heading(d.title) + '：' + prose(d.rationale)), '');
+  if (b.decisions?.length) {
+    lines.push('## 决策取舍', '');
+    for (const d of b.decisions) {
+      const title = '- ' + heading(d.title);
+      const state = byDecision.get(d.id)?.state;
+      if (d.redacted || state === 'redacted')
+        lines.push(title + '：关联来源受限或不可用（决策理由与适用范围已隐去，待复核）');
+      else if (d.verdict && d.action) {
+        const note = state && state in reviewReason ? '；依据待复核' : '';
+        lines.push(
+          title +
+            '（判断：' +
+            verificationVerdictLabels[d.verdict] +
+            (d.scope ? '；适用范围：' + prose(d.scope) : '') +
+            '；决策：' +
+            verificationActionLabels[d.action] +
+            note +
+            '）：' +
+            prose(d.rationale),
+        );
+      } else lines.push(title + '：' + prose(d.rationale));
+    }
+    lines.push('');
+  }
+  const questions = new Map<string, string>();
+  for (const q of b.seed?.researchQuestions ?? []) questions.set(q, '');
+  for (const p of b.pains) if (p.kind === 'question') questions.set(p.text, '');
+  const resolved = new Set<string>();
+  const unresolved = new Set<string>();
+  for (const { entry, question, state } of verifications) {
+    if (!question) continue;
+    if (state === 'valid' && entry.decision && entry.decision.verdict !== 'insufficient') {
+      resolved.add(question);
+      continue;
+    }
+    unresolved.add(question);
+    if (state === 'redacted') questions.set(question, '（原验证来源受限或不可用，待复核）');
+    else if (state === 'mismatch') questions.set(question, '（原验证依据原文失配，待复核）');
+    else if (state === 'unlinked') questions.set(question, '（原验证来源已取消关联，待复核）');
+    else if (state === 'missingFact') questions.set(question, '（原回填事实已移除，待复核）');
+    else if (!questions.has(question)) questions.set(question, '');
+  }
+  for (const question of resolved) if (!unresolved.has(question)) questions.delete(question);
   lines.push(
     '## 待确认问题',
     '',
-    ...[
-      ...new Set([
-        ...(b.seed?.researchQuestions ?? []),
-        ...b.pains.filter((p) => p.kind === 'question').map((p) => p.text),
-      ]),
-    ].map((q) => '- ' + prose(q)),
+    ...(questions.size ? [...questions].map(([q, note]) => '- ' + prose(q) + note) : ['- 暂无待确认问题。']),
     '',
   );
   return lines.join('\n');

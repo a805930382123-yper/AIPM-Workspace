@@ -384,3 +384,48 @@
   background: var(--surface);
   border-color: var(--line);
 }
+
+.pb-verification-card {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.pb-verification-card > section {
+  min-width: 0;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+}
+
+.pb-verification-card h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+
+.pb-verification-status {
+  font-weight: 650;
+}
+
+.pb-verification-card blockquote {
+  margin-inline: 0;
+}
+
+.pb-verification-card button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.pb-verification-form,
+.pb-verification-card > .smooth-collapse {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+@media (max-width: 700px) {
+  .pb-verification-card {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

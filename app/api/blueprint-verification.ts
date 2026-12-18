@@ -4,12 +4,13 @@ import type {
   BlueprintDetail,
   BlueprintVerificationConfirmation,
   BlueprintVerificationCreate,
+  BlueprintVerificationDecisionInput,
 } from '../../services/product-blueprints/types';
 
 async function writeVerification(
   id: string,
-  path: '' | '/confirm',
-  input: BlueprintVerificationCreate | BlueprintVerificationConfirmation,
+  path: '' | '/confirm' | '/decision',
+  input: BlueprintVerificationCreate | BlueprintVerificationConfirmation | BlueprintVerificationDecisionInput,
 ) {
   const token = await getWeeklyPlanWriteToken();
   return api<BlueprintDetail>(`/api/product-blueprints/${encodeURIComponent(id)}/verifications${path}`, {
@@ -31,3 +32,5 @@ export async function verificationQuotes(id: string, workItemId: string) {
 }
 export const confirmVerification = (id: string, input: BlueprintVerificationConfirmation) =>
   writeVerification(id, '/confirm', input);
+export const recordVerificationDecision = (id: string, input: BlueprintVerificationDecisionInput) =>
+  writeVerification(id, '/decision', input);

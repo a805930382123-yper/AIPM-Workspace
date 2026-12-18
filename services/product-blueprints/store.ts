@@ -2,6 +2,7 @@ import type { WorkspaceMetadata } from '../search/metadata.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, rename } from 'node:fs/promises';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { assertRawNotMeeting, SourcePolicyError } from '../meeting/source-policy.ts';
 import type { RawStore, RawRecord } from '../raw/store.ts';
 import type { WikiStore } from '../wiki/store.ts';
@@ -9,14 +10,23 @@ import { assertWikiSourcesAllowed } from '../wiki/source-lineage.ts';
 import type { WorkItemStore } from '../work-items/store.ts';
 import { isUuid } from '../storage/record-validators.ts';
 import { readJsonRecord, scanProjectedRecords, SerialQueue, StorageError, writeJsonAtomic } from '../storage/files.ts';
-import { applyProposal, remapDesign, validateDesign } from './design.ts';
+import { applyProposal, hasVerificationFields, remapDesign, validateDesign } from './design.ts';
 import type { BlueprintProposal } from './types.ts';
 import { checksFor } from './checks.ts';
 import type { BlueprintAiReceipt } from './ai-types.ts';
 import type { WeeklyPlanSources } from '../weekly-plans/types.ts';
 import { weeklyBlueprintSummary } from '../weekly-plans/sources.ts';
 import type { VerificationCandidate } from '../home/today-model.ts';
-import type { Blueprint, BlueprintDetail, BlueprintVerification, SourceDisplay } from './types.ts';
+import { verificationActionLabels, verificationVerdictLabels } from './verification.ts';
+import type {
+  Blueprint,
+  BlueprintDecision,
+  BlueprintDetail,
+  BlueprintVerification,
+  SourceDisplay,
+  VerificationDecisionAction,
+  VerificationVerdict,
+} from './types.ts';
 
 type AiAdoption = { receipt: BlueprintAiReceipt; apply?: (blueprint: Blueprint) => void };
 
@@ -216,6 +226,12 @@ function checkRefs(b: Blueprint, old: Blueprint) {
     if (p.personaId && p.scenarioId && b.scenarios.find((s) => s.id === p.scenarioId)?.personaId !== p.personaId)
       invalid('痛点的角色与场景角色不匹配。');
 }
+function redactDecision<T extends { scope?: string; rationale: string; redacted?: boolean }>(decision: T): T {
+  const projected = { ...decision, rationale: '', redacted: true };
+  delete projected.scope;
+  return projected;
+}
+
 function validStored(value: unknown, id: string): value is Blueprint {
   try {
     const b = structuredClone(value) as Blueprint;
@@ -259,7 +275,8 @@ function validStored(value: unknown, id: string): value is Blueprint {
           (source.kind !== 'value' && source.kind !== 'pain') ||
           !isUuid(source.id) ||
           seen.has(source.id) ||
-          !isUuid(entry.workItemId)
+          !isUuid(entry.workItemId) ||
+          Object.hasOwn(entry, 'sourceRestricted')
         )
           return false;
         seen.add(source.id);
@@ -275,8 +292,54 @@ function validStored(value: unknown, id: string): value is Blueprint {
           )
             return false;
         }
+        if (entry.decision !== undefined) {
+          const d = record(entry.decision);
+          if (
+            !isUuid(d.decisionId) ||
+            typeof d.verdict !== 'string' ||
+            !Object.hasOwn(verificationVerdictLabels, d.verdict) ||
+            typeof d.action !== 'string' ||
+            !Object.hasOwn(verificationActionLabels, d.action) ||
+            (d.scope !== undefined && (typeof d.scope !== 'string' || d.scope.length > 1000)) ||
+            typeof d.rationale !== 'string' ||
+            !d.rationale.trim() ||
+            d.rationale.length > 4000 ||
+            typeof d.decidedAt !== 'string' ||
+            !Number.isFinite(Date.parse(d.decidedAt)) ||
+            new Date(d.decidedAt).toISOString() !== d.decidedAt ||
+            !Number.isSafeInteger(d.blueprintRevision) ||
+            Number(d.blueprintRevision) < 2 ||
+            Number(d.blueprintRevision) > b.revision ||
+            (d.sourceRawIds !== undefined &&
+              (!Array.isArray(d.sourceRawIds) ||
+                !d.sourceRawIds.every(
+                  (rawId) => typeof rawId === 'string' && rawId.length > 0 && rawId.length <= 200,
+                ))) ||
+            Object.hasOwn(d, 'redacted')
+          )
+            return false;
+          const row = b.decisions?.find(({ id }) => id === d.decisionId);
+          if (
+            !row ||
+            row.verdict !== d.verdict ||
+            row.action !== d.action ||
+            row.scope !== d.scope ||
+            row.rationale !== d.rationale ||
+            !isDeepStrictEqual(row.verificationSource, source)
+          )
+            return false;
+        }
       }
     }
+    const managedIds = (b.verifications ?? []).flatMap(({ decision }) => (decision ? [decision.decisionId] : []));
+    if (
+      new Set(managedIds).size !== managedIds.length ||
+      b.decisions?.some(
+        (d) => Object.hasOwn(d, 'redacted') || (hasVerificationFields(d) && !managedIds.includes(d.id)),
+      ) ||
+      b.pains.some((p) => Object.hasOwn(p, 'evidenceRedacted'))
+    )
+      return false;
     validate(b);
     checkRefs(b, b);
     return true;
@@ -339,6 +402,7 @@ export class ProductBlueprintStore {
               lineageRawIds: [
                 ...new Set([
                   ...b.links.rawIds,
+                  ...(b.verifications ?? []).flatMap(({ decision }) => decision?.sourceRawIds ?? []),
                   ...b.pains.flatMap(({ evidence }) => (evidence ? [evidence.rawId] : [])),
                 ]),
               ],
@@ -347,7 +411,7 @@ export class ProductBlueprintStore {
               ],
             };
           };
-          return this.metadata?.project('blueprint_meta', file, stamp + ':v2', project) ?? project();
+          return this.metadata?.project('blueprint_meta', file, stamp + ':v3', project) ?? project();
         },
       );
     return this.metadata?.list('blueprint_meta', [this.dir], load) ?? load();
@@ -491,21 +555,64 @@ export class ProductBlueprintStore {
     const workItems = await Promise.all(b.links.workItemIds.map((id) => this.workDisplay(id)));
     return { rawMap, sources: { raw, wiki, workItems } };
   }
+  private async verificationRestricted(
+    b: Blueprint,
+    entry: BlueprintVerification,
+    readRaw = (id: string) => this.raw(id),
+  ) {
+    const item = await this.work.get(entry.workItemId).catch(() => undefined);
+    const fact = b.pains.find((p) => p.id === entry.result?.painId && p.kind === 'fact');
+    const sourceRawIds = [
+      ...new Set([
+        ...(item?.rawIds ?? []),
+        ...(fact?.evidence ? [fact.evidence.rawId] : []),
+        ...(entry.decision?.sourceRawIds ?? []),
+      ]),
+    ];
+    const restricted =
+      item?.kind !== 'product_analysis' || (await Promise.all(sourceRawIds.map(readRaw))).some(({ raw }) => !raw);
+    return { restricted, item, fact, sourceRawIds };
+  }
   private async detail(b: Blueprint): Promise<BlueprintDetail> {
     await this.checkStudioSources(b);
     const { rawMap, sources } = await this.sourceInfo(b);
     const invalidEvidence = new Set<string>();
     const projected = structuredClone(b);
+    const restrictedFacts = new Set<string>();
+    const restrictedWork = new Set<string>();
+    const restrictedDecisions = new Set<string>();
+    for (const entry of projected.verifications ?? []) {
+      const { restricted, fact } = await this.verificationRestricted(
+        b,
+        entry,
+        async (id) => rawMap.get(id) ?? this.raw(id),
+      );
+      if (!restricted) continue;
+      entry.sourceRestricted = true;
+      restrictedWork.add(entry.workItemId);
+      if (fact) restrictedFacts.add(fact.id);
+      if (entry.decision) {
+        restrictedDecisions.add(entry.decision.decisionId);
+        entry.decision = redactDecision(entry.decision);
+      }
+    }
+    if (projected.decisions)
+      projected.decisions = projected.decisions.map((d) => (restrictedDecisions.has(d.id) ? redactDecision(d) : d));
+    sources.workItems = sources.workItems.map((item) =>
+      restrictedWork.has(item.id) ? { id: item.id, available: false } : item,
+    );
     for (const p of projected.pains)
       if (p.kind === 'fact' && p.evidence) {
         const source = rawMap.get(p.evidence.rawId);
         if (
           !b.links.rawIds.includes(p.evidence.rawId) ||
           !source?.raw ||
+          restrictedFacts.has(p.id) ||
           !source.raw.body.includes(p.evidence.quote ?? '')
         )
           invalidEvidence.add(p.id);
-        if (!source?.raw) {
+        if (!source?.raw || restrictedFacts.has(p.id)) {
+          p.text = '';
           p.evidence = { rawId: p.evidence.rawId };
           p.evidenceRedacted = true;
         }
@@ -526,22 +633,16 @@ export class ProductBlueprintStore {
       for (const verification of blueprint.verifications ?? []) {
         const { source, workItemId, result } = verification;
         if (result !== undefined || !blueprint.links.workItemIds.includes(workItemId)) continue;
-        try {
-          const item = await this.work.get(workItemId);
-          if (item.kind !== 'product_analysis') continue;
-          for (const id of item.rawIds) assertRawNotMeeting(await this.raws.get(id));
-          pending.push({
-            blueprintId: blueprint.id,
-            source,
-            workItemId,
-            title: item.title,
-            updatedAt: item.updatedAt > blueprint.updatedAt ? item.updatedAt : blueprint.updatedAt,
-            readyToBackfill: Boolean(item.analysis?.confirmedConclusions?.trim()),
-          });
-        } catch (error) {
-          if (!(error instanceof SourcePolicyError) && !(error instanceof StorageError && error.status === 404))
-            throw error;
-        }
+        const { restricted, item } = await this.verificationRestricted(blueprint, verification);
+        if (restricted || item?.kind !== 'product_analysis') continue;
+        pending.push({
+          blueprintId: blueprint.id,
+          source,
+          workItemId,
+          title: item.title,
+          updatedAt: item.updatedAt > blueprint.updatedAt ? item.updatedAt : blueprint.updatedAt,
+          readyToBackfill: Boolean(item.analysis?.confirmedConclusions?.trim()),
+        });
       }
     }
     return pending;
@@ -679,6 +780,7 @@ export class ProductBlueprintStore {
     if (item.kind !== 'product_analysis') invalid('验证事项类型无效。');
     const conclusion = item.analysis.confirmedConclusions?.trim() ?? '';
     const terms = new Set(Array.from(conclusion.matchAll(/(?=([\p{L}\p{N}]{2}))/gu), (match) => match[1]));
+    if (!terms.size) return { items: [] };
     const quotes = [];
     for (const rawId of blueprint.links.rawIds.filter((id) => item.rawIds.includes(id))) {
       const { raw } = await this.raw(rawId);
@@ -690,7 +792,7 @@ export class ProductBlueprintStore {
           const score = [...terms].reduce((sum, term) => sum + Number(quote.includes(term)), 0);
           return { rawId, quote, score };
         })
-        .filter((row) => row.quote)
+        .filter((row) => row.score > 0)
         .sort((a, b) => b.score - a.score);
       quotes.push(...ranked.slice(0, 2));
     }
@@ -803,6 +905,85 @@ export class ProductBlueprintStore {
         await this.save(b);
         return detail;
       });
+    });
+  }
+  async recordVerificationDecision(id: string, input: unknown) {
+    const v = record(input);
+    const source = verificationSource(v.source);
+    const { workItemId, baseRevision, verdict, action } = v;
+    if (!isUuid(workItemId)) invalid('请选择有效的验证事项。');
+    if (!Number.isSafeInteger(baseRevision) || Number(baseRevision) < 1) invalid('请提供有效版本。');
+    if (typeof verdict !== 'string' || !Object.hasOwn(verificationVerdictLabels, verdict)) invalid('请选择验证判断。');
+    if (typeof action !== 'string' || !Object.hasOwn(verificationActionLabels, action)) invalid('请选择产品决策。');
+    const rationale = str(typeof v.rationale === 'string' ? v.rationale.trim() : v.rationale, 4000, '决策理由');
+    const scope =
+      v.scope === undefined
+        ? undefined
+        : str(typeof v.scope === 'string' ? v.scope.trim() : v.scope, 1000, '适用范围') || undefined;
+    if (!rationale) invalid('请填写决策理由。');
+
+    return this.queue.run(async () => {
+      const b = await this.current(id);
+      await this.checkStudioSources(b);
+      const entry = b.verifications?.find(
+        (row) => row.workItemId === workItemId && row.source.kind === source.kind && row.source.id === source.id,
+      );
+      if (!entry || !b.links.workItemIds.includes(workItemId)) invalid('请选择此构想关联的假设验证事项。');
+      const question =
+        source.kind === 'value'
+          ? b.values.find((row) => row.id === source.id)?.advantage
+          : b.pains.find((row) => row.id === source.id)?.text;
+      if (question === undefined) invalid('原假设已移除，无法记录验证决策。');
+      const { restricted, fact, sourceRawIds } = await this.verificationRestricted(b, entry);
+      if (restricted) invalid('关联来源受限或不可用，禁止基于受限来源写入。');
+      if (verdict !== 'insufficient') {
+        if (!fact?.evidence) invalid('请先回填有效事实，或记录为证据不足。');
+        await this.assertFactEvidence(b, fact.evidence);
+      }
+
+      const previous = entry.decision;
+      if (
+        previous &&
+        (baseRevision === b.revision || baseRevision === previous.blueprintRevision - 1) &&
+        previous.verdict === verdict &&
+        previous.scope === scope &&
+        previous.action === action &&
+        previous.rationale === rationale
+      )
+        return this.detail(b);
+      this.assertRevision(b, baseRevision);
+
+      const decidedAt = new Date().toISOString();
+      b.revision++;
+      const fields = {
+        verdict: verdict as VerificationVerdict,
+        action: action as VerificationDecisionAction,
+        rationale,
+        ...(scope ? { scope } : {}),
+      };
+      entry.decision = {
+        decisionId: previous?.decisionId ?? randomUUID(),
+        ...fields,
+        sourceRawIds,
+        decidedAt,
+        blueprintRevision: b.revision,
+      };
+      const decisions = (b.decisions ??= []);
+      const row: BlueprintDecision = {
+        id: entry.decision.decisionId,
+        title: ('验证决策：' + question.trim()).slice(0, 120),
+        verificationSource: source,
+        ...fields,
+      };
+      const index = decisions.findIndex(({ id }) => id === row.id);
+      if (index < 0) decisions.push(row);
+      else decisions[index] = row;
+      b.updatedAt = decidedAt;
+      validate(b);
+      this.assertSize(b);
+      const detail = await this.detail(b);
+      await this.save(b);
+      return detail;
     });
   }
   async update(id: string, input: unknown) {
@@ -952,20 +1133,56 @@ export class ProductBlueprintStore {
           else if (Array.isArray(val)) row[field] = val.map((x) => (typeof x === 'string' && idMap[x] ? idMap[x] : x));
         }
     remapDesign(b, old, idMap);
+    const verifications = new Map(
+      (old.verifications ?? []).flatMap((entry) =>
+        entry.decision ? [[entry.decision.decisionId, entry] as const] : [],
+      ),
+    );
+    const remaining = new Set(verifications.keys());
+    if (b.decisions) {
+      for (const [index, decision] of b.decisions.entries()) {
+        const entry = verifications.get(decision.id);
+        if (!entry) {
+          if (hasVerificationFields(decision) || Object.hasOwn(decision, 'redacted'))
+            invalid('验证决策只能通过假设验证操作记录。');
+          continue;
+        }
+        const before = old.decisions!.find((row) => row.id === decision.id)!;
+        if (!remaining.delete(decision.id)) invalid('验证决策不能重复。');
+        if (decision.redacted) {
+          if (!(await this.verificationRestricted(old, entry)).restricted) invalid('依据状态已变化，请重新读取。');
+          if (!isDeepStrictEqual(decision, redactDecision(before))) invalid('验证决策不能手动修改。');
+        } else if (!isDeepStrictEqual(decision, before)) invalid('验证决策不能手动修改。');
+        b.decisions[index] = before;
+      }
+    }
+    if (remaining.size) invalid('验证决策不能手动删除。');
     for (const receipt of b.batchAdoptions ?? [])
       if (receipt.key && !receipt.targetId) receipt.targetId = idMap[receipt.key] ?? receipt.key;
     for (const p of b.pains) {
       const before = old.pains.find((x) => x.id === p.id);
-      if (
-        p.evidenceRedacted &&
-        before?.evidence &&
-        p.evidence?.rawId === before.evidence.rawId &&
-        p.evidence.quote === undefined
-      ) {
-        const source = await this.raw(before.evidence.rawId);
-        if (source.raw) invalid('依据状态已变化，请重新读取。');
+      const entry = old.verifications?.find((row) => row.result?.painId === p.id);
+      if (p.evidenceRedacted) {
+        if (
+          !before?.evidence ||
+          p.kind !== before.kind ||
+          p.text !== '' ||
+          !isDeepStrictEqual(p.evidence, { rawId: before.evidence.rawId })
+        )
+          invalid('受限事实不能手动修改。');
+        if (
+          (await this.raw(before.evidence.rawId)).raw &&
+          !(entry && (await this.verificationRestricted(old, entry)).restricted)
+        )
+          invalid('依据状态已变化，请重新读取。');
+        p.text = before.text;
         p.evidence = before.evidence;
       }
+      if (
+        entry &&
+        (!before || p.kind !== before.kind || p.text !== before.text || !isDeepStrictEqual(p.evidence, before.evidence))
+      )
+        invalid('验证回填事实的类型、正文和引文不能手动修改。');
       delete p.evidenceRedacted;
     }
     validate(b);

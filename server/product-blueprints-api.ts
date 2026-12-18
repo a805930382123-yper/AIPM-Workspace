@@ -57,6 +57,9 @@ export function registerProductBlueprintRoutes(
   app.post(`${verificationPath}/confirm` as const, async (req, res) =>
     res.json(await store.confirmVerification(req.params.id, req.body, work)),
   );
+  app.post(`${verificationPath}/decision` as const, async (req, res) =>
+    res.json(await store.recordVerificationDecision(req.params.id, req.body)),
+  );
   const aiPath = '/api/product-blueprints/:id/ai-runs';
   app.use(aiPath, (req, res, next) => {
     res.set('Cache-Control', 'no-store');

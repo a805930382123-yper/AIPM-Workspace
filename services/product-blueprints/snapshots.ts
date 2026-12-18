@@ -6,6 +6,7 @@ import { JSON_SCAN_BUDGET, listJsonRecords, readJsonRecord, StorageError, writeJ
 import { isUuid } from '../storage/record-validators.ts';
 import { assertWikiSourcesAllowed } from '../wiki/source-lineage.ts';
 import type { WikiStore } from '../wiki/store.ts';
+import { WorkItemStore } from '../work-items/store.ts';
 import { isRecord } from './ai-input.ts';
 import { exportBlueprint } from './export.ts';
 import {
@@ -24,6 +25,8 @@ type StoredSnapshot = BlueprintSnapshotSummary & {
   markdown: string;
   sources: SnapshotSources;
   wikiRawIds: string[];
+  workRawIds?: string[];
+  verificationWorkItemIds?: string[];
 };
 
 const sourceKinds = ['raw', 'wiki', 'workItems'] as const;
@@ -58,7 +61,9 @@ function validSnapshot(value: unknown, blueprintId: string, id: string): value i
     ids(value.sources.raw) &&
     ids(value.sources.wiki) &&
     ids(value.sources.workItems) &&
-    ids(value.wikiRawIds)
+    ids(value.wikiRawIds) &&
+    (value.workRawIds === undefined || ids(value.workRawIds)) &&
+    (value.verificationWorkItemIds === undefined || ids(value.verificationWorkItemIds))
   );
 }
 
@@ -68,6 +73,7 @@ export class BlueprintSnapshotStore {
     private readonly blueprints: Pick<ProductBlueprintStore, 'get'>,
     private readonly raws: Pick<RawStore, 'get'>,
     private readonly wiki: Pick<WikiStore, 'get'>,
+    private readonly work: Pick<WorkItemStore, 'get'> = new WorkItemStore(root, raws),
   ) {}
 
   private dir(blueprintId: string) {
@@ -92,7 +98,7 @@ export class BlueprintSnapshotStore {
   }
 
   async get(blueprintId: string, id: string): Promise<BlueprintSnapshot> {
-    const { sources } = await this.blueprints.get(blueprintId);
+    const { blueprint, sources } = await this.blueprints.get(blueprintId);
     const snapshot = isUuid(id)
       ? await readJsonRecord(
           this.root,
@@ -107,19 +113,46 @@ export class BlueprintSnapshotStore {
       const allowed = new Set(availableIds(sources[kind]));
       if (snapshot.sources[kind].some((sourceId) => !allowed.has(sourceId))) return { ...meta, available: false };
     }
-    // Keep checking the original Wiki lineage if its current sources are edited later.
-    for (const rawId of snapshot.wikiRawIds) {
-      const allowed = await this.raws
-        .get(rawId)
-        .then((raw) => {
-          if (!raw) return false;
-          assertRawNotMeeting(raw);
-          return true;
-        })
-        .catch(() => false);
-      if (!allowed) return { ...meta, available: false };
+    // Saved lineage survives unlinking. Older snapshots also need a check against current sources.
+    const rawIds = new Set([...snapshot.wikiRawIds, ...(snapshot.workRawIds ?? [])]);
+    const verifications = blueprint.verifications ?? [];
+    const legacy = snapshot.verificationWorkItemIds === undefined;
+    const verificationWorkItemIds = new Set(
+      snapshot.verificationWorkItemIds ?? verifications.map((entry) => entry.workItemId),
+    );
+    const workItemIds = new Set(verificationWorkItemIds);
+    if (legacy) {
+      for (const id of snapshot.sources.workItems) workItemIds.add(id);
+      for (const entry of verifications) {
+        if (entry.sourceRestricted || entry.decision?.redacted) return { ...meta, available: false };
+        for (const rawId of entry.decision?.sourceRawIds ?? []) rawIds.add(rawId);
+      }
+    }
+    for (const id of workItemIds) {
+      try {
+        const item = await this.work.get(id);
+        if (verificationWorkItemIds.has(id) && item.kind !== 'product_analysis') return { ...meta, available: false };
+        for (const rawId of item.rawIds) rawIds.add(rawId);
+      } catch (error) {
+        // A removed verification item still has its original Raw sources saved in the new snapshot.
+        if (legacy || !(error instanceof StorageError && error.code === 'WORK_ITEM_NOT_FOUND'))
+          return { ...meta, available: false };
+      }
+    }
+    for (const rawId of rawIds) {
+      if (!(await this.rawAllowed(rawId))) return { ...meta, available: false };
     }
     return { ...meta, available: true, review: snapshot.review, markdown: snapshot.markdown };
+  }
+
+  private rawAllowed(rawId: string) {
+    return this.raws
+      .get(rawId)
+      .then((raw) => {
+        assertRawNotMeeting(raw);
+        return true;
+      })
+      .catch(() => false);
   }
 
   async create(blueprintId: string, value: unknown): Promise<BlueprintSnapshotSummary> {
@@ -146,7 +179,9 @@ export class BlueprintSnapshotStore {
       );
     if (
       sourceKinds.some((kind) => sources[kind].some((source) => !source.available)) ||
-      checks.some(({ code }) => code === 'C6')
+      checks.some(({ code }) => code === 'C6') ||
+      blueprint.pains.some((p) => p.evidenceRedacted) ||
+      blueprint.verifications?.some((entry) => entry.sourceRestricted || entry.decision?.redacted)
     )
       throw unavailable();
 
@@ -166,6 +201,18 @@ export class BlueprintSnapshotStore {
       });
     }
 
+    const verifications = blueprint.verifications ?? [];
+    const verificationWorkItemIds = new Set(verifications.map(({ workItemId }) => workItemId));
+    const workRawIds = new Set(verifications.flatMap(({ decision }) => decision?.sourceRawIds ?? []));
+    for (const id of new Set([...sources.workItems.map(({ id }) => id), ...verificationWorkItemIds])) {
+      const item = await this.work.get(id).catch(() => {
+        throw unavailable();
+      });
+      if (verificationWorkItemIds.has(id) && item.kind !== 'product_analysis') throw unavailable();
+      for (const rawId of item.rawIds) workRawIds.add(rawId);
+    }
+    for (const rawId of workRawIds) if (!(await this.rawAllowed(rawId))) throw unavailable();
+
     const snapshot: StoredSnapshot = {
       id: randomUUID(),
       blueprintId,
@@ -180,6 +227,8 @@ export class BlueprintSnapshotStore {
         workItems: availableIds(sources.workItems),
       },
       wikiRawIds: [...wikiRawIds],
+      workRawIds: [...workRawIds],
+      verificationWorkItemIds: [...verificationWorkItemIds],
     };
     if (Buffer.byteLength(`${JSON.stringify(snapshot, null, 2)}\n`) > JSON_SCAN_BUDGET.fileBytes)
       throw new StorageError('BLUEPRINT_SNAPSHOT_TOO_LARGE', '评审快照超过 2 MiB。', 413);

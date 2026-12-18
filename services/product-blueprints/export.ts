@@ -1,3 +1,4 @@
+import { verificationActionLabels, verificationEvidence, verificationVerdictLabels } from './verification.ts';
 import type { BlueprintDetail } from './types.ts';
 export function exportBlueprint({ blueprint: b, checks, sources }: BlueprintDetail): string {
   const text = (value: string | undefined) =>
@@ -33,20 +34,25 @@ export function exportBlueprint({ blueprint: b, checks, sources }: BlueprintDeta
     paused: '暂停',
     archived: '已归档',
   };
+  const hiddenFact = '来源受限或不可用（内容与依据已隐去）';
   const namesFor = (
     ids: string[],
-    items: { id: string; name?: string; title?: string; text?: string; advantage?: string }[],
+    items: {
+      id: string;
+      name?: string;
+      title?: string;
+      text?: string;
+      advantage?: string;
+      evidenceRedacted?: boolean;
+    }[],
   ) =>
     ids
-      .map((id) =>
-        text(
-          items.find((x) => x.id === id)?.name ??
-            items.find((x) => x.id === id)?.title ??
-            items.find((x) => x.id === id)?.text ??
-            items.find((x) => x.id === id)?.advantage ??
-            id,
-        ),
-      )
+      .map((id) => {
+        const item = items.find((x) => x.id === id);
+        return text(
+          item?.evidenceRedacted ? hiddenFact : (item?.name ?? item?.title ?? item?.text ?? item?.advantage ?? id),
+        );
+      })
       .join('、') || '无';
   const link = (list: typeof sources.raw) => list.map((x) => text(x.title ?? `${x.id}（不可用）`)).join('、') || '无';
   const lines = [
@@ -80,7 +86,7 @@ export function exportBlueprint({ blueprint: b, checks, sources }: BlueprintDeta
     lines.push(`### ${label}`);
     for (const p of b.pains.filter((x) => x.kind === kind)) {
       lines.push(
-        `- ${text(p.text)}（严重程度：${names[p.severity]}；角色：${namesFor(p.personaId ? [p.personaId] : [], b.personas)}；场景：${p.scenarioId ? text(b.scenarios.find((s) => s.id === p.scenarioId)?.task ?? p.scenarioId) : '无'}）`,
+        `- ${text(p.evidenceRedacted ? hiddenFact : p.text)}（严重程度：${names[p.severity]}；角色：${namesFor(p.personaId ? [p.personaId] : [], b.personas)}；场景：${p.scenarioId ? text(b.scenarios.find((s) => s.id === p.scenarioId)?.task ?? p.scenarioId) : '无'}）`,
       );
       if (p.kind === 'fact' && p.evidence) {
         const invalid = checks.some((c) => c.code === 'C6' && c.id === p.id);
@@ -120,6 +126,25 @@ export function exportBlueprint({ blueprint: b, checks, sources }: BlueprintDeta
     lines.push(
       `- 里程碑：${text(m.title)}；目标周：${text(m.targetWeek)}；交付物：${text(m.deliverable)}；功能：${namesFor(m.featureIds, b.features)}`,
     );
+  const decisions = (b.verifications ?? []).flatMap((entry) => {
+    const d = entry.decision;
+    if (!d) return [];
+    const title = text(b.decisions?.find(({ id }) => id === d.decisionId)?.title ?? '验证决策');
+    if (verificationEvidence(b, entry, checks).state === 'redacted')
+      return ['- ' + title + '：关联来源受限或不可用（内容已隐去，待复核）'];
+    return [
+      '- ' +
+        title +
+        '：' +
+        verificationVerdictLabels[d.verdict] +
+        (d.scope ? '；适用范围：' + text(d.scope) : '') +
+        '；产品决策：' +
+        verificationActionLabels[d.action] +
+        ' — ' +
+        text(d.rationale),
+    ];
+  });
+  if (decisions.length) lines.push('', '## 验证结论与产品决策', ...decisions);
   lines.push(
     '',
     '## 追溯检查',

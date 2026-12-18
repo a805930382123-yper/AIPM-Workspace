@@ -3,6 +3,7 @@ import { validateSchema, type JsonSchemaNode } from '../llm/schema-validator.ts'
 import { isUuid } from '../storage/record-validators.ts';
 import { StorageError } from '../storage/files.ts';
 import type { Blueprint, BlueprintProposal } from './types.ts';
+import { verificationActionLabels, verificationVerdictLabels } from './verification.ts';
 
 const short: JsonSchemaNode = { type: 'string', minLength: 1, maxLength: 120 };
 const text: JsonSchemaNode = { type: 'string', maxLength: 4000 };
@@ -34,7 +35,21 @@ const designSchema = obj({
     systemBoundaries: list(obj({ id: short, name: short, description: text }, ['id', 'name', 'description'])),
   }),
   dataModel: obj({ entities: list(obj({ id: short, name: short, fields: list(text) }, ['id', 'name', 'fields'])) }),
-  decisions: list(obj({ id: short, title: short, rationale: text }, ['id', 'title', 'rationale'])),
+  decisions: list(
+    obj(
+      {
+        id: short,
+        title: short,
+        rationale: text,
+        verificationSource: obj({ kind: { type: 'string', enum: ['pain', 'value'] }, id: short }, ['kind', 'id']),
+        verdict: { type: 'string', enum: Object.keys(verificationVerdictLabels) },
+        scope: { type: 'string', maxLength: 1000 },
+        action: { type: 'string', enum: Object.keys(verificationActionLabels) },
+        redacted: { type: 'boolean' },
+      },
+      ['id', 'title', 'rationale'],
+    ),
+  ),
   batchAdoptions: list(
     obj(
       {
@@ -71,6 +86,10 @@ function checkFields(value: object, schema: JsonSchemaNode) {
   const fields = Object.fromEntries(Object.entries(value).filter(([key]) => Object.hasOwn(schema.properties!, key)));
   const [error] = validateSchema(fields, schema);
   if (error) invalid(error);
+}
+
+export function hasVerificationFields(decision: object) {
+  return ['verificationSource', 'verdict', 'scope', 'action'].some((key) => Object.hasOwn(decision, key));
 }
 
 export function designRows(b: Blueprint) {
@@ -186,6 +205,14 @@ export function applyProposal(b: Blueprint, item: BlueprintProposal) {
   }
   const id = d.id ?? 'new:' + item.id;
   if (typeof id !== 'string') invalid('草稿目标 ID 无效。');
+  if (
+    item.kind === 'decision' &&
+    (hasVerificationFields(d) ||
+      Object.hasOwn(d, 'redacted') ||
+      b.verifications?.some(({ decision }) => decision?.decisionId === id) ||
+      group.some((row) => row.id === id && hasVerificationFields(row)))
+  )
+    invalid('验证决策只能通过假设验证操作记录。');
   const existing = group.find((r) => r.id === id);
   if (existing && !id.startsWith('new:')) Object.assign(existing, d);
   else group.push({ ...d, id });

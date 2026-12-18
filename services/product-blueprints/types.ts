@@ -51,12 +51,29 @@ export type Metric = { id: string; name: string; definition: string; target: str
 export type Risk = { id: string; text: string };
 export type Milestone = { id: string; title: string; targetWeek: string; featureIds: string[]; deliverable: string };
 export type BlueprintVerificationSource = { kind: 'value' | 'pain'; id: string };
+export type VerificationVerdict = 'supported' | 'partial' | 'refuted' | 'insufficient';
+export type VerificationDecisionAction = 'adopt' | 'defer' | 'drop';
+export type BlueprintVerificationDecision = {
+  decisionId: string;
+  verdict: VerificationVerdict;
+  scope?: string;
+  action: VerificationDecisionAction;
+  rationale: string;
+  decidedAt: string;
+  blueprintRevision: number;
+  sourceRawIds?: string[];
+  redacted?: boolean;
+};
 export type BlueprintVerification = {
+  decision?: BlueprintVerificationDecision;
+  sourceRestricted?: boolean;
   source: BlueprintVerificationSource;
   workItemId: string;
   result?: { painId: string; workItemRevision: number; blueprintRevision: number };
 };
 export type BlueprintVerificationCreate = { source: BlueprintVerificationSource; baseRevision: number };
+export type BlueprintVerificationDecisionInput = BlueprintVerificationCreate &
+  Pick<BlueprintVerificationDecision, 'verdict' | 'scope' | 'action' | 'rationale'> & { workItemId: string };
 export type BlueprintVerificationConfirmation = BlueprintVerificationCreate & {
   workItemId: string;
   workItemRevision: number;
@@ -74,7 +91,16 @@ export type BlueprintFlow = {
 export type BlueprintStateMachine = BlueprintFlow;
 export type BlueprintBoundary = { id: string; name: string; description: string };
 export type BlueprintEntity = { id: string; name: string; fields: string[] };
-export type BlueprintDecision = { id: string; title: string; rationale: string };
+export type BlueprintDecision = {
+  id: string;
+  title: string;
+  rationale: string;
+  verificationSource?: BlueprintVerificationSource;
+  verdict?: VerificationVerdict;
+  scope?: string;
+  action?: VerificationDecisionAction;
+  redacted?: boolean;
+};
 export type BlueprintProposal = {
   id: string;
   kind:

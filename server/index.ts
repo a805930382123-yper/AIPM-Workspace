@@ -829,7 +829,7 @@ registerProductBlueprintRoutes(
 );
 registerBlueprintSnapshotRoutes(
   app,
-  new BlueprintSnapshotStore(root, productBlueprints, store, wikiStore),
+  new BlueprintSnapshotStore(root, productBlueprints, store, wikiStore, workItems),
   canWriteWeek,
 );
 registerB04Routes(app, {

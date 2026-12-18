@@ -1,6 +1,11 @@
 import { inspectSource } from '../../components/InspectorDrawer';
 import { useState } from 'react';
-import type { Blueprint, BlueprintFlow } from '../../../services/product-blueprints/types';
+import {
+  verificationActionLabels,
+  verificationEvidence,
+  verificationVerdictLabels,
+} from '../../../services/product-blueprints/verification';
+import type { Blueprint, BlueprintCheck, BlueprintFlow } from '../../../services/product-blueprints/types';
 import { Field } from './Fields';
 
 export function FlowDiagram({ flow, select }: { flow: BlueprintFlow; select: (ids: string[]) => void }) {
@@ -51,7 +56,15 @@ export function FlowDiagram({ flow, select }: { flow: BlueprintFlow; select: (id
   );
 }
 const headings = ['定位与问题', '角色、场景与痛点', '业务逻辑', '功能设计', '待确认问题与决策'];
-export function BlueprintCanvas({ draft: b, change }: { draft: Blueprint; change: (value: Blueprint) => void }) {
+export function BlueprintCanvas({
+  draft: b,
+  change,
+  checks = [],
+}: {
+  draft: Blueprint;
+  change: (value: Blueprint) => void;
+  checks?: BlueprintCheck[];
+}) {
   const [highlight, setHighlight] = useState<string[]>([]);
   return (
     <div className="pb-canvas">
@@ -97,13 +110,19 @@ export function BlueprintCanvas({ draft: b, change }: { draft: Blueprint; change
           {b.pains.map((p) => (
             <div className={highlight.includes(p.id) ? 'pb-linked' : ''} key={p.id}>
               <small>{{ fact: '事实', inference: '推断', question: '待确认' }[p.kind]}</small>
-              <Field
-                label="痛点"
-                value={p.text}
-                onChange={(text) =>
-                  change({ ...b, pains: b.pains.map((row) => (row.id === p.id ? { ...row, text } : row)) })
-                }
-              />
+              {p.evidenceRedacted ? (
+                <p>来源受限或不可用，内容与依据已隐去。</p>
+              ) : b.verifications?.some((entry) => entry.result?.painId === p.id) ? (
+                <p>{p.text}</p>
+              ) : (
+                <Field
+                  label="痛点"
+                  value={p.text}
+                  onChange={(text) =>
+                    change({ ...b, pains: b.pains.map((row) => (row.id === p.id ? { ...row, text } : row)) })
+                  }
+                />
+              )}
               {p.evidence?.quote && (
                 <blockquote>
                   <button
@@ -190,11 +209,29 @@ export function BlueprintCanvas({ draft: b, change }: { draft: Blueprint; change
             value={b.seed?.researchQuestions?.join('\n') ?? ''}
             onChange={(value) => change({ ...b, seed: { ...b.seed, researchQuestions: value.split('\n') } })}
           />
-          {b.decisions?.map((d) => (
-            <p key={d.id}>
-              <b>{d.title}</b> {d.rationale}
-            </p>
-          ))}
+          {b.decisions?.map((d) => {
+            const entry = b.verifications?.find(({ decision }) => decision?.decisionId === d.id);
+            const state = entry && verificationEvidence(b, entry, checks).state;
+            return (
+              <div key={d.id}>
+                <b>{d.title}</b>
+                {d.redacted || state === 'redacted' ? (
+                  <p>关联来源受限或不可用，内容已隐去，待复核。</p>
+                ) : d.verdict && d.action ? (
+                  <>
+                    <p>验证判断：{verificationVerdictLabels[d.verdict]}</p>
+                    {d.scope && <p>适用范围：{d.scope}</p>}
+                    <p>
+                      产品决策：{verificationActionLabels[d.action]} — {d.rationale}
+                    </p>
+                    {state && state !== 'valid' && state !== 'pending' && <p>依据待复核</p>}
+                  </>
+                ) : (
+                  <p>{d.rationale}</p>
+                )}
+              </div>
+            );
+          })}
         </section>
       </article>
     </div>

@@ -54,16 +54,26 @@ function sectionData(b: Blueprint, section: Section) {
   return b[section];
 }
 function mergeSection(draft: Blueprint, saved: Blueprint, section: Section): Blueprint {
-  const redactedRawIds = new Set(
-    saved.pains.filter((pain) => pain.evidenceRedacted && pain.evidence).map((pain) => pain.evidence!.rawId),
+  const savedPains = new Map(saved.pains.map((pain) => [pain.id, pain]));
+  const managed = new Map(
+    saved.decisions?.filter((decision) => decision.verificationSource).map((decision) => [decision.id, decision]),
   );
+  const decisions = (draft.decisions ?? []).map((decision) => managed.get(decision.id) ?? decision);
+  for (const [id, decision] of managed) if (!decisions.some((row) => row.id === id)) decisions.push(decision);
   draft = {
     ...draft,
-    pains: draft.pains.map((pain) =>
-      pain.evidence && redactedRawIds.has(pain.evidence.rawId)
-        ? { ...pain, evidence: { rawId: pain.evidence.rawId }, evidenceRedacted: true }
-        : pain,
-    ),
+    updatedAt: saved.updatedAt,
+    pains: draft.pains.map((pain) => {
+      const next = savedPains.get(pain.id);
+      if (!next) return pain;
+      if (next.evidenceRedacted && next.text === '') return next;
+      // Older responses hid the quote but kept the editable pain text.
+      if (next.evidenceRedacted && pain.evidence?.rawId === next.evidence?.rawId)
+        return { ...pain, evidence: next.evidence, evidenceRedacted: true };
+      return !next.evidenceRedacted && pain.evidenceRedacted ? next : pain;
+    }),
+    verifications: saved.verifications,
+    decisions: decisions.length ? decisions : draft.decisions,
   };
   if (section === 'background')
     return {
@@ -499,7 +509,7 @@ export function BlueprintWorkspace({
               <button type="button" disabled={busy || anyDirty} onClick={() => void download(true)}>
                 导出 PRD
               </button>
-              <button type="button" onClick={() => void download()}>
+              <button type="button" disabled={busy || anyDirty} onClick={() => void download()}>
                 下载 Markdown
               </button>{' '}
               <button type="button" disabled={busy} onClick={() => void remove()}>
@@ -552,7 +562,7 @@ export function BlueprintWorkspace({
               <BlurSwap block swapKey={canvas ? 'canvas' : tab}>
                 {canvas ? (
                   <fieldset disabled={busy} className="pb-canvas-frame">
-                    <BlueprintCanvas draft={draft} change={setDraft} />
+                    <BlueprintCanvas draft={draft} change={setDraft} checks={detail.checks} />
                   </fieldset>
                 ) : tab === 'ai' ? (
                   <BlueprintAiPanel
@@ -581,6 +591,7 @@ export function BlueprintWorkspace({
                     onBusyChange={setBusy}
                     onDetailChange={applyDetail}
                     onOpenWorkItem={onOpenWorkItem}
+                    onOpenRaw={onOpenRaw}
                   />
                 ) : tab === 'snapshots' ? (
                   <BlueprintSnapshotsPanel

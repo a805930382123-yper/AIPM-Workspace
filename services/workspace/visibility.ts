@@ -220,7 +220,11 @@ export function workspaceVisibility(stores: Stores) {
           }),
         async (b) => {
           await check.links({
-            rawIds: [...b.links.rawIds, ...b.pains.flatMap(({ evidence }) => (evidence ? [evidence.rawId] : []))],
+            rawIds: [
+              ...b.links.rawIds,
+              ...b.pains.flatMap(({ evidence }) => (evidence ? [evidence.rawId] : [])),
+              ...(b.verifications ?? []).flatMap(({ decision }) => decision?.sourceRawIds ?? []),
+            ],
             wikiIds: [...b.links.wikiIds, ...b.personas.flatMap(({ wikiId }) => (wikiId ? [wikiId] : []))],
             workItemIds: [...b.links.workItemIds, ...(b.verifications ?? []).map(({ workItemId }) => workItemId)],
           });
