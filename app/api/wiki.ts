@@ -74,6 +74,8 @@ export type Wiki = {
   }>;
 };
 
+export type WikiSummary = Omit<Wiki, 'body'>;
+
 export type WikiInput = Pick<
   Wiki,
   | 'title'

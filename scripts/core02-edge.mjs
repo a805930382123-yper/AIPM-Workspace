@@ -71,21 +71,30 @@ try {
   const { chromium } = createRequire(import.meta.url)(
     path.join(os.homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright'),
   );
-  browser = await chromium.launch({ channel: 'msedge' });
+  browser = await chromium.launch({ channel: 'msedge', proxy: { server: 'http://127.0.0.1:1', bypass: '127.0.0.1' } });
   for (const [idx, viewport] of [
     { width: 1440, height: 900 },
     { width: 390, height: 844 },
   ].entries()) {
-    const ctx = await browser.newContext({ viewport });
-    await ctx.route('**/*', (route) =>
-      new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
-    );
-    const page = await ctx.newPage();
-    const errors = [];
-    page.on('response', async (r) => {
-      if (r.status() >= 400) console.log(r.status(), r.url(), await r.text().catch(() => ''));
+    const ctx = await browser.newContext({ viewport, serviceWorkers: 'block' });
+    const externalRequests = [];
+    const httpErrors = [];
+    const pageErrors = [];
+    const consoleErrors = [];
+    await ctx.route('**/*', (route) => {
+      const url = route.request().url();
+      if (new URL(url).origin === origin) return route.continue();
+      externalRequests.push(url);
+      return route.abort();
     });
-    page.on('pageerror', (e) => errors.push(e.message));
+    const page = await ctx.newPage();
+    page.on('response', (r) => {
+      if (r.status() >= 400) httpErrors.push(r.status() + ' ' + new URL(r.url()).pathname);
+    });
+    page.on('pageerror', (e) => pageErrors.push(e.message));
+    page.on('console', (message) => {
+      if (message.type() === 'error') consoleErrors.push(message.text());
+    });
     page.setDefaultTimeout(12000);
     await page.addInitScript(() => {
       const original = globalThis.fetch.bind(globalThis);
@@ -184,7 +193,7 @@ try {
     ]);
     assert.ok(!summary.some((row) => row.id === work.rawIds[0] || row.id === id));
     assert.equal((await fetch(origin + '/api/workspace/inspect-work/' + id)).status, 403);
-    assert.deepEqual(errors, []);
+    for (const errors of [pageErrors, consoleErrors, httpErrors, externalRequests]) assert.deepEqual(errors, []);
     console.log(
       JSON.stringify({
         viewport,
@@ -193,7 +202,11 @@ try {
         sections: events.filter((e) => e.type === 'section').length,
         drawer: true,
         m04: true,
-        errors,
+        pageErrors,
+        consoleErrors,
+        httpErrors,
+        externalRequests,
+        realModelRequests: 0,
       }),
     );
     await ctx.close();

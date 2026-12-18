@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Prompt, PromptCategory, PromptInput, PromptVersion, Wiki } from '../api';
+import type { Prompt, PromptCategory, PromptInput, PromptVersion, WikiSummary } from '../api';
 import { ApiError, api } from '../api';
 import { useLlmDisabled } from '../hooks/llmAvailability';
 import '../prompt.css';
@@ -106,7 +106,7 @@ export function PromptAiWorkbench({
   const [schema, setSchema] = useState<{ templates: Array<{ id: string; label: string }> } | null>(null);
   const [prompts, setPrompts] = useState<Prompt[]>([]);
   const [promptsLoaded, setPromptsLoaded] = useState(false);
-  const [wikis, setWikis] = useState<Wiki[]>([]);
+  const [wikis, setWikis] = useState<WikiSummary[]>([]);
   const [template, setTemplate] = useState('customer_interview');
   const [task, setTask] = useState(initialTask);
   const [brief, setBrief] = useState<Brief | null>(null);
@@ -154,7 +154,7 @@ export function PromptAiWorkbench({
         }
       })
       .catch((e) => active && setError(message(e)));
-    api<{ items: Wiki[] }>('/api/wiki')
+    api<{ items: WikiSummary[] }>('/api/wiki?summary=true')
       .then((v) => active && setWikis(v.items))
       .catch((e) => active && setError(message(e)));
     api<{ items: Recoverable[]; needsRecovery?: boolean }>('/api/prompt-ai/drafts')

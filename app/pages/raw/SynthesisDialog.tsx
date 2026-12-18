@@ -2,7 +2,7 @@ import { MotionDialog } from '../../motion';
 import { useEffect, useRef, useState } from 'react';
 import { useDialogFocus } from '../../components/useDialogFocus';
 import { useLlmDisabled } from '../../hooks/llmAvailability';
-import type { RawListItem, Wiki } from '../../api';
+import type { RawListItem, WikiSummary } from '../../api';
 import { startSynthesisWorkflow } from '../../api';
 
 export function SynthesisDialog({
@@ -12,7 +12,7 @@ export function SynthesisDialog({
   onCreated,
 }: {
   items: RawListItem[];
-  sourcePages: Wiki[];
+  sourcePages: WikiSummary[];
   onClose: () => void;
   onCreated: (workflowId: string) => void;
 }) {

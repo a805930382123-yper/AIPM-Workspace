@@ -681,20 +681,42 @@ if (wikiFreshnessEnabled()) {
   }
 }
 app.get('/api/wiki', async (req, res, next) => {
+  res.set('Cache-Control', 'no-store');
   try {
+    const { summary, limit } = req.query;
+    if (
+      (summary !== undefined && summary !== 'true' && summary !== 'false') ||
+      (limit !== undefined && summary !== 'true')
+    )
+      throw new WikiError('INVALID_QUERY', 'summary 须为 true 或 false，limit 仅适用于 summary=true。');
+    if (
+      limit !== undefined &&
+      (typeof limit !== 'string' || !/^\d+$/.test(limit) || Number(limit) < 1 || Number(limit) > 100)
+    )
+      throw new WikiError('INVALID_LIMIT', 'limit 须为 1 至 100 的整数。');
     const q = typeof req.query.q === 'string' ? req.query.q : undefined;
     const category = typeof req.query.category === 'string' ? req.query.category : undefined;
-    const [catalog, schema] = await Promise.all([wikiStore.visibleCatalog(), wikiStore.schema()]);
+    const metadataOnly = summary === 'true' && !q;
+    const [catalog, schema] = await Promise.all([wikiStore.visibleCatalog(metadataOnly), wikiStore.schema()]);
     const pages = catalog.map(({ page }) => page);
     if (category && !schema.categories.some((item) => item.id === category))
       throw new WikiError('INVALID_CATEGORY', 'Wiki 分类无效。');
-    const [matches, categoryCounts] = await Promise.all([
+    const [filtered, categoryCounts] = await Promise.all([
       wikiStore.list({ q, category }, pages, schema),
       wikiStore.categoryCounts(pages, schema),
     ]);
+    const matches = limit === undefined ? filtered : filtered.slice(0, Number(limit));
     const freshness = await readWikiFreshness(wikiStore, store, matches);
     const items = freshness ? matches.map((page) => ({ ...page, freshness: freshness[page.id] })) : matches;
-    res.json({ items, categoryCounts });
+    const results =
+      summary === 'true'
+        ? items.map((page) => {
+            const item = { ...page };
+            Reflect.deleteProperty(item, 'body');
+            return item;
+          })
+        : items;
+    res.json({ items: results, categoryCounts });
   } catch (error) {
     next(error);
   }

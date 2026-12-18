@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import type { Prompt, PromptInput, PromptSchema, PromptVersion, PromptWikiLink, Wiki } from '../../api';
+import type { Prompt, PromptInput, PromptSchema, PromptVersion, PromptWikiLink, WikiSummary } from '../../api';
 import {
   ApiError,
   api,
@@ -21,7 +21,7 @@ export function usePromptLibrary(onChanged: () => void, targetId?: string, selec
   const [workbench, setWorkbench] = useState<'library' | 'generator' | 'optimizer'>('library');
   const [taskSeed, setTaskSeed] = useState('');
   const [schema, setSchema] = useState<PromptSchema | null>(null);
-  const [wikis, setWikis] = useState<Wiki[]>([]);
+  const [wikis, setWikis] = useState<WikiSummary[]>([]);
   const [items, setItems] = useState<Prompt[]>([]);
   const [categoryCounts, setCategoryCounts] = useState<Record<string, number>>({});
   const [query, setQuery] = useState('');
@@ -216,7 +216,7 @@ export function usePromptLibrary(onChanged: () => void, targetId?: string, selec
         if (active) setError(e instanceof Error ? e.message : '无法读取 Prompt 分类规则。');
       });
     // A failing Wiki read must not take the Library down: the relation column degrades to ids.
-    api<{ items: Wiki[] }>('/api/wiki')
+    api<{ items: WikiSummary[] }>('/api/wiki?summary=true')
       .then((next) => {
         if (active) setWikis(next.items);
       })

@@ -44,7 +44,7 @@ test('首次失败停止加载，刷新恢复；Audit 入口解除审核筛选�
   let fail = true;
   const old = globalThis.fetch;
   globalThis.fetch = async (input) => {
-    if (String(input) === '/api/wiki') return new Response(JSON.stringify({ items: [] }));
+    if (String(input) === '/api/wiki?summary=true&limit=4') return new Response(JSON.stringify({ items: [] }));
     if (fail) throw Error('offline');
     return new Response(
       JSON.stringify({

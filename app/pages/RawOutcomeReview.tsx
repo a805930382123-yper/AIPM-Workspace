@@ -19,7 +19,7 @@ import {
   startUpdateWorkflow,
   wikiCommit,
 } from '../api';
-import type { DraftPage, DraftView, RawDraftView, Wiki, WikiCommitStatus } from '../api';
+import type { DraftPage, DraftView, RawDraftView, WikiSummary, WikiCommitStatus } from '../api';
 import { DraftModelNotice } from './draft-review/DraftModelNotice';
 import { FormalNoteReader } from '../components/FormalNoteReader';
 import { StructuredNoteEditor } from '../components/StructuredNoteEditor';
@@ -140,7 +140,7 @@ function RawOutcomeReviewContent({
   const [operation, setOperation] = useState<WikiCommitStatus | null>(null);
   const [results, setResults] = useState<Record<string, WikiCommitStatus>>({});
   const [adjustment, setAdjustment] = useState<Adjustment | null>(null);
-  const [targets, setTargets] = useState<Array<Pick<Wiki, 'id' | 'title'>>>([]);
+  const [targets, setTargets] = useState<Array<Pick<WikiSummary, 'id' | 'title'>>>([]);
   const preparation = useRef<string | null>(null);
   const [duplicates, setDuplicates] = useState<Duplicate | null>(null);
   const request = useRef<{ signature: string; key: string } | null>(null);
@@ -448,7 +448,7 @@ function RawOutcomeReviewContent({
 
   const openAdjustment = (change: KnowledgeChange) =>
     run('targets', async () => {
-      const { items } = await api<{ items: Wiki[] }>('/api/wiki');
+      const { items } = await api<{ items: WikiSummary[] }>('/api/wiki?summary=true');
       if (!mounted.current) return;
       setTargets(items.filter((wiki) => wiki.type !== 'source').map(({ id, title }) => ({ id, title })));
       setAdjustment({ changeId: change.changeId, action: change.action, targetWikiId: change.targetWikiId ?? '' });

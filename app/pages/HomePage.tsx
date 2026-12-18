@@ -2,7 +2,8 @@ import { AnimatedNumber } from '../motion';
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../components/Icon';
 import { NewsHome } from './NewsHome';
-import type { Wiki } from '../api';
+import type { WikiSummary } from '../api';
+import { startVisibilityPolling } from '../hooks/visibilityPolling';
 import { PeriodReview } from '../components/PeriodReview';
 import { WeeklyPlanHomeCard } from '../components/home/WeeklyPlanHomeCard';
 import type { HomeAction } from '../../services/home/actions';
@@ -154,7 +155,7 @@ export function HomePage({
   workItemsRevision?: number;
   onOpenWeeklyPlan?: (weekKey?: string) => void;
 }) {
-  const [recentWiki, setRecentWiki] = useState<Wiki[] | null>(null);
+  const [recentWiki, setRecentWiki] = useState<WikiSummary[] | null>(null);
   const [wikiError, setWikiError] = useState('');
   const [localFilters, setLocalFilters] = useState(defaultHomeFilters);
   const { deferred, category, pipelineReview, activity } = filters ?? localFilters;
@@ -168,26 +169,17 @@ export function HomePage({
   const showPipeline = Boolean(onOpenPipeline);
   useEffect(() => {
     if (!showPipeline) return;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    const refresh = async () => {
+    return startVisibilityPolling(async (signal) => {
       try {
-        const result = await automationCandidates(undefined, controller.signal);
-        if (!controller.signal.aborted) {
+        const result = await automationCandidates(undefined, signal);
+        if (!signal.aborted) {
           setPipeline(result);
           setPipelineError(false);
         }
       } catch {
-        if (!controller.signal.aborted) setPipelineError(true);
-      } finally {
-        if (!controller.signal.aborted) timer = setTimeout(() => void refresh(), 4000);
+        if (!signal.aborted) setPipelineError(true);
       }
-    };
-    void refresh();
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
+    }, 4000);
   }, [showPipeline]);
   const showAutomation = Boolean(onOpenAutomation);
   useEffect(() => {
@@ -210,17 +202,16 @@ export function HomePage({
     return () => controller.abort();
   }, [showAutomation]);
   useEffect(() => {
-    let active = true;
-    api<{ items: Wiki[] }>('/api/wiki')
-      .then((result) => {
-        if (active) setRecentWiki([...result.items].sort((a, b) => b.updated.localeCompare(a.updated)).slice(0, 4));
+    const controller = new AbortController();
+    const { signal } = controller;
+    api<{ items: WikiSummary[] }>('/api/wiki?summary=true&limit=4', { signal })
+      .then(({ items }) => {
+        if (!signal.aborted) setRecentWiki(items);
       })
       .catch(() => {
-        if (active) setWikiError('最近知识读取失败，请稍后重试。');
+        if (!signal.aborted) setWikiError('最近知识读取失败，请稍后重试。');
       });
-    return () => {
-      active = false;
-    };
+    return () => controller.abort();
   }, []);
   const [reviewOpen, setReviewOpen] = useState(Boolean(initialWeekKey));
   const [reviewTarget, setReviewTarget] = useState({ weekKey: initialWeekKey, request: reviewRequest });

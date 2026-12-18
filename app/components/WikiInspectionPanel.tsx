@@ -7,7 +7,7 @@ import {
   draftInspection,
   inspectionEvidence,
   type KnowledgeInspection,
-  type Wiki,
+  type WikiSummary,
 } from '../api';
 import type { AnswerCitation } from '../../services/wiki/question-input';
 import type { RawCitationTarget } from './WikiQuestionPanel';
@@ -86,7 +86,7 @@ export function WikiInspectionPanel({
   onOpenRaw,
   onOpenDraft,
 }: {
-  items: Wiki[];
+  items: WikiSummary[];
   currentWikiId: string | null;
   initialInspectionId?: string;
   onOpenWiki: (id: string, citation?: AnswerCitation) => void;

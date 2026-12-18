@@ -9,7 +9,7 @@ import type {
   RawTranslation,
   RawProcessingState,
   RawStatus,
-  Wiki,
+  WikiSummary,
   KnowledgeWorkflowSummary,
 } from '../../api';
 import { ApiError, api, knowledgeWorkflows, sourceLabels, extractionJob, startExtract } from '../../api';
@@ -75,7 +75,7 @@ export function useRawSelection({
     setAiError('');
   }, [selected?.id]);
   const [synthesisOpen, setSynthesisOpen] = useState(false);
-  const [sourcePages, setSourcePages] = useState<Wiki[]>([]);
+  const [sourcePages, setSourcePages] = useState<WikiSummary[]>([]);
   const [pendingWorkflows, setPendingWorkflows] = useState<KnowledgeWorkflowSummary[]>([]);
   const synthesisOpening = useRef(false);
   const mountedRef = useRef(true);
@@ -161,7 +161,7 @@ export function useRawSelection({
     if (synthesisOpening.current) return;
     synthesisOpening.current = true;
     try {
-      const result = await api<{ items: Wiki[] }>('/api/wiki');
+      const result = await api<{ items: WikiSummary[] }>('/api/wiki?summary=true');
       if (mountedRef.current) setSourcePages(result.items.filter((item) => item.type === 'source'));
     } catch {
       if (mountedRef.current) setSourcePages([]);

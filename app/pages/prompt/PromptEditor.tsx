@@ -1,5 +1,5 @@
 import type { FormEvent } from 'react';
-import type { PromptInput, PromptSchema, Wiki } from '../../api';
+import type { PromptInput, PromptSchema, WikiSummary } from '../../api';
 import { PROMPT_LIMITS } from '../../../services/prompt/limits.ts';
 import { extractVariables } from '../../../services/prompt/variables.ts';
 import { csv } from './promptState';
@@ -16,7 +16,7 @@ export function PromptEditor({
 }: {
   form: PromptInput;
   schema: PromptSchema | null;
-  wikis: Wiki[];
+  wikis: WikiSummary[];
   busy: boolean;
   baseVersion: number | null;
   onField: <K extends keyof PromptInput>(key: K, value: PromptInput[K]) => void;

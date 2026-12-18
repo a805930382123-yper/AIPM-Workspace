@@ -22,20 +22,11 @@ import {
   readPipelineSettings,
   weeklyReviews,
 } from '../../api';
+import { startVisibilityPolling } from '../../hooks/visibilityPolling';
 import { describeError } from '../../components/automation/automationMeta';
 
 function poll(load: (signal: AbortSignal) => Promise<void>) {
-  const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout>;
-  const read = async () => {
-    await load(controller.signal);
-    if (!controller.signal.aborted) timer = setTimeout(() => void read(), 3000);
-  };
-  void read();
-  return () => {
-    controller.abort();
-    clearTimeout(timer);
-  };
+  return startVisibilityPolling(load, 3000);
 }
 
 export function useAutomationPolling({

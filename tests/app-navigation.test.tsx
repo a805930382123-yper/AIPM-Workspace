@@ -216,7 +216,7 @@ function installFetch() {
   globalThis.fetch = (async (input: unknown) => {
     const url = String(input);
     if (url === '/api/raw?summary=true') return response({ items: [raw] });
-    if (url === '/api/wiki') return response({ items: [] });
+    if (url === '/api/wiki?summary=true&limit=4') return response({ items: [] });
     if (url === '/api/home/actions')
       return response({ items: [workflowAction], sources: { workflow: { status: 'ok' } } });
     if (url.startsWith('/api/home/actions/workflow/')) {

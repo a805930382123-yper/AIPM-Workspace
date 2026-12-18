@@ -41,7 +41,7 @@ test('四场景映射、七选项、手动默认与切换保持字段/勾选', a
       JSON.stringify(
         url.includes('schema')
           ? { templates: TEMPLATES }
-          : url === '/api/wiki'
+          : url === '/api/wiki?summary=true'
             ? { items: [{ id: 'w', title: '虚构页面', type: 'concept', knowledge_status: 'unreviewed' }] }
             : { items: [] },
       ),

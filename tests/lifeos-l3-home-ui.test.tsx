@@ -42,7 +42,7 @@ test('分源错误可见，预检成功才导航；版本变化给提示', async
     conflict = false;
   const old = globalThis.fetch;
   globalThis.fetch = async (input) =>
-    String(input) === '/api/wiki'
+    String(input) === '/api/wiki?summary=true&limit=4'
       ? new Response(JSON.stringify({ items: [] }))
       : String(input).includes('?versionToken=')
         ? conflict

@@ -147,7 +147,7 @@ test('home retries only the failed source, deduplicates, keeps counts aligned, a
   let release!: (result: Response) => void;
   let full = today;
   const root = setup(t, (url) => {
-    if (url === '/api/wiki') return Response.json({ items: [] });
+    if (url === '/api/wiki?summary=true&limit=4') return Response.json({ items: [] });
     paths.push(url);
     if (url === '/api/home/today?source=reminders')
       return new Promise<Response>((resolve) => {
@@ -204,7 +204,7 @@ test('home retries only the failed source, deduplicates, keeps counts aligned, a
 test('home surfaces non-404 errors and does not use the legacy action endpoint', async (t) => {
   const paths: string[] = [];
   const root = setup(t, (url) => {
-    if (url === '/api/wiki') return Response.json({ items: [] });
+    if (url === '/api/wiki?summary=true&limit=4') return Response.json({ items: [] });
     paths.push(url);
     return Response.json({ error: { message: 'server fixture failure' } }, { status: 500 });
   });
@@ -253,7 +253,7 @@ test('App resumes a verified pointer, prunes revoked records and preserves all h
     if (url === '/api/news/today')
       return Response.json({ date: today.dateKey, edition: null, fallbacks: {}, aiEnabled: false });
     if (url === '/api/automation/candidates') return Response.json({ items: [], counts: {} });
-    if (['/api/wiki', '/api/raw?summary=true', '/api/raw-processing'].includes(url))
+    if (['/api/wiki?summary=true&limit=4', '/api/raw?summary=true', '/api/raw-processing'].includes(url))
       return Response.json({ items: [] });
     if ([first.id, target.id].some((id) => url.endsWith('/' + id))) detailReads.push(url);
     return promptResponse(url);

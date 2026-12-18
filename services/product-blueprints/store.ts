@@ -336,9 +336,18 @@ export class ProductBlueprintStore {
               weekly: weeklyBlueprintSummary(b),
               wikiIds: this.wikiSourceIds(b),
               workIds: b.links.workItemIds,
+              lineageRawIds: [
+                ...new Set([
+                  ...b.links.rawIds,
+                  ...b.pains.flatMap(({ evidence }) => (evidence ? [evidence.rawId] : [])),
+                ]),
+              ],
+              lineageWorkIds: [
+                ...new Set([...b.links.workItemIds, ...(b.verifications ?? []).map(({ workItemId }) => workItemId)]),
+              ],
             };
           };
-          return this.metadata?.project('blueprint_meta', file, stamp, project) ?? project();
+          return this.metadata?.project('blueprint_meta', file, stamp + ':v2', project) ?? project();
         },
       );
     return this.metadata?.list('blueprint_meta', [this.dir], load) ?? load();
@@ -431,6 +440,13 @@ export class ProductBlueprintStore {
   async searchIds() {
     const scan = await this.scanBlueprints();
     return scan.records.map(({ value }) => value.id);
+  }
+  async weeklySourceEntries() {
+    const scan = await this.scanBlueprints();
+    return {
+      entries: scan.records.map(({ value }) => value).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+      issueIds: scan.issues.map(({ file }) => path.basename(file, '.json')),
+    };
   }
   async weeklySummaries(): Promise<Pick<WeeklyPlanSources, 'blueprints' | 'errors'>> {
     const scan = await this.scanBlueprints();

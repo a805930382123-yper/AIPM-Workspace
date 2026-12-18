@@ -138,7 +138,7 @@ test('U2-01: 首页「待审核」统计卡统一触发审核筛选并区分 #ho
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async (input: unknown) => {
     const url = String(input);
-    if (url === '/api/wiki') return jsonResponse({ items: [] });
+    if (url === '/api/wiki?summary=true&limit=4') return jsonResponse({ items: [] });
     if (url === '/api/home/today') {
       if (failActions) throw new Error('network down');
       await actionsGate.promise;
@@ -276,7 +276,7 @@ test('U2-02: 首页「最近更新」已删除 Wiki 条目禁用不可点击且�
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async (input: unknown) => {
     const url = String(input);
-    if (url === '/api/wiki') return jsonResponse({ items: [] });
+    if (url === '/api/wiki?summary=true&limit=4') return jsonResponse({ items: [] });
     if (url === '/api/home/actions') return jsonResponse({ items: [], sources: { draft: { status: 'ok' } } });
     return jsonResponse({});
   }) as typeof fetch;

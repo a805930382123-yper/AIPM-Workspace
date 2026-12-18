@@ -902,7 +902,7 @@ test('U1-03: Raw 多来源综合弹窗使用标准遮罩/焦点/Escape/防重入
     const url = String(input);
     const method = (init.method ?? 'GET').toUpperCase();
     if (url === '/api/knowledge/workflows') return jsonResponse({ items: [] });
-    if (url === '/api/wiki') return jsonResponse({ items: [sourceWiki] });
+    if (url === '/api/wiki?summary=true') return jsonResponse({ items: [sourceWiki] });
     if (url === '/api/knowledge/syntheses' && method === 'POST') {
       synthesisPosts += 1;
       return synthesisGate.promise;
@@ -1155,7 +1155,7 @@ test('U1-03: WikiPage 与 PromptLibraryPage 删除弹窗支持 Escape 关闭、�
     const method = (init.method ?? 'GET').toUpperCase();
     if (url === '/api/prompts/schema')
       return jsonResponse({ categories: [{ id: 'office', label: '日常办公', help: '' }] });
-    if (url === '/api/wiki') return jsonResponse({ items: [] });
+    if (url === '/api/wiki?summary=true') return jsonResponse({ items: [] });
     if (url === '/api/prompts' || url.startsWith('/api/prompts?'))
       return jsonResponse({ items: [promptA], categoryCounts: { office: 1 } });
     if (url === `/api/prompts/${promptA.id}` && method === 'GET')

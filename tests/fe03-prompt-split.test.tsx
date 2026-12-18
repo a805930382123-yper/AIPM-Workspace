@@ -98,7 +98,7 @@ test('FE03 two composed Prompt pages keep variables, busy ownership and delayed 
     const url = String(input);
     let data: unknown;
     if (url === '/api/prompts/schema') data = { categories: [{ id: 'office', label: '办公' }] };
-    else if (url === '/api/wiki') data = { items: [] };
+    else if (url === '/api/wiki?summary=true') data = { items: [] };
     else if (url === '/api/prompts') data = { items: [promptA, promptB], categoryCounts: { office: 2 } };
     else if (url.endsWith('/render')) {
       const payload = JSON.parse(String(init.body)) as { values: Record<string, string> };

@@ -7,7 +7,8 @@ import type { WorkItemStore } from '../work-items/store.ts';
 import type { MeetingStore } from '../meeting/store.ts';
 import type { PromptStore } from '../prompt/store.ts';
 import { StorageError } from '../storage/files.ts';
-import type { WeeklyTask } from '../weekly-plans/types.ts';
+import { isUuid } from '../storage/record-validators.ts';
+import type { WeeklyPlanSources, WeeklyTask } from '../weekly-plans/types.ts';
 import { assertWikiSourcesAllowed } from '../wiki/source-lineage.ts';
 
 type Visibility<T> = { status: 'visible'; value: T } | { status: 'missing' | 'restricted' | 'unavailable' };
@@ -78,7 +79,106 @@ export function workspaceVisibility(stores: Stores) {
     return { rawPolicy, wiki, wikiId, work, links, check };
   }
 
+  async function weeklySources() {
+    const sources: WeeklyPlanSources = { blueprints: [], workItems: [], errors: [] };
+    const restrictedWork = new Set<string>();
+    const restrictedBlueprints = new Set<string>();
+    const errors = new Map<string, WeeklyPlanSources['errors'][number]>();
+    const [blueprints, work, rawCatalog] = await Promise.all([
+      stores.blueprints.weeklySourceEntries().catch(() => undefined),
+      stores.work.scanForReminders().catch(() => undefined),
+      stores.raws.catalogSources().catch(() => undefined),
+    ]);
+    const wikiCatalog = await stores.wiki.visibleCatalog(true, true).catch(() => undefined);
+    const visibleWikis = new Set(wikiCatalog?.map(({ fileName }) => fileName));
+    const workById = new Map(work?.items.map((item) => [item.id, item]));
+
+    // These promises live for this snapshot only. Rejections also memoize unavailable sources.
+    function memoize<T>(load: (id: string) => Promise<T>) {
+      const reads = new Map<string, Promise<T>>();
+      return (id: string) => {
+        const existing = reads.get(id);
+        if (existing) return existing;
+        const read = load(id);
+        reads.set(id, read);
+        return read;
+      };
+    }
+    const rawRestricted = memoize(async (id) => {
+      const record = rawCatalog?.get(id) ?? (await stores.raws.get(id));
+      if (isMeetingRestricted(record)) return true;
+      assertRawNotMeeting(record);
+      return false;
+    });
+    const wikiReader = { get: memoize((id) => stores.wiki.get(id)) };
+    const wikiRestricted = memoize(async (id) => {
+      if (visibleWikis.has(id + '.md')) return false;
+      const page = await wikiReader.get(id);
+      if (!page) throw new Error('Wiki source unavailable');
+      let restricted = false;
+      await assertWikiSourcesAllowed(
+        wikiReader,
+        {
+          async get(rawId) {
+            restricted = (await rawRestricted(rawId)) || restricted;
+            return {};
+          },
+        },
+        page,
+      );
+      return restricted;
+    });
+    const workRestricted = memoize(async (id) => {
+      const item = workById.get(id);
+      if (!item) throw new Error('Work item source unavailable');
+      let restricted = false;
+      for (const rawId of new Set(item.rawIds)) restricted = (await rawRestricted(rawId)) || restricted;
+      return restricted;
+    });
+    const addError = (id: string, message: string) => errors.set(id, { id, message });
+    if (!blueprints) addError('blueprints', '产品来源读取失败，无法全面评估风险。');
+    for (const id of blueprints?.issueIds ?? []) {
+      if (isUuid(id)) addError(id, '产品关联来源读取失败。');
+      else addError('blueprints', '产品来源读取失败，无法全面评估风险。');
+    }
+    if (!work || work.issues.length) addError('workItems', '工作事项来源读取失败，无法全面评估风险。');
+    for (const b of blueprints?.entries ?? []) {
+      try {
+        let restricted = false;
+        const links = [
+          { rawIds: b.lineageRawIds, wikiIds: b.wikiIds, workItemIds: b.lineageWorkIds },
+          ...(b.batchAdoptions ?? []).flatMap(({ sources }) => (sources ? [sources] : [])),
+        ];
+        for (const refs of links) {
+          // A verified restriction must not mask a missing or damaged dependency.
+          for (const id of refs.rawIds) restricted = (await rawRestricted(id)) || restricted;
+          for (const id of refs.wikiIds) restricted = (await wikiRestricted(id)) || restricted;
+          for (const id of refs.workItemIds) restricted = (await workRestricted(id)) || restricted;
+        }
+        if (restricted) restrictedBlueprints.add(b.id);
+        else sources.blueprints.push(b.weekly);
+      } catch {
+        addError(b.id, '产品关联来源读取失败。');
+      }
+    }
+    if (work && !work.issues.length) {
+      for (const { id, title } of work.items.sort(
+        (a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id),
+      )) {
+        try {
+          if (await workRestricted(id)) restrictedWork.add(id);
+          else sources.workItems.push({ id, title });
+        } catch {
+          addError(id, '工作事项关联来源读取失败。');
+        }
+      }
+    }
+    sources.errors = [...errors.values()];
+    return { sources, restrictedWork, restrictedBlueprints };
+  }
+
   return {
+    weeklySources,
     raw: (id: string) =>
       inspect(
         () => stores.raws.get(id),

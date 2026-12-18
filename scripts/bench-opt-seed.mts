@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { RawStore } from '../services/raw/store.ts';
-import { WikiStore } from '../services/wiki/store.ts';
+import { WikiStore, type WikiRecord } from '../services/wiki/store.ts';
 import { MeetingStore } from '../services/meeting/store.ts';
 type ScaleConfig = {
   label: string;
@@ -128,7 +128,7 @@ export async function seedDataset(root: string, cfg: ScaleConfig) {
         const link1 = `快消渠道主题 ${(i + 1) % cfg.wikis}`;
         const link2 = `快消渠道主题 ${(i + 2) % cfg.wikis}`;
         const link3 = `快消渠道主题 ${(i + 3) % cfg.wikis}`;
-        const page = {
+        const page: WikiRecord = {
           id,
           title: `快消渠道主题 ${i}`,
           type: i % 5 === 0 ? 'source' : 'concept',

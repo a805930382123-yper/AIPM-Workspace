@@ -867,7 +867,7 @@ test('U4-05: PromptAiWorkbench 保存后展示「在模板库中查看」并清�
         ],
       });
     }
-    if (url === '/api/wiki') return jsonResponse({ items: [] });
+    if (url === '/api/wiki?summary=true') return jsonResponse({ items: [] });
     if (url === '/api/prompt-ai/schema')
       return jsonResponse({ templates: [{ id: 'customer_interview', label: '经销商访谈准备' }] });
     if (url === '/api/prompt-ai/drafts') return jsonResponse({ items: [] });
@@ -998,7 +998,7 @@ test('U4-05: PromptAiWorkbench 保存后展示「在模板库中查看」并清�
     if (url === '/api/prompt-ai/schema')
       return jsonResponse({ templates: [{ id: 'customer_interview', label: '经销商访谈准备' }] });
     if (url === '/api/prompts') return jsonResponse({ items: [] });
-    if (url === '/api/wiki') return jsonResponse({ items: [] });
+    if (url === '/api/wiki?summary=true') return jsonResponse({ items: [] });
     if (url === '/api/prompt-ai/drafts') return jsonResponse({ items: [] });
     if (url === '/api/prompt-ai/optimize/check' && method === 'POST') {
       return jsonResponse(

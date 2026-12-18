@@ -1,5 +1,5 @@
 import { MotionDialog } from '../../motion';
-import type { Wiki } from '../../api';
+import type { WikiSummary } from '../../api';
 import { useDialogFocus } from '../../components/useDialogFocus';
 
 export function WikiDeleteDialog({
@@ -10,7 +10,7 @@ export function WikiDeleteDialog({
   onConfirm,
   onOpenReference,
 }: {
-  item: Wiki;
+  item: WikiSummary;
   references: Array<{ id: string; title: string }>;
   busy: boolean;
   onClose: () => void;

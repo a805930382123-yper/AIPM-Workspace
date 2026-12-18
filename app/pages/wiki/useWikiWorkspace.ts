@@ -7,6 +7,7 @@ import type {
   RawProcessingState,
   RawSummary,
   Wiki,
+  WikiSummary,
   WikiLintResult,
   WikiSchema,
   WikiType,
@@ -60,7 +61,7 @@ export function useWikiWorkspace({
   const [reviewOpen, setReviewOpen] = useState(false);
   const [reviewChange, setReviewChange] = useState(0);
   const [raws, setRaws] = useState<RawSummary[]>([]);
-  const [items, setItems] = useState<Wiki[]>([]);
+  const [items, setItems] = useState<WikiSummary[]>([]);
   const [categoryCounts, setCategoryCounts] = useState<Record<string, number>>({});
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('');
@@ -68,7 +69,7 @@ export function useWikiWorkspace({
   const [selected, setSelected] = useState<Wiki | null>(null);
   const [form, setForm] = useState<WikiForm | null>(null);
   const [baseRevision, setBaseRevision] = useState<number | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<Wiki | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<WikiSummary | null>(null);
   const [deleteReferences, setDeleteReferences] = useState<Array<{ id: string; title: string }>>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -102,10 +103,12 @@ export function useWikiWorkspace({
   };
 
   const refreshList = useCallback(async () => {
-    const params = new URLSearchParams();
+    const params = new URLSearchParams({ summary: 'true' });
     if (query.trim()) params.set('q', query.trim());
     if (category) params.set('category', category);
-    const data = await api<{ items: Wiki[]; categoryCounts: Record<string, number> }>(`/api/wiki?${params.toString()}`);
+    const data = await api<{ items: WikiSummary[]; categoryCounts: Record<string, number> }>(
+      `/api/wiki?${params.toString()}`,
+    );
     setItems(data.items);
     setCategoryCounts(data.categoryCounts);
     return data.items;
@@ -482,7 +485,7 @@ export function useWikiWorkspace({
   };
 
   const deleteCheckInFlight = useRef(false);
-  const requestDelete = async (item: Wiki) => {
+  const requestDelete = async (item: WikiSummary) => {
     if (busy || deleteCheckInFlight.current) return;
     deleteCheckInFlight.current = true;
     const selectionAtRequest = selectionVersion.current;

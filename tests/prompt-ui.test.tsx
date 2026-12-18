@@ -258,7 +258,7 @@ function stubFetch(): Harness {
           { id: 'office', label: '日常办公' },
         ],
       });
-    if (url === '/api/wiki') return reply({ items: [] });
+    if (url === '/api/wiki?summary=true') return reply({ items: [] });
     if (method === 'GET' && /^\/api\/prompts\/[^/]+\/feedback\?version=\d+$/.test(url)) return reply({ items: [] });
     // GET only: a POST to the same path is a create, handled further down. Without the method guard
     // the list branch swallowed creates and answered them with a list payload.

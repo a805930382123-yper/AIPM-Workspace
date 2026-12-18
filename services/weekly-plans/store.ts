@@ -16,7 +16,7 @@ import type {
 import { command, request, validRecord, week, invalid } from './validation.ts';
 import { currentWeek } from './week.ts';
 import { taskLinksPass, type WorkspaceVisibility } from '../workspace/visibility.ts';
-import { loadSources, requireCompleteSources, validateNewLinks, visibleSources } from './sources.ts';
+import { loadSources, requireCompleteSources, validateNewLinks } from './sources.ts';
 import { projectPlan } from './projection.ts';
 
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -110,8 +110,9 @@ export class WeeklyPlanStore {
     };
   }
   private async sourceSnapshot() {
-    const rawSources = await loadSources(this.blueprints, this.work);
-    return visibleSources(rawSources, this.visibility);
+    if (this.visibility) return this.visibility.weeklySources();
+    const sources = await loadSources(this.blueprints, this.work);
+    return { sources, restrictedWork: new Set<string>(), restrictedBlueprints: new Set<string>() };
   }
   private project(
     snapshot: { records: WeeklyPlanRecord[]; revision: string },
