@@ -18,6 +18,7 @@ export const wikiViews = [
   { key: 'active-check', label: '主动知识检查' },
   { key: 'raw-to-wiki', label: '从 Raw 生成 Wiki 草稿' },
   { key: 'lint', label: '结构检查（Lint）' },
+  { key: 'metric-compare', label: '口径对比' },
 ] as const;
 export type WikiSubView = (typeof wikiViews)[number]['key'];
 export type WikiCheckEntry = { view: 'lint' } | { view: 'active-check'; inspectionId?: string };

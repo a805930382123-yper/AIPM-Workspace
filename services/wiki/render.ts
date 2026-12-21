@@ -263,7 +263,10 @@ export function renderPageBody(
     '',
   ];
   const sections = templateSections(page.type).filter(
-    (field) => page.type !== 'concept' || active || field.key !== 'one_line_explanation',
+    (field) =>
+      (page.type !== 'concept' || active || field.key !== 'one_line_explanation') &&
+      // FMCG01: metric sections expand only when a human placed evidence or a note; legacy drafts stay byte-identical.
+      (page.type !== 'metric' || active),
   );
   if (sections.length) {
     lines.push(

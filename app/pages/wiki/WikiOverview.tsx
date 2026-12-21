@@ -1,4 +1,5 @@
 import type { RawCitationTarget } from '../../components/WikiQuestionPanel';
+import type { WikiSummary } from '../../api';
 import type { WikiWorkspace } from './useWikiWorkspace';
 import { WikiEditor } from './WikiEditor';
 import { WikiDetail } from './WikiDetail';
@@ -11,6 +12,7 @@ export function WikiOverview({
   onOpenRaw,
   onChanged,
   initialAudit,
+  onCompareMetric,
 }: {
   workspace: WikiWorkspace;
   onOpenWorkflow?: (id: string) => void;
@@ -18,6 +20,8 @@ export function WikiOverview({
   onOpenRaw: (id: string, target?: RawCitationTarget) => void;
   onChanged: () => void;
   initialAudit?: { wikiId: string; auditId: string; revision: number; wikiRevision: number } | null;
+  /** FMCG01: opens the 口径对比 workbench with this metric page prefilled as 口径 A. */
+  onCompareMetric?: (item: WikiSummary) => void;
 }) {
   const {
     error,
@@ -237,6 +241,7 @@ export function WikiOverview({
               onChanged={onChanged}
               onReviewed={applyReview}
               onReviewOutdated={() => refreshReviewPage(selected.id)}
+              onCompareMetric={onCompareMetric ? () => onCompareMetric(selected) : undefined}
             />
           ) : (
             <div className="detail-empty">

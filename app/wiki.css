@@ -178,9 +178,14 @@
     width: 100%;
     display: flex;
     justify-content: flex-end;
-    border-inline-start: 0;
     border-block-start: 1px solid var(--line);
     padding: 8px 0 0;
+  }
+}
+/* FMCG01: the sixth tab wraps earlier; drop the hanging left rule as soon as the create action may fold. */
+@media (max-width: 1180px) {
+  .wiki-create-action {
+    border-inline-start: 0;
   }
 }
 .wiki-message {
@@ -1995,4 +2000,348 @@
   .answer-inline-citations a:hover {
     transform: translateY(-1px);
   }
+}
+
+/* FMCG01 口径对比 workbench: three-column table on wide screens, stacked cards on narrow ones. */
+.wiki-metric-compare {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.metric-notice,
+.metric-warning {
+  margin: 0;
+  padding: 10px 13px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font-size: 12px;
+}
+.metric-warning {
+  border-color: #f3c7b5;
+  background: #fff6f1;
+  color: #8a3b1f;
+  font-weight: 600;
+}
+.metric-warning-denominator {
+  border-color: #e9a386;
+  background: #fde9df;
+}
+.metric-warning .text-button {
+  margin-inline-start: 8px;
+}
+.metric-compare-toolbar,
+.metric-toolbar-sequence {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  min-width: 0;
+}
+.metric-source-select {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+.metric-source-select select,
+.metric-source-select output {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid #dce2e9;
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+}
+.metric-guidance,
+.metric-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.metric-compare-table {
+  width: 100%;
+  min-width: 0;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.metric-compare-table th,
+.metric-compare-table td {
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.metric-compare-table thead th {
+  background: var(--surface-subtle);
+  font-weight: 650;
+}
+.metric-compare-table tbody th {
+  width: 92px;
+  color: var(--ink);
+  font-weight: 650;
+}
+.metric-compare-table td {
+  width: calc((100% - 92px) / 2);
+}
+.metric-same {
+  display: inline-block;
+  margin-inline-start: 6px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--ok-soft);
+  color: #047857;
+  font-size: 10px;
+  font-weight: 600;
+}
+.metric-cell-different {
+  background: #fff8f3;
+}
+.metric-row-denominator th,
+.metric-row-denominator td {
+  border-color: #e9a386;
+  background: #fde9df;
+}
+.metric-missing {
+  color: var(--muted-soft);
+}
+.metric-value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+.metric-value-text {
+  flex: 1 1 100%;
+}
+.metric-origin-badge {
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 600;
+}
+.metric-evidence-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.metric-evidence-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+}
+.metric-evidence-list q {
+  flex: 1 1 100%;
+  color: #334155;
+  quotes: '「' '」';
+  white-space: pre-wrap;
+}
+.metric-evidence-origin {
+  color: var(--muted);
+  font-size: 11px;
+}
+.metric-sides {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  min-width: 0;
+}
+.metric-side {
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.metric-side-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.metric-side-header h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.metric-side-title {
+  color: #334155;
+  font-weight: 500;
+}
+.metric-side-empty,
+.metric-side [role='status'],
+.metric-side [role='alert'] {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.metric-side [role='alert'] {
+  color: #a25b51;
+}
+.metric-side > .metric-hint,
+.metric-side > .metric-guidance {
+  margin-top: 8px;
+}
+.metric-side-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 12px;
+  margin: 10px 0 0;
+}
+.metric-side-field {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 12px;
+}
+.metric-side-field dt {
+  color: var(--muted);
+  font-weight: 650;
+}
+.metric-side-field dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.metric-selection-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px dashed #cfd8e3;
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  font-size: 12px;
+}
+.metric-selection-text,
+.metric-selection-error {
+  flex: 1 1 100%;
+  color: #334155;
+}
+.metric-selection-error {
+  color: #a25b51;
+}
+.metric-selection-bar .secondary-button {
+  min-height: 28px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+.metric-source-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 8px;
+}
+.metric-source-body {
+  max-width: 100%;
+  min-height: 110px;
+  margin: 8px 0 0;
+  padding: 12px;
+  border: 1px solid #edf0f4;
+  border-radius: 6px;
+  background: #fcfcfd;
+  color: #49586b;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.metric-sentence-picker {
+  margin-top: 8px;
+  font-size: 12px;
+}
+.metric-sentence-picker ul {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.metric-sentence-picker button {
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  color: #334155;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  .metric-sides {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .metric-side-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .metric-compare-table,
+  .metric-compare-table tbody {
+    display: block;
+  }
+  .metric-compare-table thead {
+    display: none;
+  }
+  .metric-compare-table tr {
+    display: block;
+    margin-bottom: 10px;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+  .metric-compare-table tbody th,
+  .metric-compare-table td {
+    display: block;
+    width: auto;
+    padding: 4px 0;
+    border: 0;
+  }
+  .metric-compare-table td::before {
+    display: block;
+    margin-top: 6px;
+    color: var(--muted);
+    content: '口径 ' attr(data-side);
+    font-size: 11px;
+    font-weight: 650;
+  }
+}
+.metric-side-evidence {
+  margin-top: 10px;
+}
+.metric-side-evidence h4 {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
 }

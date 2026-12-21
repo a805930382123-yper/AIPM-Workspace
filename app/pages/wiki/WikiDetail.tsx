@@ -21,6 +21,7 @@ export function WikiDetail({
   onChanged,
   onReviewed,
   onReviewOutdated,
+  onCompareMetric,
   initialAudit,
 }: {
   citation?: AnswerCitation | null;
@@ -36,6 +37,8 @@ export function WikiDetail({
   onChanged: () => void;
   onReviewed: (wiki: Wiki) => void;
   onReviewOutdated: () => Promise<void>;
+  /** FMCG01: metric pages offer a one-click prefill of this page as 口径 A in the comparison workbench. */
+  onCompareMetric?: () => void;
 }) {
   const [reading, setReading] = useState(true);
   const links = item.links ?? [];
@@ -90,6 +93,11 @@ export function WikiDetail({
           <button className="secondary-button" onClick={onEdit}>
             编辑
           </button>
+          {item.type === 'metric' && onCompareMetric && (
+            <button className="secondary-button wiki-metric-compare-entry" onClick={onCompareMetric}>
+              口径对比
+            </button>
+          )}
           <button className="danger-quiet" onClick={onDelete} disabled={busy}>
             删除
           </button>

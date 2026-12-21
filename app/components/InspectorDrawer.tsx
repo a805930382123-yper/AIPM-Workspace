@@ -189,7 +189,13 @@ export function InspectorDrawer({ onNavigate }: { onNavigate?: (source: Source) 
       (e: unknown) => {
         if (controller.signal.aborted) return;
         const revoked = e instanceof ApiError && [403, 404, 409].includes(e.status);
-        if (revoked) setHits((rows) => rows.filter((x) => x.kind !== source.kind || x.id !== source.id));
+        if (revoked) {
+          setHits((rows) => rows.filter((x) => x.kind !== source.kind || x.id !== source.id));
+          // FMCG01: loaded consumers (metric 口径 comparison) clear and re-verify everything tied to this source.
+          window.dispatchEvent(
+            new window.CustomEvent('workspace-source-revoked', { detail: { kind: source.kind, id: source.id } }),
+          );
+        }
         setError(revoked ? '来源已受限、缺失或发生变化。' : '无法读取来源，请重试。');
       },
     );

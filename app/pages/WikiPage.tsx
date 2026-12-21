@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { recordRecentTarget } from './home/recentTargets';
 import { SlidingIndicator } from '../motion';
 import { WikiInspectionPanel } from '../components/WikiInspectionPanel';
@@ -11,7 +11,9 @@ import { useWikiWorkspace } from './wiki/useWikiWorkspace';
 import { WikiOverview } from './wiki/WikiOverview';
 import { WikiRawGenerator } from './wiki/WikiRawGenerator';
 import { WikiDeleteDialog } from './wiki/WikiDeleteDialog';
-import { wikiViews, type WikiCheckEntry } from './wiki/wikiShared';
+import { wikiViews, type WikiCheckEntry, type WikiSubView } from './wiki/wikiShared';
+import { WikiMetricCompare, type MetricComparePrefill } from './wiki/WikiMetricCompare';
+import type { WikiSummary } from '../api';
 
 export type { WikiCheckEntry } from './wiki/wikiShared';
 
@@ -87,6 +89,20 @@ export function WikiPage({
   useEffect(() => {
     if (openedId) recordRecentTarget('wiki', openedId);
   }, [openedId]);
+  // FMCG01: the 口径对比 workbench mounts lazily on first use and then stays mounted so manual framing survives tab switches.
+  const [hasOpenedMetricCompare, setHasOpenedMetricCompare] = useState(false);
+  const [metricPrefill, setMetricPrefill] = useState<MetricComparePrefill | null>(null);
+  const prefillNonce = useRef(0);
+  const selectView = (view: WikiSubView) => {
+    if (view === 'metric-compare') setHasOpenedMetricCompare(true);
+    switchSubView(view);
+  };
+  const compareMetric = (item: WikiSummary) => {
+    prefillNonce.current += 1;
+    setMetricPrefill({ id: item.id, title: item.title, nonce: prefillNonce.current });
+    selectView('metric-compare');
+  };
+  const consumePrefill = useCallback(() => setMetricPrefill(null), []);
   return (
     <div className="page wiki-page">
       <div className="page-heading wiki-heading">
@@ -111,7 +127,7 @@ export function WikiPage({
                         : -1;
               if (next < 0) return;
               event.preventDefault();
-              switchSubView(wikiViews[next].key);
+              selectView(wikiViews[next].key);
               event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
             }}
           >
@@ -125,7 +141,7 @@ export function WikiPage({
                 aria-selected={activeSubView === key}
                 aria-controls={`wiki-view-${key}`}
                 tabIndex={activeSubView === key ? 0 : -1}
-                onClick={() => switchSubView(key)}
+                onClick={() => selectView(key)}
               >
                 {activeSubView === key && <SlidingIndicator layoutId="wiki-view" />}
                 <span className="tab-label">{label}</span>
@@ -201,6 +217,7 @@ export function WikiPage({
           onOpenRaw={onOpenRaw}
           onChanged={onChanged}
           initialAudit={initialAudit}
+          onCompareMetric={compareMetric}
         />
       </div>
       <div
@@ -210,6 +227,16 @@ export function WikiPage({
         hidden={activeSubView !== 'raw-to-wiki'}
       >
         <WikiRawGenerator workspace={workspace} onImport={onImport} />
+      </div>
+      <div
+        role="tabpanel"
+        id="wiki-view-metric-compare"
+        aria-labelledby="wiki-tab-metric-compare"
+        hidden={activeSubView !== 'metric-compare'}
+      >
+        {(hasOpenedMetricCompare || activeSubView === 'metric-compare') && (
+          <WikiMetricCompare prefill={metricPrefill} onPrefillConsumed={consumePrefill} />
+        )}
       </div>
       {schema?.freshnessEnabled && reviewOpen && (
         <WikiReviewDrawer onClose={() => setReviewOpen(false)} onOpenWiki={openWiki} onReviewed={applyReview} />
