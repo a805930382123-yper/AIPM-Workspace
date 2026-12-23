@@ -15,12 +15,12 @@
 
 ## Agent Router 入口
 
-本项目现行协作机制为 **Agent Router V2（Orca + Antigravity + Hermes + Codex 三平台协作）**，沿用并增量扩展原有跨平台路由与 Codex 用户级 `$agent-router`：
+本项目现行协作机制为 **Agent Router V2（Orca + Antigravity + Codex 双平台多角色协作）**，沿用并增量扩展原有跨平台路由与 Codex 用户级 `$agent-router`：
 
-- **三平台总控、L1–L4 四级路由与任意阶段接入**：见项目技能 [`.agents/skills/orca-agent-router/SKILL.md`](.agents/skills/orca-agent-router/SKILL.md) 与 [项目协作规则](docs/coordination.md#跨平台协作机制)。Antigravity 主 Agent 负责产品/方案、难度定级、Orca 调度、升级/降级协调与最终汇总；Hermes（GLM Coding Plan）负责范围明确且风险可控的常规施工（L1/L2 及 L4 独立常规子任务）；Codex 负责复杂施工（L3/L4 核心）与独立技术审查；独立 Antigravity / Codex 新会话分别承担产品审查与技术审查；按已有成果从对应起始阶段接入，不重复已完成阶段。
+- **顶层跨平台总控、L1–L4 四级路由与任意阶段接入**：见项目技能 [`.agents/skills/orca-agent-router/SKILL.md`](.agents/skills/orca-agent-router/SKILL.md) 与 [项目协作规则](docs/coordination.md#跨平台协作机制)。Antigravity 主 Agent 负责产品/方案、难度定级、Orca 调度、升级/降级协调与最终汇总；**Antigravity 常规施工 Agent（`Gemini Helium High`，`--agent antigravity --model gemini-helium --effort high`，独立新会话）**负责范围明确且风险可控的常规施工（L1/L2 及 L4 独立常规子任务）；Codex 负责复杂施工（L3/L4 核心）与独立技术审查；独立 Antigravity / Codex 新会话分别承担产品审查与技术审查；按已有成果从对应起始阶段接入，不重复已完成阶段。
 - **Codex 工程侧内部调度**：继续沿用用户级 `$agent-router`（见 [docs/coordination.md#agent-router-现行规则](docs/coordination.md#agent-router-现行规则)）的模型分配、推理强度、A/B 风险评分与 Codex 内部多 Agent 施工规范；**本项目中原由 Astra 承担的全部职责（规划重评、B 模式与 L3/L4 独立技术审查、疑难复核等）现行统一替换为 `GPT-6.3-Astra Medium`（`gpt-6.3-astra` / `medium`）**。
-- **防递归与平台边界护栏**：通过 Orca 派发且提示词含 Task/Dispatch ID 的 Worker 会话（Hermes / Codex / Antigravity）严格锁定为被调度角色，禁止重入顶层跨平台路由或反向调度主 Agent；Hermes 遇高复杂度或技术阻塞须上报 Antigravity 裁决升级至 Codex，不得自行跨平台转派；用户直接在 Codex 或 Hermes 发起的非编排会话亦不自动反向调度 Antigravity；严禁以任何平台或内部子 Agent 冒充另一平台。
-- **资源合规与凭据安全**：公司 GLM Coding Plan 仅用于获公司授权的项目及任务，不得擅自修改 Hermes 供应商/计费方式或未经授权切换额外付费 API；严禁在仓库、日志或交接材料中保存任何 API Key 等敏感凭据。
+- **防递归与平台边界护栏**：通过 Orca 派发且提示词含 Task/Dispatch ID 的 Worker 会话（Antigravity 常规施工 `Gemini Helium High` / Codex 施工 / 独立审查）严格锁定为被调度角色，禁止重入顶层跨平台路由或反向调度主 Agent；`Gemini Helium High` 常规施工遇高复杂度或技术阻塞须上报 Antigravity 主 Agent 裁决升级至 Codex，不得自行跨平台转派；用户直接在 Codex 发起的非编排会话亦不自动反向调度 Antigravity；严禁以内部子 Agent 或同一会话冒充独立 Worker 或另一平台。
+- **资源合规与凭据安全**：模型与平台选型须以入口实际可见型号与创建记录为准，未经用户明确授权不得切换额外付费 API；严禁在仓库、日志或交接材料中保存任何 API Key 等敏感凭据。
 - **只读预检与停步门禁**：状态检查与恢复进度仍走 [只读预检](docs/coordination.md#项目状态预检)；用户仅要求方案设计时不自动施工。
 
 ## 独立验收结论与证据
