@@ -15,10 +15,12 @@ import {
 } from '../storage/files.ts';
 import { isUuid } from '../storage/record-validators.ts';
 import { readWorkAnalysisRun, validWorkAnalysis } from './analysis-runs.ts';
+import { assertWorkSourceAccess, isWorkSourceRestricted } from './source-access.ts';
 import {
   workStatuses,
   type WorkHistory,
   type WorkHistoryInput,
+  workItemAllRawIds,
   type WorkItem,
   type WorkItemSummary,
   type WorkScreenshot,
@@ -120,7 +122,7 @@ function validImageType(value: unknown): value is WorkScreenshot['type'] {
   return value === 'image/png' || value === 'image/jpeg';
 }
 
-function validStoredItem(value: unknown, id: string): value is WorkItem {
+export function validStoredItem(value: unknown, id: string): value is WorkItem {
   const product = isRecord(value) && value.kind === 'product_analysis';
   return (
     isRecord(value) &&
@@ -146,6 +148,10 @@ function validStoredItem(value: unknown, id: string): value is WorkItem {
     (value.occurredAt === undefined || validTimestamp(value.occurredAt)) &&
     Array.isArray(value.rawIds) &&
     value.rawIds.every(isUuid) &&
+    (value.guardRawIds === undefined ||
+      (Array.isArray(value.guardRawIds) &&
+        value.guardRawIds.every(isUuid) &&
+        new Set(value.guardRawIds).size === value.guardRawIds.length)) &&
     Array.isArray(value.history) &&
     value.history.every(
       (entry) =>
@@ -174,7 +180,7 @@ function validStoredItem(value: unknown, id: string): value is WorkItem {
 
 export class WorkItemStore {
   private readonly directory: string;
-  private readonly queue = new SerialQueue();
+  readonly queue = new SerialQueue();
 
   constructor(
     private readonly root: string,
@@ -198,7 +204,19 @@ export class WorkItemStore {
       this.root,
     );
     const today = shanghaiDate.format(now);
-    const items: WorkItemSummary[] = records.map(
+    const visible = [];
+    for (const record of records) {
+      if (record.value.guardRawIds?.length) {
+        try {
+          await assertWorkSourceAccess(this.raws, record.value.guardRawIds);
+        } catch (error) {
+          if (isWorkSourceRestricted(error)) continue;
+          throw error;
+        }
+      }
+      visible.push(record);
+    }
+    const items: WorkItemSummary[] = visible.map(
       ({ value: { id, kind = 'customer_issue', revision, title, status, followUpOn, updatedAt } }) => ({
         id,
         kind,
@@ -223,6 +241,20 @@ export class WorkItemStore {
   }
 
   async get(id: string): Promise<WorkItem> {
+    const item = await this.getStored(id);
+    if (item.guardRawIds?.length) await assertWorkSourceAccess(this.raws, item.guardRawIds);
+    return item;
+  }
+
+  /** Reject revocation before processing input without changing unrelated validation errors. */
+  async denyRestricted(id: string) {
+    await this.get(id).catch((error: unknown) => {
+      if (isWorkSourceRestricted(error)) throw error;
+    });
+  }
+
+  /** Internal lineage checks read the stored IDs and apply their own source policy. */
+  async getStored(id: string): Promise<WorkItem> {
     const item = isUuid(id)
       ? await readJsonRecord(this.root, this.file(id), (value): value is WorkItem => validStoredItem(value, id))
       : undefined;
@@ -237,14 +269,15 @@ export class WorkItemStore {
       this.root,
     );
     const items = records.map(
-      ({ value: { id, kind = 'customer_issue', title, status, followUpOn, updatedAt, rawIds } }) => ({
+      ({ value: { id, kind = 'customer_issue', title, status, followUpOn, updatedAt, rawIds, guardRawIds } }) => ({
         id,
         kind,
         title,
         status,
         followUpOn,
         updatedAt,
-        rawIds,
+        rawIds: workItemAllRawIds({ rawIds, guardRawIds }),
+        ...(guardRawIds?.length ? { guardRawIds } : {}),
       }),
     );
     return { items, issues, partial };
@@ -257,14 +290,16 @@ export class WorkItemStore {
       this.root,
     );
     const items = records.map(
-      ({ value: { id, kind = 'customer_issue', title, status, followUpOn, createdAt, rawIds, history } }) => ({
+      ({
+        value: { id, kind = 'customer_issue', title, status, followUpOn, createdAt, rawIds, guardRawIds, history },
+      }) => ({
         id,
         kind,
         title,
         status,
         followUpOn,
         createdAt,
-        rawIds,
+        rawIds: workItemAllRawIds({ rawIds, guardRawIds }),
         closedAt: history.flatMap((event) => (event.kind === 'closed' ? [event.at] : [])),
       }),
     );
@@ -279,7 +314,10 @@ export class WorkItemStore {
     return item;
   }
 
-  async create(value: unknown, verification?: { id: string; rawIds: string[] }): Promise<WorkItem> {
+  async create(
+    value: unknown,
+    verification?: { id: string; rawIds: string[]; guardRawIds?: string[] },
+  ): Promise<WorkItem> {
     if (!isRecord(value)) invalid('工作事项格式不正确。');
     const { kind = 'customer_issue' } = value;
     if (kind !== 'customer_issue' && kind !== 'product_analysis') invalid('请选择有效的事项类型。');
@@ -293,6 +331,7 @@ export class WorkItemStore {
       title,
       status: 'triage' as const,
       rawIds: verification?.rawIds ?? [],
+      ...(verification?.guardRawIds ? { guardRawIds: verification.guardRawIds } : {}),
       history: [],
       screenshots: [],
     };
@@ -309,12 +348,16 @@ export class WorkItemStore {
           if (!(error instanceof StorageError) || error.status !== 404) throw error;
         }
       }
+      if (item.guardRawIds?.length) await assertWorkSourceAccess(this.raws, item.guardRawIds);
       return this.save(item);
     });
   }
 
   private async currentRevision(id: string, baseRevision: unknown) {
-    if (!Number.isSafeInteger(baseRevision) || Number(baseRevision) < 1) invalid('请提供要更新的事项版本。');
+    if (!Number.isSafeInteger(baseRevision) || Number(baseRevision) < 1) {
+      await this.denyRestricted(id);
+      invalid('请提供要更新的事项版本。');
+    }
     const current = await this.get(id);
     if (current.revision !== baseRevision) {
       throw new StorageError('REVISION_CONFLICT', '这条事项已有更新。请重新读取后核对，再保存你的输入。', 409, {
@@ -337,7 +380,10 @@ export class WorkItemStore {
   }
 
   async update(id: string, value: unknown): Promise<WorkItem> {
-    if (!isRecord(value)) invalid('工作事项格式不正确。');
+    if (!isRecord(value)) {
+      await this.denyRestricted(id);
+      invalid('工作事项格式不正确。');
+    }
     return this.queue.run(async () => {
       const current = await this.currentRevision(id, value.baseRevision);
       const at = new Date().toISOString();
@@ -418,6 +464,7 @@ export class WorkItemStore {
         appended.push({ ...entry, at });
       }
       if (appended.length) next.history = [...current.history, ...appended];
+      if (next.guardRawIds?.length) await assertWorkSourceAccess(this.raws, next.guardRawIds);
       return this.save(next);
     });
   }
@@ -429,11 +476,14 @@ export class WorkItemStore {
     type: unknown,
     bytes: Buffer,
   ): Promise<WorkItem> {
-    if (bytes.length > MAX_WORK_SCREENSHOT_BYTES)
+    if (bytes.length > MAX_WORK_SCREENSHOT_BYTES) {
+      await this.denyRestricted(id);
       throw new StorageError('WORK_SCREENSHOT_TOO_LARGE', '截图不能超过 5 MiB。', 413);
+    }
     const png = bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
     const jpeg = bytes.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]));
     if (!validImageType(type) || bytes.length <= 8 || (type === 'image/png' ? !png : !jpeg)) {
+      await this.denyRestricted(id);
       throw new StorageError('INVALID_WORK_SCREENSHOT', '请选择有效的 PNG 或 JPEG 截图。', 400);
     }
     const note = optionalText(noteValue, 1000, '截图说明');
@@ -444,6 +494,7 @@ export class WorkItemStore {
       const file = this.imageFile(id, image);
       await writeFileAtomic(file, bytes);
       try {
+        if (current.guardRawIds?.length) await assertWorkSourceAccess(this.raws, current.guardRawIds);
         return await this.save({
           ...current,
           revision: current.revision + 1,
@@ -466,6 +517,7 @@ export class WorkItemStore {
         throw new StorageError('WORK_SCREENSHOT_NOT_FOUND', '截图文件不可用。', 404);
       throw error;
     });
+    if (item.guardRawIds?.length) await assertWorkSourceAccess(this.raws, item.guardRawIds);
     return { type: image.type, bytes };
   }
 }

@@ -789,6 +789,7 @@ function Workspace() {
                     key={navigationGeneration}
                     initialId={workItemTarget?.id ?? null}
                     initialFocusMaterials={workItemTarget?.focusMaterials}
+                    onOpenBlueprint={openBlueprint}
                     raws={raws}
                     onOpenRaw={(id) => {
                       if (!nav('raw', id)) return;

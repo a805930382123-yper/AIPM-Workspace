@@ -114,12 +114,17 @@ export type WorkItem = {
   followUpOn?: string;
   reportDraft?: string;
   rawIds: string[];
+  guardRawIds?: string[];
   history: WorkHistory[];
   screenshots: WorkScreenshot[];
 } & (
   | { kind?: 'customer_issue'; feedback: string; analysis?: never }
   | { kind: 'product_analysis'; analysis: WorkAnalysis; feedback?: never }
 );
+
+export function workItemAllRawIds(item: Pick<WorkItem, 'rawIds' | 'guardRawIds'>): string[] {
+  return [...new Set([...item.rawIds, ...(item.guardRawIds ?? [])])];
+}
 
 export type WorkItemSummary = Pick<WorkItem, 'id' | 'revision' | 'title' | 'status' | 'followUpOn' | 'updatedAt'> & {
   kind: WorkItemKind;

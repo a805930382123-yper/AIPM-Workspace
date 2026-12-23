@@ -5,6 +5,7 @@ import type { RawStore } from '../../raw/store.ts';
 import type { StorageScanIssue } from '../../storage/files.ts';
 import type { WorkAnalysisRuns } from '../../work-items/analysis-runs.ts';
 import type { WorkItemStore } from '../../work-items/store.ts';
+import { assertWorkSourceAccess, isWorkSourceRestricted } from '../../work-items/source-access.ts';
 import {
   REMINDER_DAY,
   reminderDate,
@@ -83,6 +84,14 @@ export async function scanWorkReminders(
   for (const item of scan.items) {
     signal.throwIfAborted();
     if (item.status === 'closed') continue;
+    if (item.guardRawIds?.length) {
+      try {
+        await assertWorkSourceAccess(raws, item.guardRawIds);
+      } catch (error) {
+        if (isWorkSourceRestricted(error)) continue;
+        throw error;
+      }
+    }
     const add = (kind: ReminderKind, conditionKey: string, summary: string, count?: number) => {
       candidates.push({
         itemId: item.id,

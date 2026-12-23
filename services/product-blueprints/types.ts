@@ -20,6 +20,7 @@ export type Pain = {
   severity: 'high' | 'medium' | 'low';
   evidence?: { rawId: string; quote?: string };
   evidenceRedacted?: boolean;
+  sourceRawIds?: string[];
 };
 export type Alternative = { id: string; personaId?: string; currentApproach: string; cost: string };
 export type Value = {
@@ -67,6 +68,7 @@ export type BlueprintVerificationDecision = {
 export type BlueprintVerification = {
   decision?: BlueprintVerificationDecision;
   sourceRestricted?: boolean;
+  sourceRawIds?: string[];
   source: BlueprintVerificationSource;
   workItemId: string;
   result?: { painId: string; workItemRevision: number; blueprintRevision: number };
@@ -157,6 +159,15 @@ export type Blueprint = {
   aiAdoptions?: BlueprintAiReceipt[];
   verifications?: BlueprintVerification[];
 };
+export function blueprintGuardRawIds(b: Pick<Blueprint, 'pains' | 'verifications'>): string[] {
+  return [
+    ...new Set([
+      ...b.pains.flatMap((pain) => pain.sourceRawIds ?? []),
+      ...(b.verifications ?? []).flatMap((entry) => entry.sourceRawIds ?? []),
+    ]),
+  ];
+}
+
 export type BlueprintCheck = {
   code: 'C1' | 'C2' | 'C3' | 'C4' | 'C5' | 'C6' | 'C7';
   collection: string;

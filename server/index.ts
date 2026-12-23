@@ -44,6 +44,8 @@ import { LLMService } from '../services/llm/service.ts';
 import { ExtractionJobStore, ExtractionRunner } from '../services/llm/jobs.ts';
 import { loadExtractionRules } from '../services/llm/rules.ts';
 import { registerWorkspaceSearchRoutes, workspaceReadBoundary, workspaceReadError } from './workspace-search-api.ts';
+import { WorkInsightStore } from '../services/work-items/insights-store.ts';
+import { registerWorkInsightBoundary, registerWorkInsightRoutes } from './work-insights-api.ts';
 import { workspaceVisibility } from '../services/workspace/visibility.ts';
 import { registerHomeRoutes } from './home-api.ts';
 import { registerB04Routes } from './llm-api.ts';
@@ -337,6 +339,8 @@ const searchStores = {
   prompts,
 };
 const visibility = workspaceVisibility(searchStores);
+const workInsights = new WorkInsightStore(root, store, workItems, productBlueprints, visibility);
+await workInsights.initialize();
 const weeklyPlans = new WeeklyPlanStore(root, productBlueprints, workItems, metadata, visibility);
 const blueprintAiRuns = new BlueprintAiRuns(root, (id) => productBlueprints.getForAi(id), store, providerFactory);
 const blueprintStudio = new BlueprintStudioRuns(
@@ -349,7 +353,12 @@ const blueprintStudio = new BlueprintStudioRuns(
 );
 const blueprintAiAdoption = new BlueprintAiAdoption(productBlueprints, weeklyPlans, blueprintAiRuns);
 const workAnalysis = new WorkAnalysisRuns(root, (id) => workItems.get(id), store, providerFactory);
-const reminders = new RemindersStore(root, createDesktopNotifier());
+const reminders = new RemindersStore(root, createDesktopNotifier(), undefined, undefined, (id) =>
+  workItems.get(id).then(
+    () => true,
+    () => false,
+  ),
+);
 const weeklyReviews = new WeeklyReviewStore(root);
 const weeklyTask = createWeeklyReview(weeklyReviews, {
   root,
@@ -396,6 +405,7 @@ await pipeline.initialize();
 await knowledgeInspections.initialize();
 await automation.initialize();
 registerAutomationRoutes(app, automation, pipeline, wikiHealth, reminders, { store: weeklyReviews, task: weeklyTask });
+registerWorkInsightBoundary(app, (req) => canWriteWeek(req));
 app.use(express.json({ limit: '3mb', strict: true }));
 // Resolve a provider only for routes that actually start AI work. A broken optional config file
 // must not prevent the manual workspace or unrelated read APIs from starting/responding.
@@ -818,6 +828,7 @@ registerHomeRoutes(app, {
 });
 registerWorkItemRoutes(app, workItems, workAnalysis);
 const canWriteWeek = registerWeeklyPlanRoutes(app, weeklyPlans);
+registerWorkInsightRoutes(app, workInsights);
 registerProductBlueprintRoutes(
   app,
   productBlueprints,

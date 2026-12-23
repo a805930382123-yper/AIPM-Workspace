@@ -37,6 +37,10 @@ export function registerWorkItemRoutes(app: Express, store: WorkItemStore, analy
   });
   app.post(
     '/api/work-items/:id/screenshots',
+    async (req, _res, next) => {
+      await store.denyRestricted(req.params.id);
+      next();
+    },
     (req, res, next) => {
       upload(req, res, (error) => {
         if (error instanceof multer.MulterError && error.code === 'LIMIT_FILE_SIZE') {

@@ -166,6 +166,7 @@ test('all app/api submodules stay under 40 KiB and 800 lines with type-only serv
     'app/api/raw.ts',
     'app/api/automation.ts',
     'app/api/work-items.ts',
+    'app/api/work-insights.ts',
     'app/api/llm.ts',
     'app/api/prompt.ts',
     'app/api/metric-compare.ts',

@@ -9,9 +9,10 @@ import { isUuid } from '../storage/record-validators.ts';
 import { assertWikiSourcesAllowed } from '../wiki/source-lineage.ts';
 import type { WikiStore } from '../wiki/store.ts';
 import type { WorkItemStore } from '../work-items/store.ts';
+import { workItemAllRawIds } from '../work-items/types.ts';
 import { isRecord } from './ai-input.ts';
 import { validProposal } from './studio-output.ts';
-import type { Blueprint, BlueprintProposal } from './types.ts';
+import { blueprintGuardRawIds, type Blueprint, type BlueprintProposal } from './types.ts';
 
 export type StudioItem = BlueprintProposal & { status: 'ready' | 'evidence_pending' | 'discarded'; reason?: string };
 export type StudioEvent =
@@ -148,7 +149,7 @@ export class BlueprintStudioRuns {
           throw new StorageError('KNOWLEDGE_SOURCE_MISSING', '关联工作事项已不存在。', 409);
         throw error;
       });
-      for (const rid of w.rawIds) {
+      for (const rid of workItemAllRawIds(w)) {
         if (capture && !s.rawIds.includes(rid)) s.rawIds.push(rid);
         assertRawNotMeeting(await rawStore.get(rid));
       }
@@ -359,6 +360,7 @@ export class BlueprintStudioRuns {
         ...new Set([
           ...selected.rawIds,
           ...b.links.rawIds,
+          ...blueprintGuardRawIds(b),
           ...b.pains.flatMap((p) => (p.evidence ? [p.evidence.rawId] : [])),
         ]),
       ],

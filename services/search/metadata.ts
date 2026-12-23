@@ -6,6 +6,9 @@ import type { WikiSearchIndexer } from './indexer.ts';
 
 type Table = 'raw_meta' | 'meeting_meta' | 'blueprint_meta' | 'weekly_plan_meta' | 'prompt_meta';
 
+const listKey = (table: Table, strict = false) =>
+  table + (table === 'blueprint_meta' ? ':v4' : '') + (strict ? ':strict' : '');
+
 export async function metadataStamp(file: string) {
   const { dev, ino, mtimeNs, ctimeNs, size } = await lstat(file, { bigint: true });
   return [dev, ino, size, mtimeNs, ctimeNs].join(':');
@@ -22,8 +25,8 @@ export class WorkspaceMetadata {
     this.connection = undefined;
   }
   invalidate(table: Table) {
-    this.lists.invalidate(table);
-    this.lists.invalidate(table + ':strict');
+    this.lists.invalidate(listKey(table));
+    this.lists.invalidate(listKey(table, true));
   }
   async list<T>(table: Table, dirs: string[], load: () => Promise<T>, strict = false): Promise<T> {
     const index = this.index();
@@ -43,7 +46,7 @@ export class WorkspaceMetadata {
       this.connection = db;
       this.dataVersion = version;
     }
-    return this.lists.read(strict ? table + ':strict' : table, dirs, async () => {
+    return this.lists.read(listKey(table, strict), dirs, async () => {
       let rows;
       try {
         rows = db
@@ -96,9 +99,10 @@ export class WorkspaceMetadata {
     private readonly index: () => WikiSearchIndexer | undefined,
   ) {}
 
-  async project<T>(table: Table, file: string, stamp: string, read: () => Promise<T>): Promise<T> {
+  async project<T>(table: Table, file: string, fileStamp: string, read: () => Promise<T>): Promise<T> {
     const index = this.index();
     if (index?.availability !== 'ready') return read();
+    const stamp = table === 'blueprint_meta' ? fileStamp + ':v4' : fileStamp;
     const key = path.relative(this.root, file);
     let db: Database.Database;
     try {
