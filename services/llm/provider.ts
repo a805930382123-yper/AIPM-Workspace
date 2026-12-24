@@ -43,6 +43,7 @@ export type LlmCompletionRequest = {
   purpose?: 'knowledge' | 'prompt' | 'diagnostic';
   tier?: 'heavy' | 'light';
   singleAttempt?: boolean;
+  authorizeDispatch?: (send: () => Promise<Response>) => Promise<Response>;
   structuredOutput?: StructuredOutput;
   image?: Buffer;
   media?: { format: 'json_schema' | 'json_object'; omitTemperature?: boolean; completionTokenField?: boolean };
@@ -420,41 +421,43 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     request.signal?.addEventListener('abort', cancel, { once: true });
     let upstreamStatus: number | undefined;
     try {
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${this.config.apiKey}` },
-        body: JSON.stringify({
-          model,
-          stream: !!request.onText,
-          ...(media
-            ? {
-                ...(media.omitTemperature || officialReasoning ? {} : { temperature: 0.1 }),
-                ...(media.completionTokenField || officialReasoning
-                  ? { max_completion_tokens: 1536 }
-                  : { max_tokens: 1536 }),
-              }
-            : defaultTemperature
-              ? {}
-              : { temperature: 0 }),
-          messages: [
-            { role: 'system', content: request.system },
-            { role: 'user', content: userContent },
-          ],
-          ...(constrainedFlash && !request.onText
-            ? { reasoning_effort: 'low', response_format: { type: 'json_object' } }
-            : {}),
-          ...(structured
-            ? { response_format: { type: 'json_schema', json_schema: { ...structured, strict: true } } }
-            : {}),
-          ...(mediaSchema
-            ? { response_format: { type: 'json_schema', json_schema: { ...mediaSchema, strict: true } } }
-            : media
-              ? { response_format: { type: 'json_object' } }
+      const send = () =>
+        fetch(url, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${this.config.apiKey}` },
+          body: JSON.stringify({
+            model,
+            stream: !!request.onText,
+            ...(media
+              ? {
+                  ...(media.omitTemperature || officialReasoning ? {} : { temperature: 0.1 }),
+                  ...(media.completionTokenField || officialReasoning
+                    ? { max_completion_tokens: 1536 }
+                    : { max_tokens: 1536 }),
+                }
+              : defaultTemperature
+                ? {}
+                : { temperature: 0 }),
+            messages: [
+              { role: 'system', content: request.system },
+              { role: 'user', content: userContent },
+            ],
+            ...(constrainedFlash && !request.onText
+              ? { reasoning_effort: 'low', response_format: { type: 'json_object' } }
               : {}),
-        }),
-        redirect: 'manual',
-        signal: controller.signal,
-      });
+            ...(structured
+              ? { response_format: { type: 'json_schema', json_schema: { ...structured, strict: true } } }
+              : {}),
+            ...(mediaSchema
+              ? { response_format: { type: 'json_schema', json_schema: { ...mediaSchema, strict: true } } }
+              : media
+                ? { response_format: { type: 'json_object' } }
+                : {}),
+          }),
+          redirect: 'manual',
+          signal: controller.signal,
+        });
+      const response = await (request.authorizeDispatch ? request.authorizeDispatch(send) : send());
       if (!response.ok) {
         upstreamStatus = response.status;
         throw await this.httpError(response, request.maxOutputBytes, !!media);

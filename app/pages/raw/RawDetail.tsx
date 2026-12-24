@@ -20,6 +20,7 @@ export function RawDetail({
   onOpenDraft,
   onStorageReconciled,
   onBodySaved,
+  onOpenAsk,
 }: RawDetailProps) {
   const {
     modelDisabled,
@@ -49,10 +50,17 @@ export function RawDetail({
     savingState,
     savingError,
     meetingOnly,
+    indexStatus,
+    indexError,
+    indexLoading,
+    indexRebuilding,
+    handleRebuildIndex,
+    refreshIndexStatus,
     acquiredRevision,
     editedPdf,
     pdf,
     scannedPdf,
+    citationPageNumber,
     activeJob,
     storageBlocked,
     retryStorage,
@@ -117,6 +125,64 @@ export function RawDetail({
         </div>
       </div>
       {savedBodyNotice && <p role="status">{savedBodyNotice}</p>}
+      <section className="raw-index-status" aria-label="本地检索索引状态">
+        {meetingOnly ? (
+          <div className="raw-index-status-main">
+            <span className="raw-index-badge meeting">本机专用</span>
+            <span className="raw-index-note">本机专用 · 不进入问答检索索引</span>
+          </div>
+        ) : indexLoading ? (
+          <p className="raw-index-note" role="status">
+            正在读取本地检索索引状态…
+          </p>
+        ) : indexError ? (
+          <div className="raw-index-status-main" role="alert">
+            <span className="raw-index-badge failed">只读提示</span>
+            <span className="raw-index-note">{indexError}</span>
+          </div>
+        ) : indexStatus?.ftsStatus === 'pending' ? (
+          <div className="raw-index-status-main" role="status">
+            <span className="raw-index-badge pending">索引中</span>
+            <span className="raw-index-note">正在建立本地检索索引，完成后可直接提问。</span>
+            <button type="button" className="text-button" onClick={refreshIndexStatus}>
+              刷新状态
+            </button>
+          </div>
+        ) : indexStatus?.ftsStatus === 'ready' ? (
+          <div className="raw-index-status-main" role="status">
+            <span className="raw-index-badge ready">已可检索问答</span>
+            <span className="raw-index-note">已建立 {indexStatus.chunkCount} 个检索分块，无需先整理 Wiki。</span>
+            {onOpenAsk && (
+              <button type="button" className="secondary-button" onClick={onOpenAsk}>
+                向知识库提问
+              </button>
+            )}
+          </div>
+        ) : indexStatus?.ftsStatus === 'empty_body' ? (
+          <div className="raw-index-status-main" role="status">
+            <span className="raw-index-badge empty">无可用正文（仅链接/扫描件）</span>
+            <span className="raw-index-note">
+              {indexStatus.unlocatedPages.length > 0
+                ? `有 ${indexStatus.unlocatedPages.length} 页未定位到文字层（第 ${indexStatus.unlocatedPages.join('、')} 页）。`
+                : ''}
+              当前资料无法直接作为正文依据回答。
+            </span>
+          </div>
+        ) : indexStatus?.ftsStatus === 'failed' ? (
+          <div className="raw-index-status-main" role="alert">
+            <span className="raw-index-badge failed">索引失败</span>
+            <span className="raw-index-note">{indexStatus.error?.message || '原文索引失败，请重试。'}</span>
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={indexRebuilding}
+              onClick={() => void handleRebuildIndex()}
+            >
+              {indexRebuilding ? '正在重试…' : '重试索引'}
+            </button>
+          </div>
+        ) : null}
+      </section>
       {!!item.bodyRevision && (
         <p className="extract-note">
           {(item.bodyRevision ?? 0) === acquiredRevision && item.newsMaterial ? '已补采来源正文。' : '原文已人工修改。'}
@@ -532,11 +598,23 @@ export function RawDetail({
         )}
       </div>
       {citation && (
-        <p className={citationMatches ? 'extract-note' : 'form-error'}>
-          {citationMatches
-            ? `本次引用原句：[${citation.start}, ${citation.end})`
-            : '引用位置或原文版本已变化，未标记旧位置。'}
-        </p>
+        <div className="raw-citation-notice">
+          <p className={citationMatches ? 'extract-note' : 'form-error'}>
+            {citationMatches
+              ? `本次引用原句：[${citation.start}, ${citation.end})${citationPageNumber !== undefined ? ` · 第 ${citationPageNumber} 页` : ''}`
+              : '引用位置或原文版本已变化，未标记旧位置。'}
+          </p>
+          {citationMatches && citationPageNumber !== undefined && (
+            <a
+              href={pdfOriginalPageUrl(item.id, citationPageNumber)}
+              target="_blank"
+              rel="noreferrer"
+              className="text-button"
+            >
+              打开 PDF 原件第 {citationPageNumber} 页
+            </a>
+          )}
+        </div>
       )}
       {scannedPdf ? (
         <p className="extract-note">未提取到文字层。请在上方查看原 PDF 页图。</p>

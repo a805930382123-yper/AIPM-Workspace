@@ -4,6 +4,7 @@ import { useLlmDisabled } from '../../hooks/llmAvailability';
 import type { ExtractionJob, Raw, RawTranslation, RawProcessingState, Wiki } from '../../api';
 import {
   api,
+  ApiError,
   changeRawTranslation,
   jobStageLabels,
   rawStatusLabels,
@@ -12,6 +13,7 @@ import {
   draftView,
   reconcileExtractionStorage,
 } from '../../api';
+import { rawIndexStatus, rebuildRawIndex, type RawIndexStatus } from '../../api/wiki';
 import { isPdfRaw, isScannedPdf } from './rawPdf';
 export type RawDetailProps = {
   initialOriginal?: boolean;
@@ -29,6 +31,7 @@ export type RawDetailProps = {
   onDelete: () => void;
   onOpenDraft: (draftId: string) => void;
   onBodySaved: (raw: Raw) => void;
+  onOpenAsk?: () => void;
 };
 export function useRawDetail({
   initialOriginal = false,
@@ -215,10 +218,94 @@ export function useRawDetail({
     };
   }, [storedJobId]);
   const meetingOnly = item.origin !== undefined;
+  const [indexStatus, setIndexStatus] = useState<RawIndexStatus | null>(null);
+  const [indexError, setIndexError] = useState('');
+  const [indexLoading, setIndexLoading] = useState(false);
+  const [indexRebuilding, setIndexRebuilding] = useState(false);
+  const [indexReload, setIndexReload] = useState(0);
+  const indexRebuildGeneration = useRef(0);
+  useEffect(() => {
+    indexRebuildGeneration.current += 1;
+    setIndexRebuilding(false);
+    if (meetingOnly) {
+      setIndexStatus(null);
+      setIndexError('');
+      setIndexLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setIndexStatus(null);
+    setIndexError('');
+    setIndexLoading(true);
+    void rawIndexStatus(item.id, controller.signal)
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        setIndexStatus(result);
+        setIndexError('');
+      })
+      .catch((problem: unknown) => {
+        if (controller.signal.aborted) return;
+        setIndexStatus(null);
+        if (problem instanceof ApiError && [403, 404, 409].includes(problem.status)) {
+          setIndexError(
+            problem.status === 403
+              ? '当前来源受限，无法读取检索索引状态。'
+              : problem.status === 404
+                ? '未找到这条资料的检索索引状态。'
+                : '资料状态已变化，请刷新后再查看索引状态。',
+          );
+        } else {
+          setIndexError(problem instanceof Error ? problem.message : '无法读取本地检索索引状态。');
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setIndexLoading(false);
+      });
+    return () => {
+      indexRebuildGeneration.current += 1;
+      controller.abort();
+    };
+  }, [meetingOnly, item.id, item.bodySha256, item.bodyRevision, indexReload]);
+  const handleRebuildIndex = async () => {
+    if (meetingOnly || indexRebuilding) return;
+    const generation = ++indexRebuildGeneration.current;
+    const targetId = item.id;
+    setIndexRebuilding(true);
+    setIndexError('');
+    try {
+      const rebuilt = await rebuildRawIndex(targetId);
+      if (generation !== indexRebuildGeneration.current) return;
+      setIndexStatus(rebuilt);
+    } catch (problem: unknown) {
+      if (generation !== indexRebuildGeneration.current) return;
+      setIndexError(
+        problem instanceof ApiError && [403, 404, 409].includes(problem.status)
+          ? problem.status === 403
+            ? '当前来源受限，无法重建索引。'
+            : problem.status === 404
+              ? '未找到这条资料，无法重建索引。'
+              : '资料状态已变化，请刷新后重试。'
+          : problem instanceof Error
+            ? problem.message
+            : '重试索引失败，请稍后再试。',
+      );
+    } finally {
+      if (generation === indexRebuildGeneration.current) setIndexRebuilding(false);
+    }
+  };
+  const refreshIndexStatus = () => setIndexReload((value) => value + 1);
   const acquiredRevision = item.newsMaterial?.revision ?? 0;
   const editedPdf = isPdfRaw(item) && (item.bodyRevision ?? 0) !== acquiredRevision;
   const pdf = !meetingOnly && isPdfRaw(item) && !editedPdf;
   const scannedPdf = isScannedPdf(item);
+  const citationPageNumber =
+    !editedPdf &&
+    pdf &&
+    citation?.pageNumber !== undefined &&
+    Number.isSafeInteger(citation.pageNumber) &&
+    citation.pageNumber > 0
+      ? citation.pageNumber
+      : undefined;
   const activeJob =
     job && job.rawId === item.id && (!storedJobId || job.jobId === storedJobId)
       ? job
@@ -305,10 +392,17 @@ export function useRawDetail({
     savingState,
     savingError,
     meetingOnly,
+    indexStatus,
+    indexError,
+    indexLoading,
+    indexRebuilding,
+    handleRebuildIndex,
+    refreshIndexStatus,
     acquiredRevision,
     editedPdf,
     pdf,
     scannedPdf,
+    citationPageNumber,
     activeJob,
     storageBlocked,
     retryStorage,

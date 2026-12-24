@@ -28,6 +28,7 @@ export function RawPage({
   selectionGeneration = 0,
   onOpenDraft,
   onOpenWorkflow,
+  onOpenAsk,
   onRefresh,
 }: RawPageProps) {
   const {
@@ -248,6 +249,7 @@ export function RawPage({
               onReimport={() => setReimport(selected)}
               onDelete={() => setDeletingItem(selected)}
               onOpenDraft={onOpenDraft}
+              onOpenAsk={onOpenAsk}
               onBodySaved={
                 onBodySaved ??
                 (() => {

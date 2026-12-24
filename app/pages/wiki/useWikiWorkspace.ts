@@ -207,6 +207,15 @@ export function useWikiWorkspace({
     return () => window.removeEventListener('wiki:generate', openGenerator);
   }, []);
 
+  useEffect(() => {
+    const openAsk = () => {
+      setActiveSubView('ask');
+      setHasOpenedAsk(true);
+    };
+    window.addEventListener('wiki:ask', openAsk);
+    return () => window.removeEventListener('wiki:ask', openAsk);
+  }, []);
+
   const runLint = useCallback(async () => {
     setLintBusy(true);
     setLintError('');

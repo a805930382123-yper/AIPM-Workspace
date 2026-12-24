@@ -33,6 +33,7 @@ export type RawPageProps = {
   selectionGeneration?: number;
   onOpenDraft: (draftId: string) => void;
   onOpenWorkflow?: (id: string) => void;
+  onOpenAsk?: () => void;
   onRefresh: () => Promise<void>;
 };
 export function useRawSelection({

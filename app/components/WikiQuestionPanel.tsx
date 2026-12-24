@@ -1,6 +1,6 @@
 import { BlurSwap, isMotionDisabled, SmoothCollapse } from '../motion';
 import { inspectSource } from './InspectorDrawer';
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   answerCitation,
   askKnowledge,
@@ -24,7 +24,14 @@ import {
   wikiQuestionTrackedKey,
 } from '../api/wiki';
 import { useLlmDisabled } from '../hooks/llmAvailability';
-export type RawCitationTarget = { rawId: string; start: number; end: number; quote: string; bodySha256: string };
+export type RawCitationTarget = {
+  rawId: string;
+  start: number;
+  end: number;
+  quote: string;
+  bodySha256: string;
+  pageNumber?: number;
+};
 const stages = {
   retrieving: '正在检索并读取知识页',
   answering: '正在依据已读资料生成回答',
@@ -41,6 +48,11 @@ const proseLabels: Partial<Record<KnowledgeAnswer['sections'][number]['kind'], s
 };
 const interruptedStreamMessage = '回答流中断，可返回问答页查看已保存的进度。';
 const sourceUnavailable = (error: unknown) => error instanceof ApiError && [403, 409].includes(error.status);
+const citationUnavailable = (error: unknown) =>
+  sourceUnavailable(error) || (error instanceof ApiError && error.status === 404);
+const supportingRawCount = (value: KnowledgeAnswer) => new Set(value.supportingRawIds ?? value.independentRawIds).size;
+const authorizedRawCount = (value: KnowledgeAnswer) =>
+  new Set(value.authorizedRawIds ?? value.rawSnapshots.map((snapshot) => snapshot.id)).size;
 const answering = (answer: KnowledgeAnswer | null) => answer?.status === 'running' || answer?.stage === 'saving_draft';
 const usable = (answer: KnowledgeAnswer | null) =>
   answer && (answer.status === 'completed' || answer.status === 'partial') && answer.sections.length ? answer : null;
@@ -86,6 +98,8 @@ export function WikiQuestionPanel({
   const prose = useRef<HTMLDivElement>(null);
   const pollGeneration = useRef(0);
   const generation = useRef(0);
+  const citationGeneration = useRef(0);
+  const citationConnection = useRef<AbortController | null>(null);
   const typed = useRef(false);
   const denied = useRef(new Set<string>());
   const localOperation = useRef('');
@@ -96,6 +110,12 @@ export function WikiQuestionPanel({
     !answering(attempt) && attempt?.status !== 'failed' && attempt?.sections.length ? attempt : null;
   const answer = selectedHistoryId ? (historyAnswer ?? (historyError ? fallback : null)) : (currentAnswer ?? fallback);
   const readOnly = Boolean(selectedHistoryId || answer?.id !== attempt?.id);
+  const cancelCitation = useCallback(() => {
+    citationGeneration.current++;
+    citationConnection.current?.abort();
+    citationConnection.current = null;
+  }, []);
+  useLayoutEffect(() => cancelCitation, [active, answer?.id, cancelCitation]);
   const remember = (id: string) => {
     if (/^[a-f0-9-]{36}$/i.test(id)) window.sessionStorage.setItem(wikiQuestionTrackedKey, id);
     else window.sessionStorage.removeItem(wikiQuestionTrackedKey);
@@ -269,10 +289,12 @@ export function WikiQuestionPanel({
     return () => controller.abort();
   }, [active, selectedHistoryId, reviewChange]);
   const showHistory = (id: string) => {
+    cancelCitation();
     setHistoryAnswer(null);
     setHistoryError('');
     setExpandedCitation('');
     setPreview(null);
+    setError('');
     selectHistory(id);
   };
   const ask = async (retry = false) => {
@@ -401,12 +423,20 @@ export function WikiQuestionPanel({
       }
     }
   };
-  const openCitation = async (id: string, trigger: HTMLElement) => {
-    if (!answer) return;
+  const openCitation = async (id: string, trigger?: HTMLElement) => {
+    if (!answer || !active) return;
+    cancelCitation();
+    const turn = citationGeneration.current;
+    const controller = new AbortController();
+    citationConnection.current = controller;
+    const live = () => turn === citationGeneration.current && !controller.signal.aborted;
     setError('');
     try {
-      const ref = await answerCitation(answer.id, id);
-      if (inspectSource({ kind: ref.kind, id: ref.recordId, quote: ref.quote, start: ref.start }, trigger)) return;
+      const ref = await answerCitation(answer.id, id, controller.signal);
+      if (!live()) return;
+      if (!trigger && ref.kind !== 'raw') return;
+      if (trigger && inspectSource({ kind: ref.kind, id: ref.recordId, quote: ref.quote, start: ref.start }, trigger))
+        return;
       if (ref.kind === 'wiki')
         onOpenWiki(
           ref.recordId,
@@ -419,13 +449,17 @@ export function WikiQuestionPanel({
           end: ref.end,
           quote: ref.quote,
           bodySha256: ref.bodySha256,
+          ...(ref.pageNumber !== undefined ? { pageNumber: ref.pageNumber } : {}),
         });
     } catch (e) {
-      if (sourceUnavailable(e)) {
+      if (!live()) return;
+      if (citationUnavailable(e)) {
         hideRestricted(answer.id);
         refreshList((value) => value + 1);
       }
       setError(e instanceof Error ? e.message : '引用当前不可访问，请重新核验。');
+    } finally {
+      if (live()) citationConnection.current = null;
     }
   };
   const refreshCitationReview = async (id: string, citationId: string) => {
@@ -504,7 +538,7 @@ export function WikiQuestionPanel({
       <div className="panel-heading">
         <div>
           <h2>向知识库提问</h2>
-          <p>先读已有知识与必要原文。回答可选择整理成草稿，正式写入仍需审核。</p>
+          <p>可直接基于已导入的 Raw 原文与 Wiki 知识页提问。回答可选择整理成草稿，正式写入仍需审核。</p>
         </div>
       </div>
       <div className="wiki-question-body">
@@ -530,7 +564,7 @@ export function WikiQuestionPanel({
                 if (!e.repeat && !submitDisabled) e.currentTarget.form?.requestSubmit();
               }
             }}
-            placeholder="例如：有效门店和签约门店的统计口径有什么区别？"
+            placeholder="例如：已导入资料中的核心口径、金额或关键结论是什么？"
           />
           <div className="wiki-question-prompt-action">
             <button
@@ -546,8 +580,11 @@ export function WikiQuestionPanel({
         </form>
         {modelDisabled && (
           <p className="field-help" role="status">
-            {modelDisabled}
+            原文已建立本地检索索引，可进行关键词查找；配置问答模型后可生成综合回答。{modelDisabled}
           </p>
+        )}
+        {!inFlight && !answer && !error && !progressError && summaries.length === 0 && (
+          <p className="field-help">尚未有问答记录。无需先有 Wiki，已导入并完成本地索引的 Raw 原文即可直接提问。</p>
         )}
         {summaries.length > 0 && (
           <details>
@@ -591,7 +628,7 @@ export function WikiQuestionPanel({
               {!inFlight && trace && <span className="answer-status-badge">模型调用 {trace.attempts} 次</span>}
               {completed && trace && (
                 <span className="answer-status-badge">
-                  底层 Raw {trace.independentRawIds.length} 份 · 人工知识页 {trace.manualWikiIds.length} 个
+                  底层 Raw {supportingRawCount(trace)} 份 · 人工知识页 {trace.manualWikiIds.length} 个
                   <span
                     className="answer-status-help"
                     tabIndex={0}
@@ -614,7 +651,8 @@ export function WikiQuestionPanel({
               >
                 本次实际读取与依据范围{' '}
                 <span>
-                  （候选 {trace.candidateWikiIds.length} 页 · 实读 {trace.readWiki.length} 页）
+                  （候选 Wiki {trace.candidateWikiIds.length} 页 · 实读 Wiki {trace.readWiki.length} 页 · 实读 Raw{' '}
+                  {trace.readRaw.length} 段）
                 </span>{' '}
                 <span aria-hidden="true">{traceOpen ? '▴' : '▾'}</span>
               </button>
@@ -626,6 +664,10 @@ export function WikiQuestionPanel({
             <div id="answer-reading-trace" className="answer-reading-trace">
               <p>
                 实引 Wiki {trace.usedWikiIds.length} 页 · 实引 Raw {trace.usedRawIds.length} 份
+              </p>
+              <p>
+                实际支持底层 Raw {supportingRawCount(trace)} 份 · 本次鉴权读取根 Raw {authorizedRawCount(trace)} 份 ·
+                人工知识页 {trace.manualWikiIds.length} 个
               </p>
               {trace.readWiki.length > 0 && (
                 <div>
@@ -643,11 +685,22 @@ export function WikiQuestionPanel({
                 <div>
                   <h4>已读 Raw 原文</h4>
                   <ul>
-                    {trace.readRaw.map((r) => (
-                      <li key={r.rawId}>
-                        {r.title} · 原文片段[{r.start}, {r.end})，{r.quote.length}字符；必要性：{r.reason}
-                      </li>
-                    ))}
+                    {trace.readRaw.map((r, index) => {
+                      const firstImage = r.images?.[0];
+                      const key = firstImage
+                        ? `${r.rawId}-img-${firstImage.mediaId}-${firstImage.start}-${firstImage.end}-${index}`
+                        : `${r.rawId}-${r.start}-${r.end}-${r.pageNumber ?? 'body'}-${index}`;
+                      return (
+                        <li key={key}>
+                          {r.title}
+                          {r.pageNumber !== undefined ? ` · 第 ${r.pageNumber} 页` : ''}
+                          {firstImage
+                            ? ` · 来源图片 ${firstImage.imageIndex} [${firstImage.start}, ${firstImage.end})，${firstImage.quote.length}字符`
+                            : ` · 原文片段[${r.start}, ${r.end})，${r.quote.length}字符`}
+                          ；必要性：{r.reason}
+                        </li>
+                      );
+                    })}
                   </ul>
                 </div>
               )}
@@ -801,7 +854,13 @@ export function WikiQuestionPanel({
                       <div className="answer-citation-heading">
                         <span className="answer-citation-number">[{index + 1}]</span>
                         <span className={'answer-source-tag answer-source-' + c.kind}>
-                          {c.media ? `来源图片 ${c.media.imageIndex}` : c.kind === 'raw' ? 'Raw 原文' : 'Wiki 知识页'}
+                          {c.media
+                            ? `来源图片 ${c.media.imageIndex}`
+                            : c.kind === 'raw'
+                              ? c.pageNumber !== undefined
+                                ? `PDF · 第 ${c.pageNumber} 页`
+                                : 'Raw 原文'
+                              : 'Wiki 知识页'}
                         </span>
                         {c.freshness && <WikiFreshnessBadge freshness={c.freshness} />}
                         {c.media ? (
@@ -815,32 +874,46 @@ export function WikiQuestionPanel({
                           </a>
                         ) : (
                           <button
+                            type="button"
                             className="text-button"
                             onClick={(event) => void openCitation(c.id, event.currentTarget)}
                           >
                             {c.title}
-                            {c.revision ? ' · v' + c.revision : ` · 原文[${c.start}, ${c.end})`}
+                            {c.revision
+                              ? ' · v' + c.revision
+                              : c.pageNumber !== undefined
+                                ? ` · 第 ${c.pageNumber} 页 · 原文[${c.start}, ${c.end})`
+                                : ` · 原文[${c.start}, ${c.end})`}
                           </button>
                         )}
                       </div>
+                      {(c.quote || (c.kind === 'raw' && !c.media)) && (
+                        <div className="answer-citation-actions">
+                          {c.quote && (
+                            <button
+                              type="button"
+                              className="text-button"
+                              aria-expanded={expandedCitation === answer.id + '/' + c.id}
+                              onClick={() =>
+                                setExpandedCitation(
+                                  expandedCitation === answer.id + '/' + c.id ? '' : answer.id + '/' + c.id,
+                                )
+                              }
+                            >
+                              逐字引文
+                            </button>
+                          )}
+                          {c.kind === 'raw' && !c.media && (
+                            <button type="button" className="text-button" onClick={() => void openCitation(c.id)}>
+                              打开原文
+                            </button>
+                          )}
+                        </div>
+                      )}
                       {c.quote && (
-                        <>
-                          <button
-                            type="button"
-                            className="text-button"
-                            aria-expanded={expandedCitation === answer.id + '/' + c.id}
-                            onClick={() =>
-                              setExpandedCitation(
-                                expandedCitation === answer.id + '/' + c.id ? '' : answer.id + '/' + c.id,
-                              )
-                            }
-                          >
-                            逐字引文
-                          </button>
-                          <SmoothCollapse open={expandedCitation === answer.id + '/' + c.id}>
-                            <blockquote>{c.quote}</blockquote>
-                          </SmoothCollapse>
-                        </>
+                        <SmoothCollapse open={expandedCitation === answer.id + '/' + c.id}>
+                          <blockquote>{c.quote}</blockquote>
+                        </SmoothCollapse>
                       )}
                       {c.kind === 'wiki' &&
                         c.freshness &&

@@ -36,6 +36,7 @@ export function registerKnowledgeRoutes(
     wiki: deps.wiki,
     drafts: deps.drafts,
     provider: deps.provider,
+    authorizeQuery: deps.assertSafeEmbeddingQuery,
   });
   const inspections =
     deps.inspections ??
@@ -70,10 +71,12 @@ export function registerKnowledgeRoutes(
     });
   };
   const displayAnswer = async (answer: KnowledgeAnswer) => {
+    await answers.read(answer.id);
     if (!wikiFreshnessEnabled()) return answer;
     const eligible = await answers.reviewableWikiCitations(answer);
     const annotated = await displayCitations(answer.citations.filter(({ id }) => eligible.has(id)));
     const byId = new Map(annotated.map((citation) => [citation.id, citation]));
+    await answers.read(answer.id);
     return { ...answer, citations: answer.citations.map((citation) => byId.get(citation.id) ?? citation) };
   };
   app.post('/api/knowledge/inspections', async (req, res, next) => {
@@ -188,10 +191,15 @@ export function registerKnowledgeRoutes(
     }
   });
   app.get('/api/knowledge/answers/:id/citations/:citationId', async (req, res, next) => {
+    res.set('Cache-Control', 'no-store');
     try {
       await ready;
-      const citation = await answers.citation(String(req.params.id), String(req.params.citationId));
-      res.json((await displayCitations([citation]))[0]);
+      const id = String(req.params.id);
+      const citationId = String(req.params.citationId);
+      const citation = await answers.citation(id, citationId);
+      const [display] = await displayCitations([citation]);
+      await answers.citation(id, citationId);
+      res.json(display);
     } catch (error) {
       next(error);
     }

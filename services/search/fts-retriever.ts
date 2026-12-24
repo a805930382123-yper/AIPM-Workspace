@@ -66,10 +66,10 @@ export function rankWikiChunks(
   const namesInQuery = index
     .read((db) =>
       db
-        .prepare<[string, string], { title: string; aliases_json: string }>(
-          'SELECT title,aliases_json FROM pages WHERE instr(?,lower(title)) OR EXISTS (SELECT 1 FROM json_each(aliases_json) WHERE instr(?,lower(value)))',
+        .prepare<[string, string, string], { title: string; aliases_json: string }>(
+          'SELECT title,aliases_json FROM pages WHERE page_id NOT IN (SELECT value FROM json_each(?)) AND (instr(?,lower(title)) OR EXISTS (SELECT 1 FROM json_each(aliases_json) WHERE instr(?,lower(value))))',
         )
-        .all(queryText, queryText),
+        .all(JSON.stringify(options.excludeIds ?? []), queryText, queryText),
     )
     .flatMap((row) => [row.title, ...(JSON.parse(row.aliases_json) as string[])])
     .map((s) => s.toLowerCase())

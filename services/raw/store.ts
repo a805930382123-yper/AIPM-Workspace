@@ -1,6 +1,7 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import type { WorkspaceMetadata } from '../search/metadata.ts';
+import type { RawSearchIndex } from '../search/raw-index.ts';
 import { stat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import yaml from 'js-yaml';
@@ -169,6 +170,7 @@ async function readSummary(file: string): Promise<RawListSummary> {
 }
 
 export class RawStore {
+  searchIndex?: RawSearchIndex;
   private readonly summaries = new Map<string, { stamp: string; summary: RawListSummary }>();
   private readonly mediaWrites = new SerialQueue();
 
@@ -177,6 +179,12 @@ export class RawStore {
     private readonly onSaved?: (kind: 'new_source' | 'source_changed', raw: RawRecord) => Promise<void>,
     private readonly metadata?: WorkspaceMetadata,
   ) {}
+
+  private async syncSearch(id: string) {
+    await this.searchIndex?.changed(id).catch(() => {
+      console.warn('[raw-search] Could not update local Raw index.', { rawId: id });
+    });
+  }
 
   private notifySaved(kind: 'new_source' | 'source_changed', record: RawRecord) {
     const notify = this.onSaved;
@@ -303,6 +311,7 @@ export class RawStore {
       throw error;
     }
     if (!isDemo) this.notifySaved('new_source', record);
+    await this.syncSearch(id);
     await this.saveImportedMedia(record, webImageArtifacts);
     return record;
   }
@@ -336,6 +345,23 @@ export class RawStore {
       }
     }
     return items.sort((a, b) => b.importedAt.localeCompare(a.importedAt));
+  }
+
+  async indexIds() {
+    const ids = new Set<string>();
+    for (const folder of new Set(Object.values(folderFor))) {
+      const files = await readdir(path.join(this.root, 'knowledge', 'raw', folder), { withFileTypes: true }).catch(
+        (error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ENOENT') throw error;
+          return [];
+        },
+      );
+      for (const file of files) {
+        if (file.isFile() && file.name.endsWith('.md') && rawIdPattern.test(file.name.slice(0, -3)))
+          ids.add(file.name.slice(0, -3));
+      }
+    }
+    return ids;
   }
 
   async listSummaries(options: { strictScan?: boolean } = {}) {
@@ -474,6 +500,7 @@ export class RawStore {
       };
       if (artifact.routeStatus !== 'ocr_ready') delete artifact.ocrCleanText;
       await writeJsonAtomic(path.join(this.mediaDirectory(id), `${mediaId}.json`), artifact);
+      await this.syncSearch(id);
       return artifact;
     });
   }
@@ -559,6 +586,7 @@ export class RawStore {
       if (updated.bodySha256 !== record.bodySha256) this.notifySaved('source_changed', updated);
     }
     this.metadata?.invalidate('raw_meta');
+    await this.syncSearch(id);
     await this.saveImportedMedia(updated, webImageArtifacts);
     return updated;
   }
@@ -576,6 +604,7 @@ export class RawStore {
       await rm(this.mediaDirectory(id), { recursive: true, force: true });
       await rm(file);
       this.metadata?.invalidate('raw_meta');
+      await this.syncSearch(id);
       return record;
     });
   }

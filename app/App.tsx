@@ -842,6 +842,10 @@ function Workspace() {
                     selectionGeneration={rawSelectionGeneration}
                     onOpenDraft={setReviewDraftId}
                     onOpenWorkflow={setWorkflowId}
+                    onOpenAsk={() => {
+                      if (!nav('wiki')) return;
+                      routeAction.current = new CustomEvent('wiki:ask');
+                    }}
                     onRefresh={refresh}
                   />
                 )}

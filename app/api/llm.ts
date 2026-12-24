@@ -441,9 +441,10 @@ export const knowledgeAnswer = (id: string, signal?: AbortSignal) =>
 
 export const currentKnowledgeAnswer = () => api<KnowledgeAnswer | null>('/api/knowledge/answers/current');
 
-export const answerCitation = (id: string, citationId: string) =>
+export const answerCitation = (id: string, citationId: string, signal?: AbortSignal) =>
   api<import('./wiki').DisplayAnswerCitation>(
     '/api/knowledge/answers/' + encodeURIComponent(id) + '/citations/' + encodeURIComponent(citationId),
+    { signal },
   );
 
 export const saveKnowledgeAnswer = (

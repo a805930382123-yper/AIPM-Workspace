@@ -27,6 +27,7 @@ import { WikiError, WikiStore } from '../services/wiki/store.ts';
 import { assertWikiSourcesAllowed } from '../services/wiki/source-lineage.ts';
 import { OpenAiEmbeddingProvider, resolveEmbeddingConfig } from '../services/search/embedding-provider.ts';
 import { WikiSearchIndexer } from '../services/search/indexer.ts';
+import { answerWikiRoots } from '../services/search/knowledge-retrieval.ts';
 import { DraftStore } from '../services/wiki/drafts.ts';
 import { WikiCommitService } from '../services/wiki/commits.ts';
 import { validateBaseRevision, validateWikiInput } from './wiki-validation.ts';
@@ -121,6 +122,7 @@ const assertSafeEmbeddingQuery = async (query: unknown) => {
     config.apiKey,
     ...(config.knownSecrets ?? []),
     local[LLM_ENV.apiKey] ?? '',
+    process.env.EMBEDDING_API_KEY ?? '',
     ...getRoutingSecrets(process.env, local),
   ];
   assertNoKnownSecret(query, secrets);
@@ -132,40 +134,47 @@ const store: RawStore = new RawStore(
   metadata,
 );
 const assetStore = new AssetStore(root);
-const wikiSearch: WikiSearchIndexer | undefined =
-  process.env.SEARCH_ENGINE === 'legacy_scan'
-    ? undefined
-    : new WikiSearchIndexer(root, {
-        provider: async () => {
-          if (!process.env.EMBEDDING_MODEL?.trim()) return null;
-          const main =
-            process.env.EMBEDDING_BASE_URL?.trim() && process.env.EMBEDDING_API_KEY?.trim()
-              ? undefined
-              : await loadConfig().catch(() => undefined);
-          const config = resolveEmbeddingConfig(process.env, main);
-          return config
-            ? new OpenAiEmbeddingProvider(config, async (usage, error) => {
-                console.info('[search-embedding-usage]', { ...usage, error });
-                await llmAttempts.append({
-                  callId: randomUUID(),
-                  fallback: false,
-                  tier: 'embedding',
-                  endpoint: 'embedding',
-                  label: 'Embedding',
-                  provider: usage.provider,
-                  model: usage.model,
-                  startedAt: new Date(Date.now() - usage.durationMs).toISOString(),
-                  latencyMs: Math.round(usage.durationMs),
-                  outcome: error ? 'failure' : 'success',
-                  errorCode: error,
-                  usage: { promptTokens: usage.promptTokens, totalTokens: usage.totalTokens },
-                });
-              })
-            : null;
-        },
-        authorize: (page) => assertWikiSourcesAllowed(wikiStore, store, page),
-        withSourceLock: (work) => wikiStore.withLock(work),
-      });
+const legacyWikiSearch = process.env.SEARCH_ENGINE === 'legacy_scan';
+const knowledgeIndex = new WikiSearchIndexer(
+  root,
+  {
+    provider: async () => {
+      if (!process.env.EMBEDDING_MODEL?.trim()) return null;
+      const main =
+        process.env.EMBEDDING_BASE_URL?.trim() && process.env.EMBEDDING_API_KEY?.trim()
+          ? undefined
+          : await loadConfig().catch(() => undefined);
+      const config = resolveEmbeddingConfig(process.env, main);
+      return config
+        ? new OpenAiEmbeddingProvider(config, async (usage, error) => {
+            console.info('[search-embedding-usage]', { ...usage, error });
+            await llmAttempts.append({
+              callId: randomUUID(),
+              fallback: false,
+              tier: 'embedding',
+              endpoint: 'embedding',
+              label: 'Embedding',
+              provider: usage.provider,
+              model: usage.model,
+              startedAt: new Date(Date.now() - usage.durationMs).toISOString(),
+              latencyMs: Math.round(usage.durationMs),
+              outcome: error ? 'failure' : 'success',
+              errorCode: error,
+              usage: { promptTokens: usage.promptTokens, totalTokens: usage.totalTokens },
+            });
+          })
+        : null;
+    },
+    authorize: async (page) => {
+      await answerWikiRoots(wikiStore, store, page);
+    },
+    withSourceLock: (work) => wikiStore.withLock(work),
+    authorizeRawOutbound: assertSafeEmbeddingQuery,
+  },
+  store,
+  legacyWikiSearch,
+);
+const wikiSearch = legacyWikiSearch ? undefined : knowledgeIndex;
 const wikiStore: WikiStore = new WikiStore(root, store, rulesDir, wikiSearch);
 const rawStates = new RawStateStore(root);
 const drafts = new DraftStore(root);
@@ -226,7 +235,7 @@ const runner = new ExtractionRunner({
 await store.initialize();
 await assetStore.initialize();
 await wikiStore.initialize();
-await wikiSearch?.reconcileOnStartup();
+await knowledgeIndex.reconcileOnStartup();
 await rawStates.initialize();
 await drafts.initialize();
 await jobs.initialize();
@@ -453,6 +462,48 @@ app.get('/api/raw', async (_req, res, next) => {
   try {
     const items = _req.query.summary === 'true' ? await store.listSummaries() : await store.list();
     res.json({ items });
+  } catch (error) {
+    next(error);
+  }
+});
+app.get('/api/raw/index-status', async (req, res, next) => {
+  if (!workspaceReadBoundary(req, res)) return;
+  try {
+    res.json({ items: await store.searchIndex!.statuses() });
+  } catch (error) {
+    next(error);
+  }
+});
+app.get('/api/raw/:id/index-status', async (req, res, next) => {
+  if (!workspaceReadBoundary(req, res)) return;
+  try {
+    const status = await store.searchIndex!.status(req.params.id);
+    if (!status) throw new InputError('NOT_FOUND', '没有找到这条原始资料。', 404);
+    res.json(status);
+  } catch (error) {
+    next(error);
+  }
+});
+app.post('/api/raw/:id/index-rebuild', async (req, res, next) => {
+  if (!workspaceReadBoundary(req, res)) return;
+  try {
+    await wikiStore.withLock(async () => {
+      const index = store.searchIndex!;
+      if (!(await index.status(req.params.id))) throw new InputError('NOT_FOUND', '没有找到这条原始资料。', 404);
+      await index.changed(req.params.id, true, true);
+      res.json(await index.status(req.params.id));
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+app.post('/api/raw/:id/vector-permission', async (req, res, next) => {
+  if (!workspaceReadBoundary(req, res)) return;
+  try {
+    const { bodySha256, allow } = req.body ?? {};
+    if (typeof allow !== 'boolean' || typeof bodySha256 !== 'string' || !/^[a-f0-9]{64}$/iu.test(bodySha256))
+      throw new InputError('INVALID_RAW_VECTOR_PERMISSION', '请明确授权或撤权，并提供当前原文 SHA-256。');
+    res.json(await store.searchIndex!.vectorPermission(req.params.id, bodySha256, allow));
   } catch (error) {
     next(error);
   }

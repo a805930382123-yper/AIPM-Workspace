@@ -1496,11 +1496,13 @@
   cursor: help;
 }
 .answer-trace-toggle {
+  max-width: 100%;
+  overflow-wrap: anywhere;
   text-align: left;
   color: var(--answer-accent);
   line-height: 1.5;
 }
-.answer-trace-toggle span {
+.answer-trace-toggle span[aria-hidden='true'] {
   white-space: nowrap;
 }
 .answer-reading-trace {
@@ -1766,6 +1768,16 @@
   min-width: 0;
   text-align: left;
   overflow-wrap: anywhere;
+}
+.answer-citation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 6px;
+}
+.answer-citation-actions button {
+  flex: 0 0 auto;
 }
 .answer-citations blockquote {
   margin: 8px 0 0;

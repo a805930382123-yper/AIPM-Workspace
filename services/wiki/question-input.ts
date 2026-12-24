@@ -20,6 +20,7 @@ export type AnswerCitation = {
   rawIds: string[];
   manualWikiIds: string[];
   media?: MediaEvidenceSource;
+  pageNumber?: number;
 };
 export type QuestionPreview = {
   title: string;
@@ -97,6 +98,8 @@ export function validQuestionInput(v: unknown): v is QuestionDraftInput {
         c.end > c.start &&
         c.quote.length === c.end - c.start &&
         (c.media === undefined || (c.kind === 'raw' && validMediaEvidenceSource(c.media))) &&
+        (c.pageNumber === undefined ||
+          (c.kind === 'raw' && !c.media && Number.isSafeInteger(c.pageNumber) && c.pageNumber > 0)) &&
         strings(c.rawIds) &&
         strings(c.manualWikiIds),
     ) &&

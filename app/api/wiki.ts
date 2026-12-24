@@ -3,7 +3,18 @@ import type { AnswerCitation } from '../../services/wiki/question-input';
 import type { readWikiFreshness, wikiReviewQueue } from '../../services/wiki/review-service';
 import type { ReviewQueueView } from '../../services/wiki/freshness';
 import type { KnowledgeAnswerSummary } from '../../services/llm/knowledge-answers';
+import type { RawIndexStatus } from '../../services/search/raw-index';
 import { api } from './client';
+export type { KnowledgeScope, RawIndexStatus } from '../../services/search/raw-index';
+
+export const rawIndexStatus = (rawId: string, signal?: AbortSignal) =>
+  api<RawIndexStatus>(`/api/raw/${encodeURIComponent(rawId)}/index-status`, { signal });
+
+export const listRawIndexStatuses = (signal?: AbortSignal) =>
+  api<{ items: RawIndexStatus[] }>('/api/raw/index-status', { signal });
+
+export const rebuildRawIndex = (rawId: string) =>
+  api<RawIndexStatus>(`/api/raw/${encodeURIComponent(rawId)}/index-rebuild`, { method: 'POST' });
 
 export const wikiQuestionTrackedKey = 'fmcg:wiki-question:tracked-id';
 export const wikiQuestionResumeKey = 'fmcg:wiki-question:resume-tab';

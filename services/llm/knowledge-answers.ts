@@ -15,13 +15,8 @@ import {
   type QuestionPreview,
 } from '../wiki/question-input.ts';
 import type { WikiRecord, WikiStore } from '../wiki/store.ts';
-import type { RawRecord, RawStore } from '../raw/store.ts';
-import {
-  buildRawContentForAI,
-  mediaForEvidence,
-  mediaQuoteMatches,
-  type MediaEvidenceSource,
-} from '../raw/media-context.ts';
+import { hasEditedPdfBody, type RawRecord, type RawStore } from '../raw/store.ts';
+import { mediaForEvidence, mediaQuoteMatches, type MediaEvidenceSource } from '../raw/media-context.ts';
 import type { DraftStore } from '../wiki/drafts.ts';
 import {
   MAINTENANCE_LIMITS,
@@ -38,6 +33,9 @@ import {
   WIKI_CHUNK_INSTRUCTIONS,
 } from '../search/fts-retriever.ts';
 import { chunkWikiPage } from '../search/chunking.ts';
+import { chunkRaw, type RawChunk } from '../search/raw-chunking.ts';
+import { answerWikiRoots, retrieveAnswerEvidence } from '../search/knowledge-retrieval.ts';
+import type { UnifiedRetrievalHit } from '../search/raw-index.ts';
 import { assertNoKnownSecret, LlmError, sanitizeProviderText, type LlmProvider } from './provider.ts';
 import { validateSchema, type JsonSchemaNode } from './schema-validator.ts';
 import { kb02StructuredOutput, decodeKb02StructuredOutput } from './openai-structured.ts';
@@ -51,15 +49,20 @@ export type AnswerReadRaw = {
   end: number;
   quote: string;
   reason: string;
+  pageNumber?: number;
   images?: Array<MediaEvidenceSource & { start: number; end: number; quote: string }>;
 };
 
-function excerpt(text: string, query: string, limit: number) {
-  let start = Math.max(0, text.indexOf(query) - 512);
-  if (start > 0 && /[\uDC00-\uDFFF]/u.test(text[start])) start--;
-  let end = Math.min(text.length, start + limit);
-  if (end < text.length && /[\uDC00-\uDFFF]/u.test(text[end])) end--;
-  return { start, end, quote: text.slice(start, end) };
+function rawFragment(raw: RawRecord, chunk: RawChunk, reason: string): AnswerReadRaw {
+  const { startOffset: start, endOffset: end, rawText: quote, media, pageNumber } = chunk;
+  return {
+    rawId: raw.id,
+    title: raw.title,
+    bodySha256: raw.bodySha256,
+    reason,
+    ...(pageNumber !== undefined ? { pageNumber } : {}),
+    ...(media ? { start: 0, end: 0, quote: '', images: [{ ...media, start, end, quote }] } : { start, end, quote }),
+  };
 }
 type SaveAttempt = {
   provider?: { name: string; model: string };
@@ -89,6 +92,7 @@ export type KnowledgeAnswer = {
   candidateWikiIds: string[];
   readWiki: WikiRecord[];
   wikiRetrieval?: RetrievalStatus & Pick<RetrievedKnowledgeContext, 'context'>;
+  retrievalHits?: UnifiedRetrievalHit[];
   readRaw: AnswerReadRaw[];
   rawSnapshots: Array<{ id: string; bodySha256: string }>;
   sections: AnswerSection[];
@@ -96,6 +100,8 @@ export type KnowledgeAnswer = {
   usedWikiIds: string[];
   usedRawIds: string[];
   independentRawIds: string[];
+  authorizedRawIds?: string[];
+  supportingRawIds?: string[];
   manualWikiIds: string[];
   error?: { code: string; message: string };
   saves: SaveAttempt[];
@@ -119,7 +125,6 @@ function validAnswer(v: unknown): v is KnowledgeAnswer {
     Array.isArray(v.readWiki) &&
     v.readWiki.length <= 8 &&
     Array.isArray(v.readRaw) &&
-    v.readRaw.length <= 3 &&
     Array.isArray(v.sections) &&
     Array.isArray(v.citations) &&
     Array.isArray(v.rawSnapshots) &&
@@ -187,7 +192,7 @@ const answerSchema: JsonSchemaNode = {
     },
     needsRaw: {
       type: 'array',
-      maxItems: 3,
+      maxItems: 16,
       items: {
         type: 'object',
         additionalProperties: false,
@@ -318,8 +323,9 @@ async function verifyQuestionEvidence(
       throw new KnowledgeAnswerError('ANSWER_BASIS_CHANGED', '回答底层原文已变化，请重新提问核验。');
   }
   for (const c of input.citations) {
+    const raw = c.kind === 'raw' ? await raws.get(c.recordId) : undefined;
+    if (c.kind === 'raw') assertRawNotMeeting(raw);
     if (c.media) {
-      const raw = await raws.get(c.recordId);
       const texts = raw
         ? (await raws.getAnchoredMediaArtifacts(raw)).flatMap((artifact) => mediaForEvidence(artifact) ?? [])
         : [];
@@ -327,12 +333,23 @@ async function verifyQuestionEvidence(
         throw new KnowledgeAnswerError('ANSWER_CITATION_INVALID', '图片解析引用已变化，已停止。');
       continue;
     }
-    const body =
-      c.kind === 'wiki'
-        ? input.wikiSnapshots.find((p) => p.id === c.recordId)?.body
-        : (await raws.get(c.recordId))?.body;
+    const body = c.kind === 'wiki' ? input.wikiSnapshots.find((p) => p.id === c.recordId)?.body : raw?.body;
     if (body === undefined || body.slice(c.start, c.end) !== c.quote)
       throw new KnowledgeAnswerError('ANSWER_CITATION_INVALID', '引用不匹配真实依据，已停止。');
+    if (
+      c.pageNumber !== undefined &&
+      (!raw ||
+        hasEditedPdfBody(raw) ||
+        !raw.pdf?.pages.some(
+          (page) =>
+            page.page === c.pageNumber &&
+            page.textStart !== null &&
+            page.textEnd !== null &&
+            page.textStart <= c.start &&
+            c.end <= page.textEnd,
+        ))
+    )
+      throw new KnowledgeAnswerError('ANSWER_CITATION_INVALID', 'PDF 引用页码与当前资料不匹配。');
   }
 }
 // Only callers acting on the same answer need to wait for its current operation.
@@ -361,6 +378,7 @@ export class KnowledgeAnswerService {
       raws: RawStore;
       drafts: DraftStore;
       provider: () => LlmProvider | undefined;
+      authorizeQuery?: (query: string) => Promise<void>;
     },
   ) {}
   private dir() {
@@ -438,8 +456,17 @@ export class KnowledgeAnswerService {
       const current = await this.deps.wiki.get(p.id);
       if (!current) throw new KnowledgeAnswerError('KNOWLEDGE_SOURCE_MISSING', '依据页不存在，旧缓存不可重新读取。');
       await assertWikiSourcesAllowed(this.deps.wiki, this.deps.raws, current);
+      await assertWikiSourcesAllowed(this.deps.wiki, this.deps.raws, p);
     }
-    for (const s of r.rawSnapshots) assertRawNotMeeting(await this.deps.raws.get(s.id));
+    const ids = new Set([
+      ...r.rawSnapshots.map(({ id }) => id),
+      ...r.readRaw.map(({ rawId }) => rawId),
+      ...r.citations.flatMap((citation) => [
+        ...citation.rawIds,
+        ...(citation.kind === 'raw' ? [citation.recordId] : []),
+      ]),
+    ]);
+    for (const rawId of ids) assertRawNotMeeting(await this.deps.raws.get(rawId));
     return r;
   }
   private async put(r: KnowledgeAnswer) {
@@ -457,6 +484,57 @@ export class KnowledgeAnswerService {
     await assertWikiSourcesAllowed(this.deps.wiki, this.deps.raws, current);
     return current;
   }
+  private async verifyAnswerContext(r: KnowledgeAnswer, indexed: boolean) {
+    for (const page of r.readWiki) {
+      await this.readCurrentWiki(page, indexed);
+      const lineage = await answerWikiRoots(this.deps.wiki, this.deps.raws, page);
+      const hit = r.retrievalHits?.find(({ recordId, sourceKind }) => sourceKind === 'wiki' && recordId === page.id);
+      if (
+        hit &&
+        questionHash(Object.entries(hit.rootBodySha256Map).sort()) !==
+          questionHash(Object.entries(lineage.rootBodySha256Map).sort())
+      )
+        throw new KnowledgeAnswerError('ANSWER_BASIS_CHANGED', '依据页的底层来源已变化。');
+    }
+    const current = new Map<string, RawRecord>();
+    for (const snapshot of r.rawSnapshots) {
+      const raw = await this.deps.raws.get(snapshot.id);
+      assertRawNotMeeting(raw);
+      if (!raw || raw.bodySha256 !== snapshot.bodySha256)
+        throw new KnowledgeAnswerError('ANSWER_BASIS_CHANGED', '回答底层原文已变化，请重新提问核验。');
+      current.set(raw.id, raw);
+    }
+    const mediaByRaw = new Map<string, NonNullable<ReturnType<typeof mediaForEvidence>>[]>();
+    for (const part of r.readRaw) {
+      const raw = current.get(part.rawId);
+      if (
+        !raw ||
+        raw.body.slice(part.start, part.end) !== part.quote ||
+        (part.pageNumber !== undefined &&
+          (hasEditedPdfBody(raw) ||
+            !raw.pdf?.pages.some(
+              (page) =>
+                page.page === part.pageNumber &&
+                page.textStart !== null &&
+                page.textEnd !== null &&
+                page.textStart <= part.start &&
+                part.end <= page.textEnd,
+            )))
+      )
+        throw new KnowledgeAnswerError('ANSWER_BASIS_CHANGED', '原文片段的位置已变化，请重新提问核验。');
+      if (!part.images?.length) continue;
+      if (!mediaByRaw.has(raw.id)) {
+        mediaByRaw.set(
+          raw.id,
+          (await this.deps.raws.getAnchoredMediaArtifacts(raw)).flatMap((item) => mediaForEvidence(item) ?? []),
+        );
+      }
+      for (const image of part.images)
+        if (!mediaQuoteMatches(image, image.start, image.end, image.quote, mediaByRaw.get(raw.id)!))
+          throw new KnowledgeAnswerError('ANSWER_BASIS_CHANGED', '图片解析内容已变化，请重新提问核验。');
+    }
+    return current;
+  }
   private async complete(
     provider: LlmProvider,
     schema: JsonSchemaNode,
@@ -464,6 +542,7 @@ export class KnowledgeAnswerService {
     payload: unknown,
     system: string,
     stream?: { section: (text: string) => Promise<void>; signal: AbortSignal },
+    authorizeDispatch?: import('./provider.ts').LlmCompletionRequest['authorizeDispatch'],
   ) {
     assertNoKnownSecret(payload, provider.secrets);
     if (stream && provider.stream) {
@@ -500,6 +579,7 @@ export class KnowledgeAnswerService {
           JSON.stringify(schema),
         user: JSON.stringify({ stage, ...(payload as object) }),
         signal: stream.signal,
+        authorizeDispatch,
         timeoutMs: 120000,
         maxOutputBytes: 3 * 1024 * 1024,
       })) {
@@ -525,6 +605,7 @@ export class KnowledgeAnswerService {
         user: JSON.stringify({ stage, ...(payload as object) }),
         timeoutMs: 120000,
         maxOutputBytes: 3 * 1024 * 1024,
+        authorizeDispatch,
       });
     if (r.finishReason === 'length' || Buffer.byteLength(r.text) > 3 * 1024 * 1024)
       throw new LlmError('LLM_OUTPUT_TRUNCATED', '问答响应被截断。');
@@ -558,7 +639,8 @@ export class KnowledgeAnswerService {
         if (!input.retry || r.status !== 'failed') return (await this.read(r.id))!;
       }
       const provider = this.deps.provider();
-      if (!provider) throw new KnowledgeAnswerError('LLM_NOT_CONFIGURED', '尚未配置问答模型。', 400);
+      if (!provider)
+        throw new KnowledgeAnswerError('LLM_NOT_CONFIGURED', '本地已可检索，配置问答模型后可生成综合回答。', 400);
       if (!r) {
         const now = new Date().toISOString();
         r = {
@@ -587,39 +669,52 @@ export class KnowledgeAnswerService {
         await this.put(r);
       }
       try {
-        if (!r.readWiki.length) {
-          const retrieval = await retrieveKnowledgeContextDetailed(
-            this.deps.wiki,
-            this.deps.raws,
-            [
-              {
-                title: r.question,
-                content: r.question,
-                tags: r.question.split(/[\s，。？?、；:：]+/u).filter((t) => t.length >= 2),
-              },
-            ],
-            { includeSources: true, authorizeQuery: () => assertNoKnownSecret(r!.question, provider.secrets) },
-          );
-          r.readWiki = retrieval.records;
-          r.wikiRetrieval = { ...getRetrievalStatus(retrieval), context: retrieval.context };
-          r.candidateWikiIds = r.readWiki.map((p) => p.id);
-          const roots = [...new Set(r.readWiki.flatMap((p) => knowledgeRoots(p).rawIds))];
-          r.rawSnapshots = [];
-          for (const id of roots) {
-            const raw = await this.deps.raws.get(id);
-            assertRawNotMeeting(raw);
-            r.rawSnapshots.push({ id, bodySha256: raw!.bodySha256 });
+        const evidence = await retrieveAnswerEvidence(
+          this.deps.wiki,
+          this.deps.raws,
+          r.question,
+          async () => {
+            assertNoKnownSecret(r!.question, provider.secrets);
+            await this.deps.authorizeQuery?.(r!.question);
+          },
+          stream?.signal,
+        );
+        r.readWiki = evidence.wiki.records;
+        r.wikiRetrieval = { ...getRetrievalStatus(evidence.wiki), context: evidence.wiki.context };
+        r.candidateWikiIds = r.readWiki.map(({ id }) => id);
+        r.readRaw = [];
+        r.retrievalHits = [];
+        const snapshots = new Map<string, string>();
+        for (const hit of evidence.hits) {
+          if (hit.sourceKind !== 'wiki') {
+            const current = await this.deps.raws.get(hit.recordId);
+            if (!current || current.bodySha256 !== hit.rootBodySha256Map[current.id]) continue;
+            try {
+              assertRawNotMeeting(current);
+            } catch {
+              continue;
+            }
+            r.readRaw.push(rawFragment(current, hit, '检索命中'));
           }
-          await this.put(r);
+          for (const [id, sha] of Object.entries(hit.rootBodySha256Map)) snapshots.set(id, sha);
+          r.retrievalHits.push(hit);
         }
-        if (!r.readWiki.length) {
+        for (const { rootBodySha256Map } of evidence.roots.values())
+          for (const [id, sha] of Object.entries(rootBodySha256Map)) snapshots.set(id, sha);
+        r.rawSnapshots = [...snapshots].map(([id, bodySha256]) => ({ id, bodySha256 }));
+        r.authorizedRawIds = [...snapshots.keys()];
+        if (!r.readWiki.length && !r.readRaw.length) {
+          if (evidence.rawUnavailable)
+            throw new KnowledgeAnswerError('RAW_INDEX_UNAVAILABLE', '原文索引暂不可用，请重试。');
           r.status = 'insufficient';
           r.stage = 'insufficient';
           r.sections = [
             {
               id: 'section-0',
               kind: 'insufficient',
-              text: '当前知识库没有检索到与问题相关的依据，暂时无法据此回答。',
+              text: evidence.rawOnlyEmpty
+                ? '当前资料暂无可用正文，无法作为依据回答。仅链接或无文字层的扫描件需要补充正文。'
+                : '当前知识库没有检索到与问题相关的依据，暂时无法据此回答。',
               citationIds: [],
             },
           ];
@@ -630,7 +725,6 @@ export class KnowledgeAnswerService {
         const wikiContext = r.wikiRetrieval?.context ?? r.readWiki.map(modelWikiRecord);
         const indexed = !!r.wikiRetrieval && r.wikiRetrieval.engine !== 'legacy_scan';
         while (invocationCalls < 2) {
-          for (const page of r.readWiki) await this.readCurrentWiki(page, indexed);
           r.provider = { name: provider.name, model: provider.model };
           r.attempts++;
           invocationCalls++;
@@ -638,6 +732,7 @@ export class KnowledgeAnswerService {
           r.status = 'running';
           delete r.error;
           await this.put(r);
+          await this.verifyAnswerContext(r, indexed);
           const result = await this.complete(
             provider,
             answerSchema,
@@ -645,86 +740,60 @@ export class KnowledgeAnswerService {
             {
               question: r.question,
               wiki: wikiContext,
+              notes: [],
               rawFragments: r.readRaw,
               availableRawIds: r.rawSnapshots.map((s) => s.id),
             },
-            '直接简洁回答问题，只据实际读取材料。区分来源事实、综合推断、建议、分歧、依据不足。年份/主体/门店统计口径不能混同，冲突保留双方不裁定。同Raw的多页不是独立多源，人工知识页无Raw时如实标识。关键事实及综合依据必须有本次实际读取的精确引用。citations.kind为wiki/raw，quote逐字复制实际读取的原文；服务端会在已读片段中定位UTF-16坐标。重复原句可提供start作为定位提示。引用rawFragments.images时使用kind=raw、recordId=该图片的mediaId、quote来自图片解析文本，不可用Raw ID替代图片ID。若Wiki不足且确需原始细节/冲突核对，可needsRaw列已有底源rawId、必要原因及定位query；最多3份，总片段24000字符，仅一次补读。已有rawFragments后不得继续请求。没有依据就明确不足，不编造事实或引用。' +
+            '直接简洁回答问题，只据实际读取材料。区分来源事实、综合推断、建议、分歧、依据不足。年份/主体/门店统计口径不能混同，冲突保留双方不裁定。同Raw的多页不是独立多源，人工知识页无Raw时如实标识。关键事实及综合依据必须有本次实际读取的精确引用。citations.kind为wiki/raw，quote逐字复制实际读取的原文；服务端会在已读片段中定位UTF-16坐标。重复原句可提供start作为定位提示。引用rawFragments.images时使用kind=raw、recordId=该图片的mediaId、quote来自图片解析文本，不可用Raw ID替代图片ID。若Wiki不足且确需原始细节/冲突核对，可needsRaw列已有底源rawId、必要原因及定位query；总片段不超过24000字符，仅一次补读。没有依据就明确不足，不编造事实或引用。' +
               WIKI_CHUNK_INSTRUCTIONS,
             stream && {
               signal: stream.signal,
               section: async (text) => {
-                for (const page of r!.readWiki) await this.readCurrentWiki(page, indexed);
-                for (const snapshot of r!.rawSnapshots) {
-                  const raw = await this.deps.raws.get(snapshot.id);
-                  assertRawNotMeeting(raw);
-                  if (raw?.bodySha256 !== snapshot.bodySha256)
-                    throw new KnowledgeAnswerError('ANSWER_BASIS_CHANGED', '回答原文已变化。');
-                }
+                await this.verifyAnswerContext(r!, indexed);
                 stream.section(text);
               },
             },
+            async (send) => {
+              const { response } = await this.deps.wiki.withLock(async () => {
+                await this.verifyAnswerContext(r!, indexed);
+                return { response: send() };
+              });
+              return response;
+            },
           );
-          const currentWiki: WikiRecord[] = [];
-          for (const page of r.readWiki) currentWiki.push(await this.readCurrentWiki(page, indexed));
-          const currentRaw = new Map<string, RawRecord>();
-          for (const snapshot of r.rawSnapshots) {
-            const raw = await this.deps.raws.get(snapshot.id);
-            assertRawNotMeeting(raw);
-            if (raw?.bodySha256 !== snapshot.bodySha256)
-              throw new KnowledgeAnswerError('ANSWER_BASIS_CHANGED', '回答底层原文已变化，请重新提问核验。');
-            currentRaw.set(raw.id, raw);
-          }
+          const currentWiki = r.readWiki;
+          const currentRaw = await this.verifyAnswerContext(r, indexed);
           if (result.needsRaw.length) {
             r.stage = 'reading_raw';
             await this.put(r);
-            if (r.readRaw.length || invocationCalls >= 2)
+            if (invocationCalls >= 2)
               throw new KnowledgeAnswerError('ANSWER_RAW_LIMIT', '本次问答无法继续补读，已保留状态。');
-            let total = 0;
+            let total = r.readRaw.reduce(
+              (sum, part) =>
+                sum + part.quote.length + (part.images ?? []).reduce((size, image) => size + image.quote.length, 0),
+              0,
+            );
             for (const need of result.needsRaw) {
-              if (!r.rawSnapshots.some((s) => s.id === need.rawId) || r.readRaw.some((s) => s.rawId === need.rawId))
-                throw new KnowledgeAnswerError('ANSWER_RAW_NOT_ALLOWED', '模型请求了未读取Wiki以外的Raw。');
-              const raw = currentRaw.get(need.rawId)!;
-              const content = raw.webImages?.length
-                ? await this.deps.raws.buildMediaInput(raw)
-                : buildRawContentForAI(raw, []);
-              const query = need.query || '';
-              const limit = Math.min(8000, 24000 - total);
-              const rawSpans = content.spans.filter((span) => !span.media && span.sourceStart !== undefined);
-              const imageSpans = content.spans
-                .filter((span) => span.media)
-                .map((span) => ({ media: span.media!, text: content.body.slice(span.start, span.end) }));
-              const rawSpan =
-                rawSpans.find((span) => query && content.body.slice(span.start, span.end).includes(query)) ??
-                rawSpans[0];
-              const imageMatch = query ? imageSpans.find((span) => span.text.includes(query)) : undefined;
-              const rawSlice = excerpt(
-                rawSpan ? content.body.slice(rawSpan.start, rawSpan.end) : '',
-                query,
-                imageSpans.length ? Math.floor(limit / 2) : limit,
-              );
-              let remaining = limit - rawSlice.quote.length;
-              const images: NonNullable<AnswerReadRaw['images']> = [];
-              for (const span of imageMatch
-                ? [imageMatch, ...imageSpans.filter((item) => item !== imageMatch)]
-                : imageSpans) {
-                if (remaining <= 0) break;
-                const part = excerpt(span.text, query, remaining);
-                if (!part.quote) continue;
-                images.push({ ...span.media, ...part });
-                remaining -= part.quote.length;
+              const raw = currentRaw.get(need.rawId);
+              if (!raw) throw new KnowledgeAnswerError('ANSWER_RAW_NOT_ALLOWED', '模型请求了未经鉴权的原文。');
+              const { chunks } = await chunkRaw(raw, this.deps.raws);
+              const matches = need.query ? chunks.filter((chunk) => chunk.rawText.includes(need.query)) : [];
+              for (const chunk of (matches.length ? matches : chunks).slice(0, 1)) {
+                if (total + chunk.rawText.length > 24000) break;
+                const part = rawFragment(raw, chunk, need.reason);
+                if (
+                  r.readRaw.some(
+                    (read) =>
+                      read.rawId === part.rawId &&
+                      read.start === part.start &&
+                      read.end === part.end &&
+                      JSON.stringify(read.images) === JSON.stringify(part.images),
+                  )
+                )
+                  continue;
+                r.readRaw.push(part);
+                total += chunk.rawText.length;
               }
-              const sourceStart = rawSpan?.sourceStart ?? 0;
-              r.readRaw.push({
-                rawId: raw.id,
-                title: raw.title,
-                bodySha256: raw.bodySha256,
-                start: sourceStart + rawSlice.start,
-                end: sourceStart + rawSlice.end,
-                quote: rawSlice.quote,
-                reason: need.reason,
-                ...(images.length ? { images: images.sort((a, b) => a.imageIndex - b.imageIndex) } : {}),
-              });
-              total += limit - remaining;
             }
             await this.put(r);
             continue;
@@ -734,51 +803,66 @@ export class KnowledgeAnswerService {
           for (const c of result.citations) {
             if (seen.has(c.id)) throw new KnowledgeAnswerError('ANSWER_CITATION_INVALID', '引用标识重复。');
             seen.add(c.id);
-            const p = c.kind === 'wiki' ? currentWiki.find((p) => p.id === c.recordId) : undefined,
-              raw =
-                c.kind === 'raw'
-                  ? r.readRaw.find((p) => p.rawId === c.recordId || p.images?.some((i) => i.mediaId === c.recordId))
-                  : undefined;
-            const picture = raw?.images?.find((i) => i.mediaId === c.recordId);
-            if (!p && !raw)
-              throw new KnowledgeAnswerError('ANSWER_CITATION_UNREAD', '回答引用了本次未实际读取的资料。');
-            const body = p?.body ?? picture?.quote ?? raw!.quote,
-              offset = p ? 0 : (picture?.start ?? raw!.start);
-            const span = resolveQuoteRange(
-              body,
-              offset,
-              c.quote,
-              c.start,
-              (start, end) => !p || quoteInWikiContext(wikiContext, p.id, start, end, c.quote),
-            );
-            if (!span)
-              throw new KnowledgeAnswerError('ANSWER_CITATION_INVALID', '引用原句或位置不匹配，未生成假链接。');
-            Object.assign(c, span);
-            const roots = p ? knowledgeRoots(p) : { rawIds: [raw!.rawId], manualWikiIds: [] };
-            let media: MediaEvidenceSource | undefined;
-            if (raw && !picture && currentRaw.get(raw.rawId)?.body.slice(c.start, c.end) !== c.quote)
-              throw new KnowledgeAnswerError('ANSWER_CITATION_INVALID', '原文引用与当前原文不匹配。');
-            if (picture) {
-              media = { mediaId: picture.mediaId, imageIndex: picture.imageIndex, textSha256: picture.textSha256 };
-              const current = currentRaw.get(raw!.rawId);
-              const images = current
-                ? (await this.deps.raws.getAnchoredMediaArtifacts(current)).flatMap(
-                    (item) => mediaForEvidence(item) ?? [],
-                  )
-                : [];
-              if (!mediaQuoteMatches(media, c.start, c.end, c.quote, images))
-                throw new KnowledgeAnswerError(
-                  'ANSWER_BASIS_CHANGED',
-                  '补读期间引用图片的解析内容已变化，请重新提问。',
-                );
+            const page = c.kind === 'wiki' ? currentWiki.find((item) => item.id === c.recordId) : undefined;
+            if (page) {
+              const span = resolveQuoteRange(page.body, 0, c.quote, c.start, (start, end) =>
+                quoteInWikiContext(wikiContext, page.id, start, end, c.quote),
+              );
+              if (!span) throw new KnowledgeAnswerError('ANSWER_CITATION_INVALID', '引用原句或位置不匹配。');
+              const lineage = evidence.roots.get(page.id)!;
+              citations.push({
+                ...c,
+                ...span,
+                title: page.title,
+                revision: page.revision,
+                bodySha256: questionHash(page.body),
+                rawIds: lineage.rootRawIds,
+                manualWikiIds: lineage.manualWikiIds,
+              });
+              continue;
             }
+            if (c.kind !== 'raw') throw new KnowledgeAnswerError('ANSWER_CITATION_UNREAD', '回答引用了未读取的资料。');
+            const parts = r.readRaw.filter(
+              (part) => part.rawId === c.recordId || part.images?.some((image) => image.mediaId === c.recordId),
+            );
+            const raw = parts.length ? currentRaw.get(parts[0].rawId) : undefined;
+            if (!raw) throw new KnowledgeAnswerError('ANSWER_CITATION_UNREAD', '回答引用了未读取的原文。');
+            const picture = parts.flatMap((part) => part.images ?? []).find((image) => image.mediaId === c.recordId);
+            const images = picture
+              ? (await this.deps.raws.getAnchoredMediaArtifacts(raw)).flatMap((item) => mediaForEvidence(item) ?? [])
+              : [];
+            const media = picture && {
+              mediaId: picture.mediaId,
+              imageIndex: picture.imageIndex,
+              textSha256: picture.textSha256,
+            };
+            const body = media
+              ? images.find((image) => image.mediaId === media.mediaId && image.textSha256 === media.textSha256)?.text
+              : raw.body;
+            const intervals = media
+              ? parts.flatMap((part) => part.images ?? []).filter((image) => image.mediaId === media.mediaId)
+              : parts;
+            const span =
+              body === undefined
+                ? undefined
+                : resolveQuoteRange(body, 0, c.quote, c.start, (start, end) =>
+                    intervals.some((part) => part.start <= start && end <= part.end),
+                  );
+            if (!span || (media && !mediaQuoteMatches(media, span.start, span.end, c.quote, images)))
+              throw new KnowledgeAnswerError('ANSWER_CITATION_INVALID', '引用原句或位置不匹配。');
+            const pageNumber = media
+              ? undefined
+              : parts.find((part) => part.start <= span.start && span.end <= part.end)?.pageNumber;
             citations.push({
               ...c,
-              ...(media ? { media, recordId: raw!.rawId } : {}),
-              title: p?.title ?? raw!.title,
-              ...(p ? { revision: p.revision } : {}),
-              bodySha256: p ? questionHash(p.body) : raw!.bodySha256,
-              ...roots,
+              ...span,
+              recordId: raw.id,
+              title: raw.title,
+              bodySha256: raw.bodySha256,
+              rawIds: [raw.id],
+              manualWikiIds: [],
+              ...(media ? { media } : {}),
+              ...(pageNumber ? { pageNumber } : {}),
             });
           }
           if (!result.sections.length) throw new KnowledgeAnswerError('ANSWER_EMPTY', '回答为空，请重试。');
@@ -806,6 +890,7 @@ export class KnowledgeAnswerService {
           r.usedWikiIds = [...new Set(r.citations.filter((c) => c.kind === 'wiki').map((c) => c.recordId))];
           r.usedRawIds = [...new Set(r.citations.filter((c) => c.kind === 'raw').map((c) => c.recordId))];
           r.independentRawIds = [...new Set(r.citations.flatMap((c) => c.rawIds))];
+          r.supportingRawIds = r.independentRawIds;
           r.manualWikiIds = [...new Set(r.citations.flatMap((c) => c.manualWikiIds))];
           r.status = sections.every((s) => s.kind === 'insufficient')
             ? 'insufficient'
@@ -814,7 +899,9 @@ export class KnowledgeAnswerService {
               : 'completed';
           r.revision++;
           r.stage = r.status === 'insufficient' ? 'insufficient' : 'completed';
-          return this.put(r);
+          await this.verifyAnswerContext(r, indexed);
+          await this.put(r);
+          return (await this.read(r.id))!;
         }
         throw new KnowledgeAnswerError('ANSWER_ATTEMPT_LIMIT', '本次问答已达两次调用上限。');
       } catch (e) {
@@ -865,14 +952,14 @@ export class KnowledgeAnswerService {
     return ids;
   }
   async citation(id: string, citationId: string): Promise<AnswerCitation> {
-    const r = await this.get(id),
+    const r = await this.read(id),
       c = r?.citations.find((c) => c.id === citationId);
     if (!r || !c) throw new KnowledgeAnswerError('ANSWER_CITATION_MISSING', '引用不存在。', 404);
     await verifyQuestionInput(this.citationInput(r, c), this.deps.wiki, this.deps.raws, [], c.kind === 'wiki');
     return c;
   }
   async confirmWikiCitation(id: string, citationId: string, baseRevision: number) {
-    const r = await this.get(id);
+    const r = await this.read(id);
     const c = r?.citations.find((citation) => citation.id === citationId && citation.kind === 'wiki');
     if (!r || !c) throw new KnowledgeAnswerError('ANSWER_CITATION_MISSING', 'Wiki 引用不存在。', 404);
     return this.deps.wiki.review(c.recordId, baseRevision, { kind: 'confirm' }, () =>
@@ -903,7 +990,7 @@ export class KnowledgeAnswerService {
     input: { key: string; resultRevision: number; preview: QuestionPreview },
   ): Promise<{ status: string; draftId?: string; reason?: string; answer: KnowledgeAnswer }> {
     return runAnswerOperation(this.file(id), async () => {
-      let r = await this.get(id);
+      const r = await this.read(id);
       if (!r) throw new KnowledgeAnswerError('ANSWER_MISSING', '回答不存在。', 404);
       const p = input.preview;
       if (
