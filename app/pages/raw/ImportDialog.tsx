@@ -1,14 +1,34 @@
 import { MotionDialog } from '../../motion';
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useDialogFocus } from '../../components/useDialogFocus';
 import { useLlmDisabled } from '../../hooks/llmAvailability';
-import type { Raw, RawImportResult, RawUrlImportResult, RawTranslation, SourceType } from '../../api';
-import { ApiError, api, apiForm, bytesText, sourceLabels } from '../../api';
+import type { Raw, RawImportResult, RawTranslation, SourceType } from '../../api';
+import { ApiError, bytesText, sourceLabels } from '../../api';
+import {
+  continueRawPdf,
+  createIngestedRaw,
+  importRawContent,
+  importRawFile,
+  importRawFiles,
+  rawPipelineStatus,
+  retryRawPipeline,
+  type RawPipelineStage,
+  type RawPipelineStatus,
+} from '../../api/wiki';
 import { MAX_BODY_CHARS, MAX_UPLOAD_BYTES } from '../../../services/raw/limits.ts';
-import { isPdfRaw } from './rawPdf';
-import { ResultPanel, PartialPanel } from './ImportResultPanels';
+import {
+  BatchResultPanel,
+  extractPendingLinkInfo,
+  isPipelineActive,
+  PartialPanel,
+  ResultPanel,
+  type BatchImportItem,
+} from './ImportResultPanels';
+
 const ACCEPTED_FILES = '.md,.markdown,.txt,.docx,.pdf';
 const MAX_UPLOAD_MIB = MAX_UPLOAD_BYTES / 1024 / 1024;
+const MAX_BATCH_FILES = 5;
+const BATCH_POLL_INTERVAL_MS = 1500;
 // F03-03: a single separator rule for the tag field, shared by the prefill text, the input
 // hint and the parser, so an untouched tag list can never silently merge into one tag.
 const TAG_SEPARATOR = /[，,、;；]+/u;
@@ -18,6 +38,7 @@ const parseTags = (value: string) =>
     .map((item) => item.trim())
     .filter(Boolean);
 const tagsText = (tags: string[]) => tags.join('、');
+
 export type ImportFailure = {
   code: string;
   message: string;
@@ -32,19 +53,21 @@ export type ImportFailure = {
   fileName?: string;
   format?: string;
 };
+
 type Mode = 'paste' | 'file' | 'url';
+
+const fileKey = (file: File) => `${file.name}:${file.size}:${file.lastModified}`;
 
 export function ImportDialog({
   onClose,
   onCommitted,
   onOpen,
-  onGenerate,
   prefill,
 }: {
   onClose: () => void;
   onCommitted: (raw: Raw) => Promise<void>;
   onOpen: (raw: Raw, translation?: RawTranslation) => void;
-  onGenerate: (raw: Raw) => Promise<void>;
+  onGenerate?: (raw: Raw) => Promise<void>;
   prefill?: Raw | null;
 }) {
   const modelDisabled = useLlmDisabled();
@@ -64,20 +87,36 @@ export function ImportDialog({
   });
   const [tagsTouched, setTagsTouched] = useState(false);
   const [translateToChinese, setTranslateToChinese] = useState(true);
-  const [file, setFile] = useState<File | null>(null);
+  const [localOnly, setLocalOnly] = useState(false);
+  const [submittedLocalOnly, setSubmittedLocalOnly] = useState(false);
+  const [files, setFiles] = useState<File[]>([]);
   const fileInput = useRef<HTMLInputElement>(null);
   const [failure, setFailure] = useState<ImportFailure | null>(null);
   const [result, setResult] = useState<RawImportResult | null>(null);
+  const [batchItems, setBatchItems] = useState<BatchImportItem[] | null>(null);
+  const [batchStatuses, setBatchStatuses] = useState<Record<string, RawPipelineStatus>>({});
+  const batchStatusesRef = useRef<Record<string, RawPipelineStatus>>({});
+  const [batchBusyIds, setBatchBusyIds] = useState<Record<string, string>>({});
+  const [batchRowErrors, setBatchRowErrors] = useState<Record<string, string>>({});
+  const [batchRefreshing, setBatchRefreshing] = useState(false);
+  const [batchPollTick, setBatchPollTick] = useState(0);
+  const batchGeneration = useRef(0);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
-  const [generationFailure, setGenerationFailure] = useState('');
-  const [generationRaw, setGenerationRaw] = useState<Raw | null>(null);
+
+  const batchRawIds = (batchItems ?? [])
+    .map((item) => (!('error' in item) ? item.raw.id : extractPendingLinkInfo(item).rawId))
+    .filter((id): id is string => Boolean(id));
+  const batchRawIdsKey = batchRawIds.join(',');
+
+  const oversizedFiles = files.filter((item) => item.size > MAX_UPLOAD_BYTES);
+  const tooManyFiles = files.length > MAX_BATCH_FILES;
   const material =
     mode === 'url'
       ? form.url.trim()
         ? 'url'
         : null
-      : file
+      : files.length > 0
         ? 'file'
         : form.body.trim()
           ? 'paste'
@@ -85,10 +124,15 @@ export function ImportDialog({
             ? 'url'
             : null;
   const urlOnly = mode === 'url' || material === 'url';
-  const pdfFile = !!file && /\.pdf$/iu.test(file.name);
+  const pdfOnlySingle = files.length === 1 && /\.pdf$/iu.test(files[0].name);
+
   const update = (key: keyof typeof form, value: string) => {
     if (key === 'tags') setTagsTouched(true);
     setForm((previous) => ({ ...previous, [key]: value }));
+  };
+  const toggleLocalOnly = (checked: boolean) => {
+    setLocalOnly(checked);
+    if (checked) setTranslateToChinese(false);
   };
   const commitTags = () => (tagsTouched ? parseTags(form.tags) : initialTags);
   const metadata = () => ({
@@ -100,12 +144,22 @@ export function ImportDialog({
     url: form.url || undefined,
     tags: commitTags(),
   });
+
   const resetForNext = () => {
+    batchGeneration.current += 1;
     setResult(null);
+    setBatchItems(null);
+    batchStatusesRef.current = {};
+    setBatchStatuses({});
+    setBatchBusyIds({});
+    setBatchRowErrors({});
     setFailure(null);
-    setFile(null);
+    setFiles([]);
+    if (fileInput.current) fileInput.current.value = '';
     setTagsTouched(false);
     setTranslateToChinese(true);
+    setLocalOnly(false);
+    setSubmittedLocalOnly(false);
     setForm((previous) => ({
       ...previous,
       title: prefill ? previous.title : '',
@@ -115,86 +169,256 @@ export function ImportDialog({
       body: '',
     }));
   };
-  const chooseFile = (next: File | null) => {
-    setFile(next);
+
+  const applySelectedFiles = (incoming: FileList | null) => {
     setFailure(null);
     setResult(null);
-    if (!next) return;
-    if (next.size > MAX_UPLOAD_BYTES)
-      setFailure({
-        code: 'FILE_TOO_LARGE',
-        retained: false,
-        fileName: next.name,
-        byteSize: next.size,
-        message: `文件为 ${bytesText(next.size)}，超过 ${MAX_UPLOAD_MIB} MiB 上限；工作台不会上传它，服务端也会在接收阶段拒绝。请改用粘贴文本。`,
-      });
-  };
-  const removeFile = () => {
+    setBatchItems(null);
+    if (!incoming || incoming.length === 0) return;
+    const picked = Array.from(incoming);
     if (fileInput.current) fileInput.current.value = '';
-    chooseFile(null);
+    setFiles((previous) => {
+      const seen = new Set(previous.map(fileKey));
+      const merged = [...previous];
+      for (const item of picked) {
+        const key = fileKey(item);
+        if (!seen.has(key)) {
+          seen.add(key);
+          merged.push(item);
+        }
+      }
+      return merged;
+    });
   };
+
+  const removeFileAt = (targetIndex: number) => {
+    setFiles((previous) => previous.filter((_, index) => index !== targetIndex));
+    setFailure(null);
+  };
+
+  const clearFiles = () => {
+    if (fileInput.current) fileInput.current.value = '';
+    setFiles([]);
+    setFailure(null);
+  };
+
   const switchToPaste = () => {
     setMode('paste');
-    removeFile();
+    clearFiles();
   };
-  const submit = async (generateAfterSave = false) => {
+
+  const fetchBatchStatuses = useCallback(async (ids: string[], signal: AbortSignal, generation: number) => {
+    const entries = await Promise.all(
+      ids.map(async (id) => {
+        try {
+          const status = await rawPipelineStatus(id, signal);
+          return [id, status] as const;
+        } catch {
+          return null;
+        }
+      }),
+    );
+    if (signal.aborted || generation !== batchGeneration.current) return false;
+    const next: Record<string, RawPipelineStatus> = { ...batchStatusesRef.current };
+    const failedIds = new Set<string>();
+    entries.forEach((entry, index) => {
+      if (!entry) {
+        failedIds.add(ids[index]);
+        return;
+      }
+      next[entry[0]] = entry[1];
+    });
+    batchStatusesRef.current = next;
+    setBatchStatuses(next);
+    return ids.some((id) => {
+      const status = next[id];
+      return failedIds.has(id) || !status || isPipelineActive(status) || status.indexStatus.ftsStatus === 'pending';
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!batchItems || !batchRawIdsKey) return;
+    const ids = batchRawIdsKey.split(',');
+    const generation = batchGeneration.current;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let controller: AbortController | undefined;
+    let cancelled = false;
+    const cancelPending = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      controller?.abort();
+      controller = undefined;
+    };
+    const isHidden = () => document.visibilityState === 'hidden';
+    const run = async () => {
+      if (cancelled || isHidden()) return;
+      cancelPending();
+      const activeController = new AbortController();
+      controller = activeController;
+      const more = await fetchBatchStatuses(ids, activeController.signal, generation);
+      if (cancelled || activeController.signal.aborted || generation !== batchGeneration.current) return;
+      if (more && !isHidden()) {
+        timer = setTimeout(() => void run(), BATCH_POLL_INTERVAL_MS);
+      }
+    };
+    const onVisibility = () => {
+      if (isHidden()) cancelPending();
+      else void run();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    void run();
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibility);
+      cancelPending();
+    };
+  }, [batchItems, batchRawIdsKey, batchPollTick, fetchBatchStatuses]);
+
+  const handleRefreshBatch = async () => {
+    if (!batchRawIds.length || batchRefreshing) return;
+    setBatchRefreshing(true);
+    const generation = batchGeneration.current;
+    const controller = new AbortController();
+    try {
+      await fetchBatchStatuses(batchRawIds, controller.signal, generation);
+    } finally {
+      if (generation === batchGeneration.current) setBatchRefreshing(false);
+    }
+  };
+
+  const handleRetryBatch = async (rawId: string, stage: RawPipelineStage) => {
+    if (batchBusyIds[rawId]) return;
+    const generation = batchGeneration.current;
+    setBatchBusyIds((previous) => ({ ...previous, [rawId]: 'retry' }));
+    setBatchRowErrors((previous) => {
+      const next = { ...previous };
+      delete next[rawId];
+      return next;
+    });
+    try {
+      const updated = await retryRawPipeline(rawId, stage);
+      if (generation !== batchGeneration.current) return;
+      const next = { ...batchStatusesRef.current, [rawId]: updated };
+      batchStatusesRef.current = next;
+      setBatchStatuses(next);
+      if (isPipelineActive(updated) || updated.indexStatus.ftsStatus === 'pending')
+        setBatchPollTick((value) => value + 1);
+    } catch (error) {
+      if (generation !== batchGeneration.current) return;
+      setBatchRowErrors((previous) => ({
+        ...previous,
+        [rawId]: error instanceof Error ? error.message : '重试失败，请稍后重试。',
+      }));
+    } finally {
+      if (generation === batchGeneration.current) {
+        setBatchBusyIds((previous) => {
+          const next = { ...previous };
+          delete next[rawId];
+          return next;
+        });
+      }
+    }
+  };
+
+  const handleContinueBatchPdf = async (rawId: string) => {
+    if (batchBusyIds[rawId]) return;
+    const generation = batchGeneration.current;
+    setBatchBusyIds((previous) => ({ ...previous, [rawId]: 'continue_pdf' }));
+    setBatchRowErrors((previous) => {
+      const next = { ...previous };
+      delete next[rawId];
+      return next;
+    });
+    try {
+      const updated = await continueRawPdf(rawId);
+      if (generation !== batchGeneration.current) return;
+      const next = { ...batchStatusesRef.current, [rawId]: updated };
+      batchStatusesRef.current = next;
+      setBatchStatuses(next);
+      if (isPipelineActive(updated) || updated.indexStatus.ftsStatus === 'pending')
+        setBatchPollTick((value) => value + 1);
+    } catch (error) {
+      if (generation !== batchGeneration.current) return;
+      setBatchRowErrors((previous) => ({
+        ...previous,
+        [rawId]: error instanceof Error ? error.message : '提交继续识别失败，请稍后重试。',
+      }));
+    } finally {
+      if (generation === batchGeneration.current) {
+        setBatchBusyIds((previous) => {
+          const next = { ...previous };
+          delete next[rawId];
+          return next;
+        });
+      }
+    }
+  };
+
+  const submit = async () => {
     if (savingRef.current) return;
     savingRef.current = true;
     setFailure(null);
-    setGenerationFailure('');
     setSaving(true);
+    const chosenLocalOnly = localOnly;
+    setSubmittedLocalOnly(chosenLocalOnly);
     try {
-      if (mode !== 'url' && file) {
-        if (file.size > MAX_UPLOAD_BYTES) {
+      if (mode !== 'url' && files.length > 0) {
+        if (tooManyFiles) {
           setFailure({
-            code: 'FILE_TOO_LARGE',
+            code: 'TOO_MANY_FILES',
             retained: false,
-            fileName: file.name,
-            byteSize: file.size,
-            message: `文件为 ${bytesText(file.size)}，超过 ${MAX_UPLOAD_MIB} MiB 上限，未上传。`,
+            message: `单次批量导入最多支持 ${MAX_BATCH_FILES} 个文件（当前已选 ${files.length} 个），请先移除多余文件。`,
           });
           return;
         }
-        const payload = new FormData();
-        payload.append('metadata', JSON.stringify(metadata()));
-        payload.append('file', file, file.name);
-        const outcome = await apiForm<RawImportResult>('/api/raw/import', payload);
-        setResult(outcome);
-        // F03-04: sync the committed Raw with the parent right away, so closing the result
-        // panel (or continuing with another one) cannot leave the list and counters stale.
-        await onCommitted(outcome.raw);
-        if (generateAfterSave && !isPdfRaw(outcome.raw)) {
-          setGenerationRaw(outcome.raw);
-          try {
-            await onGenerate(outcome.raw);
-            setGenerationRaw(null);
-          } catch (problem) {
-            setGenerationFailure(problem instanceof Error ? problem.message : 'Wiki 草稿未生成，可用同一 Raw 重试。');
+        if (oversizedFiles.length > 0) {
+          const first = oversizedFiles[0];
+          setFailure({
+            code: 'FILE_TOO_LARGE',
+            retained: false,
+            fileName: first.name,
+            byteSize: first.size,
+            message: `文件「${first.name}」为 ${bytesText(first.size)}，超过 ${MAX_UPLOAD_MIB} MiB 上限，未上传。请先移除该文件或改用粘贴文本。`,
+          });
+          return;
+        }
+        if (files.length === 1) {
+          const outcome = await importRawFile(files[0], metadata(), { localOnly: chosenLocalOnly });
+          setResult(outcome);
+          await onCommitted(outcome.raw);
+        } else {
+          batchGeneration.current += 1;
+          const batch = await importRawFiles(files, metadata(), { localOnly: chosenLocalOnly });
+          batchStatusesRef.current = {};
+          setBatchStatuses({});
+          setBatchBusyIds({});
+          setBatchRowErrors({});
+          setBatchItems(batch.items);
+          for (const item of batch.items) {
+            const committedRaw = !('error' in item) ? item.raw : extractPendingLinkInfo(item).raw;
+            if (committedRaw) {
+              try {
+                await onCommitted(committedRaw);
+              } catch {
+                /* Keep showing batch outcome for all files. */
+              }
+            }
           }
         }
       } else if (material === 'paste') {
-        const raw = await api<Raw>('/api/raw', {
-          method: 'POST',
-          body: JSON.stringify({ ...metadata(), body: form.body }),
-        });
+        const raw = await createIngestedRaw({ ...metadata(), body: form.body, localOnly: chosenLocalOnly });
         await onCommitted(raw);
-        if (generateAfterSave) {
-          setGenerationRaw(raw);
-          try {
-            await onGenerate(raw);
-            setGenerationRaw(null);
-            onOpen(raw);
-          } catch (problem) {
-            setGenerationFailure(problem instanceof Error ? problem.message : 'Wiki 草稿未生成，可用同一 Raw 重试。');
-          }
-        } else onOpen(raw);
+        onOpen(raw);
       } else if (material === 'url') {
-        const { raw, translation } = await api<RawUrlImportResult>('/api/raw/import', {
-          method: 'POST',
-          body: JSON.stringify({ metadata: metadata(), translateToChinese: translateToChinese && !modelDisabled }),
+        const outcome = await importRawContent({
+          metadata: metadata(),
+          translateToChinese: !chosenLocalOnly && translateToChinese && !modelDisabled,
+          localOnly: chosenLocalOnly,
         });
-        await onCommitted(raw);
-        onOpen(raw, translation);
+        await onCommitted(outcome.raw);
+        onOpen(outcome.raw, 'translation' in outcome ? outcome.translation : undefined);
       } else {
         setFailure({
           code: 'IMPORT_MATERIAL_REQUIRED',
@@ -218,6 +442,25 @@ export function ImportDialog({
       setSaving(false);
     }
   };
+
+  const submitLabel = saving
+    ? urlOnly
+      ? '正在读取网页…'
+      : files.length > 1
+        ? `正在导入 ${files.length} 个文件…`
+        : '正在导入…'
+    : localOnly
+      ? urlOnly
+        ? '从网页仅本地归档'
+        : files.length > 1
+          ? `仅本地归档（${files.length} 个文件）`
+          : '仅本地归档'
+      : urlOnly
+        ? '从网页导入并整理'
+        : files.length > 1
+          ? `导入 ${files.length} 个文件并自动整理`
+          : '导入资料';
+
   return (
     <MotionDialog
       onScrimMouseDown={(event) => {
@@ -233,7 +476,7 @@ export function ImportDialog({
         <div>
           <p className="eyebrow">{prefill ? '重新导入 Raw' : '新建 Raw'}</p>
           <h2 id="import-title">{prefill ? `重新导入「${prefill.title}」` : '导入原始资料'}</h2>
-          <p>原文保存到本机；上传文件时原件按原始字节保留，正文由解析器提取后入库。</p>
+          <p>默认保存后自动建立本地检索索引并启动后台整理；勾选「仅本地归档」则不调用外部模型。</p>
         </div>
         <button className="icon-button" aria-label="关闭" disabled={saving} onClick={onClose}>
           ×
@@ -245,38 +488,26 @@ export function ImportDialog({
           {prefill.assetId ? ' 如需按文件导入，请重新选择原文件。' : ''}
         </p>
       )}
-      {result && generationFailure && generationRaw && (
-        <div className="form-error" role="alert">
-          <b>Raw 已保存，Wiki 草稿未生成</b>
-          <p>{generationFailure}</p>
-          <button
-            type="button"
-            className="secondary-button"
-            disabled={saving}
-            onClick={async () => {
-              setSaving(true);
-              setGenerationFailure('');
-              try {
-                await onGenerate(generationRaw);
-                setGenerationRaw(null);
-              } catch (problem) {
-                setGenerationFailure(problem instanceof Error ? problem.message : 'Wiki 草稿未生成，可重试。');
-              } finally {
-                setSaving(false);
-              }
-            }}
-          >
-            用同一 Raw 重试
-          </button>
-          <small>
-            Raw ID：<code>{generationRaw.id}</code>
-          </small>
-        </div>
-      )}{' '}
-      {result ? (
+      {batchItems ? (
+        <BatchResultPanel
+          items={batchItems}
+          localOnly={submittedLocalOnly}
+          statuses={batchStatuses}
+          busyIds={batchBusyIds}
+          rowErrors={batchRowErrors}
+          refreshing={batchRefreshing}
+          onRefresh={() => void handleRefreshBatch()}
+          onRetry={(rawId, stage) => void handleRetryBatch(rawId, stage)}
+          onContinuePdf={(rawId) => void handleContinueBatchPdf(rawId)}
+          onOpenRaw={(raw) => onOpen(raw)}
+          onAgain={resetForNext}
+          onClose={onClose}
+        />
+      ) : result ? (
         <ResultPanel
           result={result}
           prefill={!!prefill}
+          localOnly={submittedLocalOnly}
           onClose={onClose}
           onOpen={() => onOpen(result.raw)}
           onAgain={resetForNext}
@@ -310,7 +541,7 @@ export function ImportDialog({
               className={`dialog-tab ${mode === 'file' ? 'active' : ''}`}
               onClick={() => setMode('file')}
             >
-              上传文件<small>Markdown / TXT / DOCX / PDF</small>
+              上传文件<small>单选或批量（最多 5 个）</small>
             </button>
             <button
               type="button"
@@ -320,7 +551,7 @@ export function ImportDialog({
               className={`dialog-tab ${mode === 'url' ? 'active' : ''}`}
               onClick={() => {
                 setMode('url');
-                removeFile();
+                clearFiles();
               }}
             >
               网页链接<small>从公开网页读取原文</small>
@@ -329,7 +560,7 @@ export function ImportDialog({
           <form
             onSubmit={(event) => {
               event.preventDefault();
-              void submit(false);
+              void submit();
             }}
           >
             {failure && !failure.committed && (
@@ -360,7 +591,7 @@ export function ImportDialog({
                   onChange={(event) => update('title', event.target.value)}
                   required={material === 'paste'}
                   maxLength={300}
-                  placeholder="例如：经销商订货流程访谈纪要"
+                  placeholder={files.length > 1 ? '批量上传时留空将使用各自文件名' : '例如：经销商订货流程访谈纪要'}
                   data-autofocus
                 />
               </label>
@@ -421,12 +652,16 @@ export function ImportDialog({
                 <label className="raw-translate-choice span-two">
                   <input
                     type="checkbox"
-                    checked={translateToChinese && !modelDisabled}
-                    disabled={!!modelDisabled}
+                    checked={!localOnly && translateToChinese && !modelDisabled}
+                    disabled={localOnly || !!modelDisabled}
                     onChange={(event) => setTranslateToChinese(event.target.checked)}
                   />
                   翻译成中文（会调用已配置模型）
-                  {modelDisabled && <small>{modelDisabled}</small>}
+                  {localOnly ? (
+                    <small>已勾选「仅本地归档」，自动跳过网页翻译</small>
+                  ) : (
+                    modelDisabled && <small>{modelDisabled}</small>
+                  )}
                 </label>
               )}
               <label className="field span-two">
@@ -457,110 +692,96 @@ export function ImportDialog({
               )}
               {mode === 'file' && (
                 <div className="field span-two file-picker">
-                  <span>原文件（可选）</span>
+                  <span>原文件（支持单选或多选，最多 {MAX_BATCH_FILES} 个）</span>
                   <input
                     ref={fileInput}
                     type="file"
+                    multiple
                     accept={ACCEPTED_FILES}
-                    onChange={(event) => chooseFile(event.target.files?.[0] ?? null)}
+                    onChange={(event) => applySelectedFiles(event.target.files)}
                   />
                   <span className="field-hint">
                     支持 Markdown（.md/.markdown）、TXT（.txt，严格 UTF-8）、DOCX、PDF；单个文件上限 {MAX_UPLOAD_MIB}{' '}
-                    MiB，提取正文上限 {MAX_BODY_CHARS.toLocaleString()} 字符。扫描版 PDF 可以逐页阅读，加密 PDF
-                    暂不支持。
+                    MiB，提取正文上限 {MAX_BODY_CHARS.toLocaleString()} 字符。扫描版 PDF 默认自动识别前 10
+                    页，其余页可按需续识。
                   </span>
                 </div>
               )}
-              {file && (
-                <div className="file-picked span-two">
-                  本次使用文件 <b>{file.name}</b>
-                  <span>{bytesText(file.size)}</span>
-                  <button type="button" className="text-button" onClick={removeFile}>
-                    移除文件
-                  </button>
+              {files.length > 0 && (
+                <div className="file-picked-list span-two" aria-label="已选文件列表">
+                  <div className="file-picked-summary">
+                    <span>
+                      已选 {files.length} / {MAX_BATCH_FILES} 个文件
+                      {tooManyFiles && <b className="file-error-text">（超过单次上限，请移除多余文件）</b>}
+                    </span>
+                    {files.length > 1 && (
+                      <button type="button" className="text-button" onClick={clearFiles}>
+                        清空已选
+                      </button>
+                    )}
+                  </div>
+                  <ul>
+                    {files.map((item, index) => {
+                      const oversized = item.size > MAX_UPLOAD_BYTES;
+                      return (
+                        <li key={fileKey(item)} className={`file-picked ${oversized ? 'oversized' : ''}`}>
+                          <span className="file-picked-name">
+                            <b>{item.name}</b>
+                            <small>{bytesText(item.size)}</small>
+                            {oversized && (
+                              <small className="file-error-text">超过 {MAX_UPLOAD_MIB} MiB 上限，无法上传</small>
+                            )}
+                          </span>
+                          <button
+                            type="button"
+                            className="text-button"
+                            aria-label={`移除 ${item.name}`}
+                            onClick={() => removeFileAt(index)}
+                          >
+                            移除
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
                 </div>
               )}
-              {!file && material === 'paste' && (
+              {files.length === 0 && material === 'paste' && (
                 <p className="field-hint span-two">本次使用已粘贴的正文。链接只记作来源。</p>
               )}
+              <label className="raw-local-only-choice span-two">
+                <input
+                  type="checkbox"
+                  checked={localOnly}
+                  onChange={(event) => toggleLocalOnly(event.target.checked)}
+                />
+                <span>
+                  仅本地归档（不调用外部模型）
+                  <small>仅建立本地 FTS5 检索索引，跳过网页翻译、扫描 PDF 自动识别与后台来源笔记整理。</small>
+                </span>
+              </label>
             </fieldset>
-            {generationFailure && generationRaw && (
-              <div className="form-error" role="alert">
-                <b>Raw 已保存，Wiki 草稿未生成</b>
-                <p>{generationFailure}</p>
-                <button
-                  type="button"
-                  className="secondary-button"
-                  disabled={saving}
-                  onClick={async () => {
-                    setSaving(true);
-                    setGenerationFailure('');
-                    try {
-                      await onGenerate(generationRaw);
-                      setGenerationRaw(null);
-                      onOpen(generationRaw);
-                    } catch (problem) {
-                      setGenerationFailure(problem instanceof Error ? problem.message : 'Wiki 草稿未生成，可重试。');
-                    } finally {
-                      setSaving(false);
-                    }
-                  }}
-                >
-                  用同一 Raw 重试
-                </button>
-                <small>
-                  Raw ID：<code>{generationRaw.id}</code>
-                </small>
-              </div>
-            )}
             <div className="dialog-footer">
               <span>
-                {urlOnly
-                  ? '先从网页保存 Raw，之后可单独发起整理'
-                  : pdfFile
-                    ? '保存后可逐页阅读，并按需发起 AI 页理解'
-                    : file
-                      ? '原件、正文与来源关联都写入后才显示导入成功'
-                      : '正文写入后不可由 AI 改写'}
+                {localOnly
+                  ? '零外部模型调用 · 仅建立本地检索索引'
+                  : pdfOnlySingle
+                    ? '保存后自动索引，扫描 PDF 默认识别前 10 页，不自动写正式 Wiki'
+                    : files.length > 1
+                      ? '批量保存后逐条建立本地索引并启动后台整理'
+                      : '保存后自动建立本地索引并启动后台整理，不自动写正式 Wiki'}
               </span>
               <div>
                 <button type="button" className="secondary-button" onClick={onClose} disabled={saving}>
                   取消
                 </button>
-                {urlOnly ? (
-                  <button type="submit" className="primary-button" disabled={saving}>
-                    {saving ? '正在读取网页…' : '从网页导入 Raw'}
-                  </button>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      className={pdfFile ? 'primary-button' : 'secondary-button'}
-                      disabled={saving}
-                      onClick={(event) => {
-                        const form = event.currentTarget.form;
-                        if (form?.reportValidity()) void submit(false);
-                      }}
-                    >
-                      {saving ? '正在保存…' : '仅保存 Raw'}
-                    </button>
-                    {!pdfFile && (
-                      <button
-                        type="button"
-                        className="primary-button"
-                        disabled={saving || !!modelDisabled}
-                        title={modelDisabled}
-                        onClick={(event) => {
-                          const form = event.currentTarget.form;
-                          if (form?.reportValidity()) void submit(true);
-                        }}
-                      >
-                        {saving ? '正在处理…' : '保存并生成 Wiki 草稿'}
-                      </button>
-                    )}
-                    {!pdfFile && modelDisabled && <small className="field-help">{modelDisabled}</small>}
-                  </>
-                )}
+                <button
+                  type="submit"
+                  className="primary-button"
+                  disabled={saving || tooManyFiles || oversizedFiles.length > 0}
+                >
+                  {submitLabel}
+                </button>
               </div>
             </div>
           </form>

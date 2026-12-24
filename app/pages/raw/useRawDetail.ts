@@ -13,8 +13,21 @@ import {
   draftView,
   reconcileExtractionStorage,
 } from '../../api';
-import { rawIndexStatus, rebuildRawIndex, type RawIndexStatus } from '../../api/wiki';
+import {
+  continueRawPdf,
+  getRawNote,
+  rebuildRawIndex,
+  retryRawPipeline,
+  type ContinuePdfOptions,
+  type RawIndexStatus,
+  type RawNote,
+  type RawPipelineStage,
+  type RawPipelineStatus,
+} from '../../api/wiki';
+import { isPipelineActive } from './ImportResultPanels';
 import { isPdfRaw, isScannedPdf } from './rawPdf';
+
+const PIPELINE_POLL_INTERVAL_MS = 1500;
 export type RawDetailProps = {
   initialOriginal?: boolean;
   initialCitation?: RawCitationTarget | null;
@@ -32,6 +45,7 @@ export type RawDetailProps = {
   onOpenDraft: (draftId: string) => void;
   onBodySaved: (raw: Raw) => void;
   onOpenAsk?: () => void;
+  onPipelineStatusChange?: (rawId: string, status: RawPipelineStatus) => void;
 };
 export function useRawDetail({
   initialOriginal = false,
@@ -41,6 +55,7 @@ export function useRawDetail({
   state,
   job,
   onStorageReconciled,
+  onPipelineStatusChange,
 }: RawDetailProps) {
   const modelDisabled = useLlmDisabled();
   const [editing, setEditing] = useState(false);
@@ -218,56 +233,234 @@ export function useRawDetail({
     };
   }, [storedJobId]);
   const meetingOnly = item.origin !== undefined;
+  const [detailTab, setDetailTab] = useState<'source' | 'note'>('source');
+  useEffect(() => {
+    setDetailTab('source');
+  }, [item.id]);
   const [indexStatus, setIndexStatus] = useState<RawIndexStatus | null>(null);
   const [indexError, setIndexError] = useState('');
   const [indexLoading, setIndexLoading] = useState(false);
   const [indexRebuilding, setIndexRebuilding] = useState(false);
+  const [pipelineStatus, setPipelineStatus] = useState<RawPipelineStatus | null>(null);
+  const [rawNote, setRawNote] = useState<RawNote | null>(null);
+  const [pipelineError, setPipelineError] = useState('');
+  const [pipelineActionBusy, setPipelineActionBusy] = useState<RawPipelineStage | 'continue_pdf' | null>(null);
+  const [pipelineActionError, setPipelineActionError] = useState('');
   const [indexReload, setIndexReload] = useState(0);
   const indexRebuildGeneration = useRef(0);
+  const pipelineGeneration = useRef(0);
+  const pipelineActiveRef = useRef(false);
+  pipelineActiveRef.current = isPipelineActive(pipelineStatus);
+  const onPipelineStatusChangeRef = useRef(onPipelineStatusChange);
+  onPipelineStatusChangeRef.current = onPipelineStatusChange;
+  const applyPipelineStatus = (targetId: string, next: RawPipelineStatus) => {
+    setPipelineStatus(next);
+    setIndexStatus(next.indexStatus);
+    onPipelineStatusChangeRef.current?.(targetId, next);
+  };
+
+  const safeReadError = (problem: unknown) => {
+    if (problem instanceof ApiError && [403, 404, 409].includes(problem.status)) {
+      return problem.status === 403
+        ? '当前来源受限，无法读取检索索引状态。'
+        : problem.status === 404
+          ? '未找到这条资料的检索索引状态。'
+          : '资料状态已变化，请刷新后再查看索引状态。';
+    }
+    return problem instanceof Error ? problem.message : '无法读取本地检索索引状态。';
+  };
+
+  const safeActionError = (problem: unknown, fallback: string) => {
+    if (problem instanceof ApiError && [400, 403, 404, 409].includes(problem.status)) {
+      return problem.message || fallback;
+    }
+    return problem instanceof Error ? problem.message : fallback;
+  };
+
   useEffect(() => {
     indexRebuildGeneration.current += 1;
+    pipelineGeneration.current += 1;
     setIndexRebuilding(false);
+    setPipelineActionBusy(null);
+    setPipelineActionError('');
     if (meetingOnly) {
       setIndexStatus(null);
       setIndexError('');
       setIndexLoading(false);
+      setPipelineStatus(null);
+      setRawNote(null);
+      setPipelineError('');
       return;
     }
+    const generation = pipelineGeneration.current;
     const controller = new AbortController();
     setIndexStatus(null);
     setIndexError('');
     setIndexLoading(true);
-    void rawIndexStatus(item.id, controller.signal)
+    setPipelineStatus(null);
+    setRawNote(null);
+    setPipelineError('');
+    void getRawNote(item.id, controller.signal)
       .then((result) => {
-        if (controller.signal.aborted) return;
-        setIndexStatus(result);
+        if (controller.signal.aborted || generation !== pipelineGeneration.current) return;
+        setRawNote(result.note);
+        applyPipelineStatus(item.id, result.status);
         setIndexError('');
+        setPipelineError('');
       })
       .catch((problem: unknown) => {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || generation !== pipelineGeneration.current) return;
+        const message = safeReadError(problem);
         setIndexStatus(null);
-        if (problem instanceof ApiError && [403, 404, 409].includes(problem.status)) {
-          setIndexError(
-            problem.status === 403
-              ? '当前来源受限，无法读取检索索引状态。'
-              : problem.status === 404
-                ? '未找到这条资料的检索索引状态。'
-                : '资料状态已变化，请刷新后再查看索引状态。',
-          );
-        } else {
-          setIndexError(problem instanceof Error ? problem.message : '无法读取本地检索索引状态。');
-        }
+        setPipelineStatus(null);
+        setRawNote(null);
+        setIndexError(message);
+        setPipelineError(message);
       })
       .finally(() => {
-        if (!controller.signal.aborted) setIndexLoading(false);
+        if (!controller.signal.aborted && generation === pipelineGeneration.current) setIndexLoading(false);
       });
     return () => {
       indexRebuildGeneration.current += 1;
+      pipelineGeneration.current += 1;
       controller.abort();
     };
   }, [meetingOnly, item.id, item.bodySha256, item.bodyRevision, indexReload]);
+
+  const shouldPollPipeline = !meetingOnly && isPipelineActive(pipelineStatus);
+  useEffect(() => {
+    if (!shouldPollPipeline) return;
+    const generation = pipelineGeneration.current;
+    const targetId = item.id;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let controller: AbortController | undefined;
+    const cancelPending = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      controller?.abort();
+      controller = undefined;
+    };
+    const schedule = () => {
+      if (cancelled || document.visibilityState === 'hidden' || !pipelineActiveRef.current) return;
+      timer = setTimeout(() => void poll(), PIPELINE_POLL_INTERVAL_MS);
+    };
+    const poll = async () => {
+      timer = undefined;
+      if (cancelled || document.visibilityState === 'hidden') return;
+      const activeController = new AbortController();
+      controller = activeController;
+      try {
+        const result = await getRawNote(targetId, activeController.signal);
+        if (cancelled || activeController.signal.aborted || generation !== pipelineGeneration.current) return;
+        setRawNote(result.note);
+        applyPipelineStatus(targetId, result.status);
+        setIndexError('');
+        setPipelineError('');
+        if (isPipelineActive(result.status)) schedule();
+      } catch (problem: unknown) {
+        if (cancelled || activeController.signal.aborted || generation !== pipelineGeneration.current) return;
+        setPipelineError(safeReadError(problem));
+        schedule();
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        cancelPending();
+      } else if (pipelineActiveRef.current) {
+        cancelPending();
+        void poll();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    schedule();
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibility);
+      cancelPending();
+    };
+  }, [shouldPollPipeline, item.id, item.bodySha256, item.bodyRevision]);
+
+  const retryPipelineStage = async (stage: RawPipelineStage) => {
+    if (meetingOnly || pipelineActionBusy) return;
+    const generation = pipelineGeneration.current;
+    const targetId = item.id;
+    setPipelineActionBusy(stage);
+    setPipelineActionError('');
+    if (stage === 'index') {
+      setIndexRebuilding(true);
+      setIndexError('');
+    }
+    try {
+      const updated = await retryRawPipeline(targetId, stage);
+      if (generation !== pipelineGeneration.current) return;
+      applyPipelineStatus(targetId, updated);
+      setIndexError('');
+      setPipelineError('');
+      if (!isPipelineActive(updated)) {
+        const controller = new AbortController();
+        try {
+          const refreshed = await getRawNote(targetId, controller.signal);
+          if (generation === pipelineGeneration.current) {
+            setRawNote(refreshed.note);
+            applyPipelineStatus(targetId, refreshed.status);
+          }
+        } catch {
+          /* Keep updated status snapshot returned by retry. */
+        }
+      }
+    } catch (problem: unknown) {
+      if (generation !== pipelineGeneration.current) return;
+      const message = safeActionError(problem, '重试失败，请稍后再试。');
+      setPipelineActionError(message);
+      if (stage === 'index') setIndexError(message);
+    } finally {
+      if (generation === pipelineGeneration.current) {
+        setPipelineActionBusy(null);
+        if (stage === 'index') setIndexRebuilding(false);
+      }
+    }
+  };
+
+  const continuePdfScan = async (options?: ContinuePdfOptions) => {
+    if (meetingOnly || pipelineActionBusy) return;
+    const generation = pipelineGeneration.current;
+    const targetId = item.id;
+    setPipelineActionBusy('continue_pdf');
+    setPipelineActionError('');
+    try {
+      const updated = await continueRawPdf(targetId, options);
+      if (generation !== pipelineGeneration.current) return;
+      applyPipelineStatus(targetId, updated);
+      setPipelineError('');
+      if (!isPipelineActive(updated)) {
+        const controller = new AbortController();
+        try {
+          const refreshed = await getRawNote(targetId, controller.signal);
+          if (generation === pipelineGeneration.current) {
+            setRawNote(refreshed.note);
+            applyPipelineStatus(targetId, refreshed.status);
+          }
+        } catch {
+          /* Keep updated status snapshot returned by continue-pdf. */
+        }
+      }
+    } catch (problem: unknown) {
+      if (generation !== pipelineGeneration.current) return;
+      setPipelineActionError(safeActionError(problem, '提交继续识别失败，请稍后再试。'));
+    } finally {
+      if (generation === pipelineGeneration.current) setPipelineActionBusy(null);
+    }
+  };
+
   const handleRebuildIndex = async () => {
     if (meetingOnly || indexRebuilding) return;
+    if (pipelineStatus?.availableActions.includes('retry_index')) {
+      await retryPipelineStage('index');
+      return;
+    }
     const generation = ++indexRebuildGeneration.current;
     const targetId = item.id;
     setIndexRebuilding(true);
@@ -392,10 +585,19 @@ export function useRawDetail({
     savingState,
     savingError,
     meetingOnly,
+    detailTab,
+    setDetailTab,
     indexStatus,
     indexError,
     indexLoading,
     indexRebuilding,
+    pipelineStatus,
+    rawNote,
+    pipelineError,
+    pipelineActionBusy,
+    pipelineActionError,
+    retryPipelineStage,
+    continuePdfScan,
     handleRebuildIndex,
     refreshIndexStatus,
     acquiredRevision,

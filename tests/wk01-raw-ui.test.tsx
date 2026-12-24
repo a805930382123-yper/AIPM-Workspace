@@ -116,22 +116,39 @@ test('RawDetail renders pending, ready, empty_body, failed+rebuild states and ke
   t.mock.method(globalThis, 'fetch', async (input: unknown, init?: RequestInit) => {
     const url = String(input);
     if (url === '/api/llm/availability') return json({ heavy: { available: true } });
-    if (url === `/api/raw/${encodeURIComponent(raw.id)}/index-status`) {
-      statusCalls++;
+    if (url === `/api/raw/${encodeURIComponent(raw.id)}/note`) {
       if (mode === '403') return errJson('RESTRICTED', '来源受限', 403);
       if (mode === '404') return errJson('NOT_FOUND', '未找到', 404);
       if (mode === '409') return errJson('CONFLICT', '版本冲突', 409);
-      if (mode === 'pending') return json(makeStatus(raw.id, { ftsStatus: 'pending', chunkCount: 0 }));
-      if (mode === 'ready') return json(makeStatus(raw.id, { ftsStatus: 'ready', chunkCount: 3 }));
-      if (mode === 'empty_body')
-        return json(makeStatus(raw.id, { ftsStatus: 'empty_body', chunkCount: 0, unlocatedPages: [1, 2] }));
-      return json(
-        makeStatus(raw.id, {
-          ftsStatus: 'failed',
-          chunkCount: 0,
-          error: { code: 'RAW_INDEX_FAILED', message: '原文索引失败，请重试。' },
-        }),
-      );
+      statusCalls++;
+      const indexStatus =
+        mode === 'pending'
+          ? makeStatus(raw.id, { ftsStatus: 'pending', chunkCount: 0 })
+          : mode === 'ready'
+            ? makeStatus(raw.id, { ftsStatus: 'ready', chunkCount: 3 })
+            : mode === 'empty_body'
+              ? makeStatus(raw.id, { ftsStatus: 'empty_body', chunkCount: 0, unlocatedPages: [1, 2] })
+              : makeStatus(raw.id, {
+                  ftsStatus: 'failed',
+                  chunkCount: 0,
+                  error: { code: 'RAW_INDEX_FAILED', message: '原文索引失败，请重试。' },
+                });
+      return json({
+        note: null,
+        status: {
+          contractVersion: 1,
+          rawId: raw.id,
+          bodySha256: raw.bodySha256,
+          bodyRevision: raw.bodyRevision ?? 0,
+          localOnly: false,
+          strategy: 'light',
+          indexStatus,
+          noteStatus: 'idle',
+          wikiMaintenanceStatus: 'deferred_to_wk03',
+          availableActions: [],
+          updatedAt: now,
+        },
+      });
     }
     if (url === `/api/raw/${encodeURIComponent(raw.id)}/index-rebuild` && init?.method === 'POST') {
       rebuildCalls++;
@@ -226,7 +243,24 @@ test('RawDetail highlights PDF citation pageNumber and hides old page link after
   t.mock.method(globalThis, 'fetch', async (input: unknown) => {
     const url = String(input);
     if (url === '/api/llm/availability') return json({ heavy: { available: true } });
-    if (url.endsWith('/index-status')) return json(makeStatus(pdfRaw.id, { bodySha256: sha('p') }));
+    if (url.endsWith('/note')) {
+      return json({
+        note: null,
+        status: {
+          contractVersion: 1,
+          rawId: pdfRaw.id,
+          bodySha256: sha('p'),
+          bodyRevision: 0,
+          localOnly: false,
+          strategy: 'light',
+          indexStatus: makeStatus(pdfRaw.id, { bodySha256: sha('p') }),
+          noteStatus: 'idle',
+          wikiMaintenanceStatus: 'deferred_to_wk03',
+          availableActions: [],
+          updatedAt: now,
+        },
+      });
+    }
     if (url.includes('/pdf/')) return json({ pages: [] });
     return json({});
   });
@@ -569,7 +603,24 @@ test('App routes from RawDetail ready action straight to Wiki ask view', async (
     if (url === '/api/llm/availability') return json({ heavy: { available: true } });
     if (url === '/api/raw?summary=true') return json({ items: [raw] });
     if (url === `/api/raw/${raw.id}`) return json(raw);
-    if (url === `/api/raw/${raw.id}/index-status`) return json(makeStatus(raw.id, { ftsStatus: 'ready' }));
+    if (url === `/api/raw/${raw.id}/note`) {
+      return json({
+        note: null,
+        status: {
+          contractVersion: 1,
+          rawId: raw.id,
+          bodySha256: raw.bodySha256,
+          bodyRevision: 0,
+          localOnly: false,
+          strategy: 'light',
+          indexStatus: makeStatus(raw.id, { ftsStatus: 'ready' }),
+          noteStatus: 'idle',
+          wikiMaintenanceStatus: 'deferred_to_wk03',
+          availableActions: [],
+          updatedAt: now,
+        },
+      });
+    }
     if (url === '/api/stats')
       return json({
         rawCount: 1,

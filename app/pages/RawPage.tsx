@@ -9,6 +9,7 @@ import { RawDetail } from './raw/RawDetail';
 import { SynthesisDialog } from './raw/SynthesisDialog';
 import { ImportDialog } from './raw/ImportDialog';
 import { DeleteDialog } from './raw/DeleteDialog';
+import { noteStatusMeta } from './raw/ImportResultPanels';
 export function RawPage({
   initialOriginal,
   initialCitation,
@@ -53,6 +54,8 @@ export function RawPage({
     setSynthesisOpen,
     sourcePages,
     pendingWorkflows,
+    pipelineStatuses,
+    updatePipelineStatus,
     openSynthesis,
     dialogOpen,
     closeDialogs,
@@ -198,6 +201,8 @@ export function RawPage({
             <div className="raw-list">
               {filteredItems.map((item) => {
                 const state = processing[item.id];
+                const pipeline = !item.origin ? pipelineStatuses[item.id] : undefined;
+                const pipelineBadge = pipeline ? noteStatusMeta(pipeline.noteStatus) : null;
                 return (
                   <button
                     key={item.id}
@@ -220,6 +225,8 @@ export function RawPage({
                         {state && state.status !== 'unprocessed'
                           ? ` · ${state.status === 'processing' ? '上次保存状态：' : ''}${rawStatusLabels[state.status]}`
                           : ''}
+                        {pipeline?.indexStatus.ftsStatus === 'ready' ? ' · 已可问答' : ''}
+                        {pipelineBadge && pipeline?.noteStatus !== 'idle' ? ` · 笔记${pipelineBadge.label}` : ''}
                       </small>
                     </span>
                   </button>
@@ -250,6 +257,7 @@ export function RawPage({
               onDelete={() => setDeletingItem(selected)}
               onOpenDraft={onOpenDraft}
               onOpenAsk={onOpenAsk}
+              onPipelineStatusChange={updatePipelineStatus}
               onBodySaved={
                 onBodySaved ??
                 (() => {

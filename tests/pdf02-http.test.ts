@@ -248,7 +248,7 @@ async function fixture() {
   const upload = async (bytes: Buffer, title: string) => {
     const form = new FormData();
     form.set('file', new Blob([new Uint8Array(bytes)]), 'fixture.pdf');
-    form.set('metadata', JSON.stringify({ title, sourceType: 'report' }));
+    form.set('metadata', JSON.stringify({ title, sourceType: 'report', autoOrganize: false }));
     const result = await request('/api/raw/import', form);
     assert.equal(result.status, 201, JSON.stringify(result));
     return result.json.raw;

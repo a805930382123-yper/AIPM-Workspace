@@ -208,8 +208,8 @@ export class RawStore {
     );
   }
 
-  async create(input: RawInput): Promise<RawRecord> {
-    return this.createWithId(randomUUID(), input, false);
+  async create(input: RawInput, options: { localOnly?: boolean } = {}): Promise<RawRecord> {
+    return this.createWithId(randomUUID(), input, false, !options.localOnly && input.sourceType !== 'meeting');
   }
 
   async createDemo(id: string, input: RawInput): Promise<RawRecord> {
@@ -283,7 +283,7 @@ export class RawStore {
     return record;
   }
 
-  private async createWithId(id: string, input: RawInput, isDemo: boolean): Promise<RawRecord> {
+  private async createWithId(id: string, input: RawInput, isDemo: boolean, notifyReview = true): Promise<RawRecord> {
     const existing = await this.get(id);
     if (existing) {
       await this.saveImportedMedia(existing, input.webImageArtifacts);
@@ -310,7 +310,7 @@ export class RawStore {
       await rm(temp, { force: true }).catch(() => undefined);
       throw error;
     }
-    if (!isDemo) this.notifySaved('new_source', record);
+    if (!isDemo && notifyReview) this.notifySaved('new_source', record);
     await this.syncSearch(id);
     await this.saveImportedMedia(record, webImageArtifacts);
     return record;

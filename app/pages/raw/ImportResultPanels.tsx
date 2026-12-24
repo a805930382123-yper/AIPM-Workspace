@@ -1,16 +1,148 @@
 import type { Raw, RawImportResult } from '../../api';
 import { bytesText, formatLabels } from '../../api';
+import type {
+  PdfScanProgress,
+  RawBatchImportResult,
+  RawIndexStatus,
+  RawPipelineAction,
+  RawPipelineStage,
+  RawPipelineStatus,
+} from '../../api/wiki';
 import { isScannedPdf } from './rawPdf';
 import type { ImportFailure } from './ImportDialog';
+
+export const noteStrategyLabels: Record<NonNullable<RawPipelineStatus['strategy']>, string> = {
+  light: '轻量',
+  standard: '标准',
+  deep: '深度',
+};
+
+export const pipelineStageLabels: Record<RawPipelineStage, string> = {
+  index: '本地索引',
+  note: '来源笔记整理',
+  pdf_scan: '扫描 PDF 识别',
+};
+
+export function noteStatusMeta(status: RawPipelineStatus['noteStatus']): {
+  label: string;
+  tone: 'idle' | 'local' | 'pending' | 'partial' | 'ready' | 'failed' | 'empty';
+} {
+  switch (status) {
+    case 'local_only':
+      return { label: '仅本地归档', tone: 'local' };
+    case 'queued':
+      return { label: '整理排队中', tone: 'pending' };
+    case 'running':
+      return { label: '整理中', tone: 'pending' };
+    case 'partial':
+      return { label: '部分完成', tone: 'partial' };
+    case 'ready':
+      return { label: '已完成', tone: 'ready' };
+    case 'failed':
+      return { label: '整理失败', tone: 'failed' };
+    case 'skipped_no_model':
+      return { label: '未配置模型', tone: 'empty' };
+    case 'skipped_empty':
+      return { label: '无可用正文', tone: 'empty' };
+    default:
+      return { label: '未开始', tone: 'idle' };
+  }
+}
+
+export function indexStatusMeta(indexStatus?: RawIndexStatus | null): {
+  label: string;
+  tone: 'pending' | 'ready' | 'empty' | 'failed' | 'idle';
+} {
+  if (!indexStatus) return { label: '索引状态读取中', tone: 'idle' };
+  switch (indexStatus.ftsStatus) {
+    case 'ready':
+      return { label: '已可检索问答', tone: 'ready' };
+    case 'pending':
+      return { label: '索引中', tone: 'pending' };
+    case 'empty_body':
+      return { label: '无可用正文', tone: 'empty' };
+    case 'failed':
+      return { label: '索引失败', tone: 'failed' };
+    default:
+      return { label: '未开始', tone: 'idle' };
+  }
+}
+
+export function isPipelineActive(status?: RawPipelineStatus | null): boolean {
+  return !!status && (status.noteStatus === 'queued' || status.noteStatus === 'running');
+}
+
+export function formatPages(pages: number[]): string {
+  if (pages.length === 0) return '无';
+  return `第 ${pages.join('、')} 页`;
+}
+
+export function pdfGapSummary(pdfScan?: PdfScanProgress): string {
+  if (!pdfScan) return '';
+  if (pdfScan.unprocessedPages.length > 0) {
+    return `已自动识别前 ${pdfScan.autoCap} 页，剩余 ${pdfScan.unprocessedPages.length} 页可按需续识`;
+  }
+  if (pdfScan.failedPages.length > 0) {
+    return `仍有 ${pdfScan.failedPages.length} 页识别失败，可重试失败页`;
+  }
+  return `扫描页已全部处理（共 ${pdfScan.pageCount} 页）`;
+}
+
+export function preferredRetryStage(status?: RawPipelineStatus | null): RawPipelineStage | null {
+  if (!status) return null;
+  if (status.failedStage) {
+    if (status.failedStage === 'index' && status.availableActions.includes('retry_index')) return 'index';
+    if (status.failedStage === 'pdf_scan' && status.availableActions.includes('retry_pdf')) return 'pdf_scan';
+    if (status.failedStage === 'note' && status.availableActions.includes('retry_note')) return 'note';
+  }
+  if (status.availableActions.includes('retry_pdf')) return 'pdf_scan';
+  if (status.availableActions.includes('retry_note')) return 'note';
+  if (status.availableActions.includes('retry_index')) return 'index';
+  return null;
+}
+
+export function actionLabel(action: RawPipelineAction): string {
+  switch (action) {
+    case 'retry_index':
+      return '重试索引';
+    case 'retry_note':
+      return '重试整理';
+    case 'retry_pdf':
+      return '重试失败扫描页';
+    case 'continue_pdf':
+      return '继续识别其余扫描页';
+  }
+}
+
+export type BatchImportItem = RawBatchImportResult['items'][number];
+
+export function extractPendingLinkInfo(item: BatchImportItem): {
+  isPending: boolean;
+  rawId?: string;
+  raw?: Raw;
+} {
+  if (!('error' in item)) return { isPending: false };
+  const details = (item.error.details ?? {}) as { committed?: boolean; rawId?: string; raw?: Raw };
+  const isPending = item.error.code === 'IMPORT_LINK_PENDING' || details.committed === true;
+  if (!isPending) return { isPending: false };
+  return {
+    isPending: true,
+    rawId: details.rawId ?? details.raw?.id,
+    raw: details.raw,
+  };
+}
+
 export function ResultPanel({
   result,
   prefill,
+  localOnly = false,
   onClose,
   onOpen,
   onAgain,
 }: {
   result: RawImportResult;
   prefill: boolean;
+  localOnly?: boolean;
   onClose: () => void;
   onOpen: () => void;
   onAgain: () => void;
@@ -20,7 +152,13 @@ export function ResultPanel({
     <section className="result-panel">
       <div className="result-head">
         <span className="result-dot" />
-        {scanned ? '导入成功：扫描 PDF 原件已保存' : '导入成功：正文已入库，原件已保留'}
+        {localOnly
+          ? scanned
+            ? '已仅本地归档：扫描 PDF 原件已保存（未调用外部模型）'
+            : '已仅本地归档：正文与原件已保存（未调用外部模型）'
+          : scanned
+            ? '导入成功：扫描 PDF 原件已保存，自动处理已启动'
+            : '导入成功：正文与原件已保存，本地索引与后台整理已启动'}
       </div>
       <ul className="result-list">
         <li>
@@ -30,6 +168,14 @@ export function ResultPanel({
         <li>
           <span>资料标题</span>
           <span>{result.raw.title}</span>
+        </li>
+        <li>
+          <span>处理模式</span>
+          <span>
+            {localOnly
+              ? '仅本地归档（仅建本地检索索引，零外部模型调用）'
+              : '自动建立本地索引与后台来源笔记整理（不自动写入正式 Wiki）'}
+          </span>
         </li>
         <li>
           <span>正文</span>
@@ -67,11 +213,13 @@ export function ResultPanel({
       <p className="extract-note">{result.extraction.note}</p>
       <div className="dialog-footer">
         <span className="footer-note">
-          {scanned
-            ? '在资料详情查看页图，并按需发起 AI 页理解。'
-            : prefill
-              ? '旧记录保持不变'
-              : '正文与原件关联都已保存；列表与统计已同步'}
+          {localOnly
+            ? '已仅本地归档，未触发外部模型'
+            : scanned
+              ? '打开详情可查看识别进度、页图与按需续识入口。'
+              : prefill
+                ? '旧记录保持不变'
+                : '正文与原件关联都已保存；列表与统计已同步'}
         </span>
         <div>
           <button type="button" className="secondary-button" onClick={onAgain}>
@@ -82,6 +230,165 @@ export function ResultPanel({
           </button>
           <button type="button" className="primary-button" onClick={onOpen}>
             {scanned ? '查看 PDF 页面' : '查看这条资料'}
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export function BatchResultPanel({
+  items,
+  localOnly,
+  statuses,
+  busyIds,
+  rowErrors,
+  refreshing,
+  onRefresh,
+  onRetry,
+  onContinuePdf,
+  onOpenRaw,
+  onAgain,
+  onClose,
+}: {
+  items: BatchImportItem[];
+  localOnly: boolean;
+  statuses: Record<string, RawPipelineStatus>;
+  busyIds: Record<string, string>;
+  rowErrors: Record<string, string>;
+  refreshing: boolean;
+  onRefresh: () => void;
+  onRetry: (rawId: string, stage: RawPipelineStage) => void;
+  onContinuePdf: (rawId: string) => void;
+  onOpenRaw: (raw: Raw) => void;
+  onAgain: () => void;
+  onClose: () => void;
+}) {
+  const succeeded = items.filter((item) => !('error' in item)).length;
+  const failed = items.length - succeeded;
+  const hasPartial = failed > 0 && succeeded > 0;
+  return (
+    <section className={`result-panel ${hasPartial ? 'partial' : ''}`} aria-label="批量导入结果">
+      <div className={`result-head ${failed > 0 ? 'warn' : ''}`}>
+        <span className={`result-dot ${failed > 0 ? 'warn' : ''}`} />
+        {failed === 0
+          ? `批量导入完成：成功 ${succeeded} / ${items.length} 个文件`
+          : `批量导入部分完成：成功 ${succeeded}，失败 ${failed}（共 ${items.length} 个文件）`}
+      </div>
+      <div className="batch-summary-bar">
+        <span>{localOnly ? '模式：仅本地归档（不调用外部模型）' : '模式：保存后自动建立本地索引并启动后台整理'}</span>
+        <button type="button" className="text-button" disabled={refreshing} onClick={onRefresh}>
+          {refreshing ? '正在刷新…' : '刷新进度'}
+        </button>
+      </div>
+      <ul className="batch-result-list">
+        {items.map((item, index) => {
+          const isError = 'error' in item;
+          const pendingInfo = extractPendingLinkInfo(item);
+          const raw = !isError ? item.raw : pendingInfo.raw;
+          const rawId = raw?.id ?? pendingInfo.rawId;
+          const status = rawId ? statuses[rawId] : undefined;
+          const idxMeta = status ? indexStatusMeta(status.indexStatus) : null;
+          const noteMeta = status
+            ? noteStatusMeta(status.noteStatus)
+            : localOnly && rawId
+              ? noteStatusMeta('local_only')
+              : null;
+          const retryStage = preferredRetryStage(status);
+          const canContinue = !!status?.availableActions.includes('continue_pdf');
+          const busyAction = rawId ? busyIds[rawId] : undefined;
+          const rowError = rawId ? rowErrors[rawId] : undefined;
+          return (
+            <li key={`${item.fileName}-${index}`} className="batch-result-item">
+              <div className="batch-result-head">
+                <b className="batch-file-name">{item.fileName}</b>
+                {!isError ? (
+                  <span className="raw-index-badge ready">已保存</span>
+                ) : pendingInfo.isPending ? (
+                  <span className="raw-index-badge empty">已保存（原件关联待恢复）</span>
+                ) : (
+                  <span className="raw-index-badge failed">保存失败</span>
+                )}
+              </div>
+              {isError && (
+                <p
+                  className={pendingInfo.isPending ? 'notice-warn batch-item-message' : 'form-error batch-item-message'}
+                >
+                  {pendingInfo.isPending
+                    ? `数据已保存（${item.error.code}）：${item.error.message}${rawId ? ` · Raw ID：${rawId}` : ''}`
+                    : `${item.error.code}：${item.error.message}`}
+                </p>
+              )}
+              {rawId && (
+                <div className="batch-status-badges">
+                  {idxMeta && <span className={`raw-index-badge ${idxMeta.tone}`}>检索：{idxMeta.label}</span>}
+                  {noteMeta && <span className={`raw-index-badge ${noteMeta.tone}`}>整理：{noteMeta.label}</span>}
+                  {!status && !localOnly && <span className="raw-index-badge idle">正在读取流水线状态…</span>}
+                  {status?.strategy && (
+                    <span className="raw-strategy-chip">档位：{noteStrategyLabels[status.strategy]}</span>
+                  )}
+                </div>
+              )}
+              {status?.pdfScan && (
+                <p className="extract-note batch-item-message">
+                  {pdfGapSummary(status.pdfScan)}
+                  {status.pdfScan.unprocessedPages.length > 0
+                    ? `（未识别：${formatPages(status.pdfScan.unprocessedPages)}）`
+                    : ''}
+                </p>
+              )}
+              {status?.error && (
+                <p className="notice-warn batch-item-message">
+                  {status.failedStage ? `${pipelineStageLabels[status.failedStage]}：` : ''}
+                  {status.error.message}
+                </p>
+              )}
+              {rowError && (
+                <p className="form-error batch-item-message" role="alert">
+                  {rowError}
+                </p>
+              )}
+              {rawId && (
+                <div className="batch-item-actions">
+                  {raw && (
+                    <button type="button" className="secondary-button" onClick={() => onOpenRaw(raw)}>
+                      打开详情
+                    </button>
+                  )}
+                  {retryStage && (
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={!!busyAction}
+                      onClick={() => onRetry(rawId, retryStage)}
+                    >
+                      {busyAction === 'retry' ? '正在重试…' : '重试失败阶段'}
+                    </button>
+                  )}
+                  {canContinue && (
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={!!busyAction}
+                      onClick={() => onContinuePdf(rawId)}
+                    >
+                      {busyAction === 'continue_pdf' ? '正在提交…' : '继续识别剩余页'}
+                    </button>
+                  )}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <div className="dialog-footer">
+        <span className="footer-note">后台整理进行时，原文索引就绪后即可提问。</span>
+        <div>
+          <button type="button" className="secondary-button" onClick={onAgain}>
+            继续导入下一批
+          </button>
+          <button type="button" className="primary-button" onClick={onClose}>
+            关闭
           </button>
         </div>
       </div>

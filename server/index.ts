@@ -19,6 +19,8 @@ import { readWebImage } from '../services/raw/web-material.ts';
 import { registerRawPdfRoutes } from './raw-pdf.ts';
 import { PdfCleanupService } from '../services/raw/pdf-cleanup.ts';
 import { PdfPageService } from '../services/raw/pdf-pages.ts';
+import { MAX_PDF_PAGES_PER_REQUEST, RawIngestPipeline } from '../services/raw/ingest-pipeline.ts';
+import { registerRawPipelineRoutes, validateIngestOptions } from './raw-pipeline-api.ts';
 import { registerRawTranslationRoutes } from './raw-translations.ts';
 import { RawTranslationService } from '../services/raw/translations.ts';
 import { validateRaw, validateRawBodyUpdate, InputError } from './validation.ts';
@@ -208,6 +210,18 @@ const providerFactory = async (): Promise<LlmProvider | undefined> => {
   const { routing } = await loadRouting();
   if (routing) return new ProviderRouter(routing, llmAttempts);
 };
+const pdf = new PdfPageService({ root, raws: store, assets: assetStore, provider: providerFactory });
+const autoPdfPages = process.env.FMCG_SCANNED_PDF_AUTO_PAGES;
+const rawIngest = new RawIngestPipeline({
+  raws: store,
+  pdf,
+  provider: providerFactory,
+  withSourceLock: (work) => wikiStore.withLock(work),
+  autoScannedPdfMaxPages:
+    autoPdfPages && /^\d+$/u.test(autoPdfPages) && Number(autoPdfPages) <= MAX_PDF_PAGES_PER_REQUEST
+      ? Number(autoPdfPages)
+      : undefined,
+});
 const media = new MediaVlmParserService(store, (work) => wikiStore.withLock(work));
 const runner = new ExtractionRunner({
   root,
@@ -317,6 +331,7 @@ const pipeline: NewsPipeline = new NewsPipeline({
   runner,
   wiki: wikiStore,
   states: rawStates,
+  ingest: rawIngest,
   scheduler: {
     canStartAuthorized: () => automation.canStartAuthorized(),
     runAuthorized: (...args) => automation.runAuthorized(...args),
@@ -518,8 +533,8 @@ app.get('/api/raw/assets', async (req, res, next) => {
   }
 });
 const rawTranslations = new RawTranslationService({ root, raws: store, provider: providerFactory });
-registerRawImportRoute(app, { store, assets: assetStore, translations: rawTranslations });
-const pdf = new PdfPageService({ root, raws: store, assets: assetStore, provider: providerFactory });
+registerRawImportRoute(app, { store, assets: assetStore, translations: rawTranslations, ingest: rawIngest });
+registerRawPipelineRoutes(app, rawIngest);
 const pdfCleanup = new PdfCleanupService({
   root,
   pdf,
@@ -603,7 +618,15 @@ app.patch('/api/raw/:id/body', async (req, res, next) => {
   try {
     const id = req.params.id;
     const input = validateRawBodyUpdate(req.body);
-    const item = await wikiStore.withLock(() => store.updateBody(id, input, () => ensureRawIdle(id)));
+    const item = await wikiStore.withLock(async () => {
+      const updated = await store.updateBody(id, input, () => ensureRawIdle(id));
+      if (updated && updated.bodyRevision !== undefined && updated.bodyRevision > input.expectedBodyRevision) {
+        await rawIngest.supersede(id).catch(() => {
+          console.warn('[raw-ingest] Could not mark the previous note stale.', { rawId: id });
+        });
+      }
+      return updated;
+    });
     if (!item) throw new InputError('NOT_FOUND', '没有找到这条原始资料。', 404);
     res.json(item);
   } catch (error) {
@@ -619,6 +642,7 @@ app.delete('/api/raw/:id', async (req, res, next) => {
     }
     // Runs on the Wiki write queue so a Wiki save cannot validate this Raw as a source
     // while it is being deleted (and the other way round).
+    const warnings: string[] = [];
     const removed = await wikiStore.withLock(async () => {
       const references = await wikiStore.referencesToRaw(id);
       if (references.length) {
@@ -645,9 +669,11 @@ app.delete('/api/raw/:id', async (req, res, next) => {
       }
       const record = await store.delete(id);
       if (!record) throw new WikiError('NOT_FOUND', '没有找到这条原始资料。', 404);
+      await rawIngest.supersede(id, true).catch(() => {
+        warnings.push('来源笔记已解绑，后台记录未完全清理。');
+      });
       return record;
     });
-    const warnings: string[] = [];
     try {
       await meetingRawBridge.deleteRaw(removed.id);
     } catch {
@@ -671,13 +697,22 @@ app.delete('/api/raw/:id', async (req, res, next) => {
     next(error);
   }
 });
-app.post('/api/raw', async (req, res, next) => {
-  try {
-    res.status(201).json(await store.create(validateRaw(req.body)));
-  } catch (error) {
-    next(error);
-  }
-});
+const rawFields = multer({ limits: { fields: 20, parts: 20, fieldSize: 3 * 1024 * 1024 } }).none();
+app.post(
+  '/api/raw',
+  (req, res, next) => (req.is('multipart/form-data') ? rawFields(req, res, next) : next()),
+  async (req, res, next) => {
+    try {
+      const input = validateRaw(req.body);
+      const options = validateIngestOptions(req.body, Boolean(req.is('multipart/form-data')));
+      const raw = await store.create(input, options);
+      await rawIngest.registerSaved(raw, options);
+      res.status(201).json(raw);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
 app.get('/api/wiki/schema', async (_req, res, next) => {
   try {
     res.json({ ...(await wikiStore.schema()), ...(wikiFreshnessEnabled() ? { freshnessEnabled: true } : {}) });
@@ -976,7 +1011,7 @@ app.use((error: unknown, _req: express.Request, res: express.Response, _next: ex
     res.status(400).json({
       error: {
         code: 'INVALID_UPLOAD',
-        message: `上传请求格式不正确（${error.code}）：请使用 multipart/form-data，只上传一个字段名为 file 的文件。`,
+        message: `上传请求格式不正确（${error.code}）：请使用 multipart/form-data，单文件使用 file，批量使用 files。`,
       },
     });
     return;
@@ -1007,6 +1042,7 @@ app.use((error: unknown, _req: express.Request, res: express.Response, _next: ex
   res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: '保存或读取失败，请重试。' } });
 });
 
+await rawIngest.initialize();
 const server = app.listen(port, host);
 await new Promise<void>((resolve, reject) => {
   server.once('listening', resolve);
@@ -1018,7 +1054,11 @@ console.log(`FMCG AI PM Workspace API: http://${host}:${port} (data: ${root})`);
 
 const shutdown = async () => {
   pipeline.stop();
-  await Promise.all([automation.stop(), new Promise<void>((resolve) => server.close(() => resolve()))]);
+  await Promise.all([
+    rawIngest.stop(),
+    automation.stop(),
+    new Promise<void>((resolve) => server.close(() => resolve())),
+  ]);
   // Other workspace services may still be finishing accepted background work.
   // The process exit hook releases the metadata once those writers have drained.
 };

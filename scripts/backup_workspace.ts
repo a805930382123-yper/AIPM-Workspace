@@ -3,6 +3,9 @@ import { lstat, mkdir, readFile, readdir, rename, rm, rmdir, writeFile } from 'n
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { renameAtomic } from '../services/storage/files.ts';
+import { isRawPipelineState, rawPipelineDirectory } from '../services/raw/ingest-pipeline.ts';
+import { rawNoteDirectory } from '../services/raw/notes.ts';
+import { newsCandidateDirectory, pauseRestoredNewsDay } from '../services/automation/pipeline/service.ts';
 
 const FORMAT = 'fmcg-workspace-backup';
 const VERSION = 1;
@@ -33,6 +36,9 @@ type ArchiveFile = { path: string; size: number; sha256: string; base64: string 
 type Archive = { format: string; version: number; createdAt: string; files: ArchiveFile[] };
 const localSearchState =
   /^state\/(?:(?:raw-)?search-index\.sqlite(?:\.rebuilding)?(?:-wal|-shm|-journal)?$|raw-vector-permissions(?:\/|$))/iu;
+const excludedState = (file: string) =>
+  localSearchState.test(file) ||
+  (file.endsWith('.tmp') && [rawPipelineDirectory, rawNoteDirectory].some((dir) => file.startsWith(dir + '/')));
 
 async function walk(root: string): Promise<string[]> {
   const found: string[] = [];
@@ -43,7 +49,7 @@ async function walk(root: string): Promise<string[]> {
     });
     for (const entry of entries) {
       const full = path.join(dir, entry.name);
-      if (localSearchState.test(path.relative(root, full).split(path.sep).join('/'))) continue;
+      if (excludedState(path.relative(root, full).split(path.sep).join('/'))) continue;
       const info = await lstat(full);
       if (info.isSymbolicLink()) throw new Error(`拒绝符号链接：${full}`);
       if (info.isDirectory()) await descend(full);
@@ -192,7 +198,7 @@ export async function restoreWorkspace(inputArg: string, dataRootArg: string) {
     target = path.resolve(dataRootArg);
   if (inside(target, input)) throw new Error('恢复目标不能包含归档输入文件。');
   const raw = JSON.parse(await readFile(input, 'utf8')) as unknown;
-  const files = validateArchive(raw).filter((file) => !localSearchState.test(file.path));
+  const files = validateArchive(raw).filter((file) => !excludedState(file.path));
   const targetStat = await lstat(target).catch((error) =>
     (error as NodeJS.ErrnoException).code === 'ENOENT' ? undefined : Promise.reject(error),
   );
@@ -206,7 +212,32 @@ export async function restoreWorkspace(inputArg: string, dataRootArg: string) {
     for (const file of files) {
       const destination = path.join(temp, ...file.path.split('/'));
       await mkdir(path.dirname(destination), { recursive: true });
-      await writeFile(destination, Buffer.from(file.base64, 'base64'), { flag: 'wx' });
+      let bytes = Buffer.from(file.base64, 'base64');
+      const directory = path.posix.dirname(file.path).toLowerCase();
+      if ((directory === rawPipelineDirectory || directory === newsCandidateDirectory) && file.path.endsWith('.json')) {
+        // Restore durable checkpoints without granting the new installation an
+        // automatic outbound run. Ordinary restarts retain their queued work.
+        let state: unknown;
+        try {
+          state = JSON.parse(bytes.toString('utf8'));
+        } catch {
+          /* The recovery registry reports corrupt records in the restored copy. */
+        }
+        const id = path.posix.basename(file.path, '.json');
+        let paused: unknown;
+        if (directory === newsCandidateDirectory) {
+          paused = pauseRestoredNewsDay(state, id);
+        } else if (isRawPipelineState(state, id) && (state.noteStatus === 'queued' || state.noteStatus === 'running')) {
+          paused = {
+            ...state,
+            noteStatus: 'failed',
+            failedStage: state.scan ? 'pdf_scan' : 'note',
+            error: { code: 'RAW_PIPELINE_RESTORED', message: '备份中的整理未完成，请手动继续。' },
+          };
+        }
+        if (paused) bytes = Buffer.from(JSON.stringify(paused, null, 2) + '\n');
+      }
+      await writeFile(destination, bytes, { flag: 'wx' });
     }
     if (targetStat) {
       const empty = `${target}.empty-${process.pid}`;

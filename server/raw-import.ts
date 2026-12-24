@@ -5,6 +5,7 @@
 import type { AssetStore, AssetRecord } from '../services/raw/assets.ts';
 import type { RawRecord, RawStore } from '../services/raw/store.ts';
 import type { RawTranslationService, RawTranslationView } from '../services/raw/translations.ts';
+import type { RawIngestPipeline } from '../services/raw/ingest-pipeline.ts';
 import type { Express } from 'express';
 import multer from 'multer';
 import { MAX_BODY_CHARS, MAX_UPLOAD_BYTES } from '../services/raw/limits.ts';
@@ -20,6 +21,7 @@ import {
   type RawFileFormat,
 } from '../services/raw/parse.ts';
 import { InputError, validateBody, validateRawMetadata } from './validation.ts';
+import { validateIngestOptions } from './raw-pipeline-api.ts';
 
 export type ImportResult = {
   raw: RawRecord;
@@ -31,9 +33,12 @@ const upload = multer({
   storage: multer.memoryStorage(),
   // Busboy marks a field truncated when it reaches its byte limit. Reserve one
   // byte so exactly MAX_BODY_CHARS three-byte UTF-8 characters reach validation.
-  limits: { fileSize: MAX_UPLOAD_BYTES, files: 1, fields: 10, fieldSize: MAX_BODY_CHARS * 3 + 1 },
+  limits: { fileSize: MAX_UPLOAD_BYTES, files: 5, fields: 10, fieldSize: MAX_BODY_CHARS * 3 + 1 },
   defParamCharset: 'utf8',
-}).single('file');
+}).fields([
+  { name: 'file', maxCount: 1 },
+  { name: 'files', maxCount: 5 },
+]);
 
 export function registerRawImportRoute(
   app: Express,
@@ -42,6 +47,7 @@ export function registerRawImportRoute(
     assets: AssetStore;
     readUrl?: (value: string) => Promise<ImportedWebText | Awaited<ReturnType<typeof readWebMaterial>>>;
     translations?: RawTranslationService;
+    ingest?: Pick<RawIngestPipeline, 'registerSaved'>;
   },
 ): void {
   app.post(
@@ -53,6 +59,8 @@ export function registerRawImportRoute(
     async (req, res, next) => {
       try {
         const multipart = req.is('multipart/form-data');
+        if (req.body?.origin !== undefined)
+          throw new InputError('MEETING_ORIGIN_FORBIDDEN', 'Meeting 来源标识只能由服务端登记。', 403);
         let metadata: unknown = req.body?.metadata ?? {};
         if (multipart && typeof metadata === 'string') {
           try {
@@ -61,14 +69,52 @@ export function registerRawImportRoute(
             throw new InputError('INVALID_METADATA', 'metadata 不是有效的 JSON 字符串。', 400);
           }
         }
-        if (req.file) {
+        const options = validateIngestOptions(
+          {
+            ...(metadata && typeof metadata === 'object' && !Array.isArray(metadata) ? metadata : {}),
+            ...req.body,
+          },
+          multipart === 'multipart/form-data',
+        );
+        const uploads = req.files as Record<string, Express.Multer.File[]> | undefined;
+        const single = uploads?.file?.[0];
+        if (single && uploads?.files?.length) throw new InputError('INVALID_UPLOAD', '单文件与批量字段不可同时提交。');
+        if (single) {
           const result = await importRawFile({
             ...deps,
-            bytes: req.file.buffer,
-            fileName: req.file.originalname,
+            bytes: single.buffer,
+            fileName: single.originalname,
             metadata,
+            localOnly: options.localOnly,
           });
+          await deps.ingest?.registerSaved(result.raw, options);
           res.status(201).json({ kind: 'file', ...result });
+          return;
+        }
+        if (uploads?.files?.length) {
+          const items = [];
+          for (const file of uploads.files) {
+            try {
+              const result = await importRawFile({
+                ...deps,
+                bytes: file.buffer,
+                fileName: file.originalname,
+                metadata,
+                localOnly: options.localOnly,
+              });
+              await deps.ingest?.registerSaved(result.raw, options);
+              items.push({ fileName: file.originalname, ...result });
+            } catch (error) {
+              items.push({
+                fileName: file.originalname,
+                error:
+                  error instanceof InputError
+                    ? { code: error.code, message: error.message, details: error.details }
+                    : { code: 'IMPORT_FAILED', message: '文件导入失败，请重试。' },
+              });
+            }
+          }
+          res.status(items.every((item) => !item.error) ? 201 : 207).json({ kind: 'batch', items });
           return;
         }
         if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata))
@@ -77,7 +123,8 @@ export function registerRawImportRoute(
         const body: unknown = req.body?.body;
         if (body !== undefined && typeof body !== 'string') throw new InputError('INVALID_FIELD', '正文必须是文本。');
         if (typeof body === 'string' && body.trim()) {
-          const raw = await deps.store.create({ ...validateRawMetadata(fields), body: validateBody(body) });
+          const raw = await deps.store.create({ ...validateRawMetadata(fields), body: validateBody(body) }, options);
+          await deps.ingest?.registerSaved(raw, options);
           res.status(201).json({
             kind: 'paste',
             raw,
@@ -120,24 +167,28 @@ export function registerRawImportRoute(
             }))
         )(originalUrl);
         const host = new URL(result.finalUrl).hostname;
-        const raw = await deps.store.create({
-          ...verified,
-          title: hasTitle ? verified.title : result.title.slice(0, 300) || host,
-          sourceName: hasSource ? verified.sourceName : host,
-          body: validateBody(result.body),
-          urlImport: { finalUrl: result.finalUrl, fetchedAt: result.fetchedAt },
-          extractionParser: result.parser,
-          extractionNote: result.note,
-          ...('artifacts' in result
-            ? {
-                webImages: result.images,
-                webImageArtifacts: result.artifacts,
-                extractionNote: [result.note, ...result.issues].filter(Boolean).join('；'),
-              }
-            : {}),
-        });
+        const raw = await deps.store.create(
+          {
+            ...verified,
+            title: hasTitle ? verified.title : result.title.slice(0, 300) || host,
+            sourceName: hasSource ? verified.sourceName : host,
+            body: validateBody(result.body),
+            urlImport: { finalUrl: result.finalUrl, fetchedAt: result.fetchedAt },
+            extractionParser: result.parser,
+            extractionNote: result.note,
+            ...('artifacts' in result
+              ? {
+                  webImages: result.images,
+                  webImageArtifacts: result.artifacts,
+                  extractionNote: [result.note, ...result.issues].filter(Boolean).join('；'),
+                }
+              : {}),
+          },
+          options,
+        );
+        await deps.ingest?.registerSaved(raw, options);
         let translation: RawTranslationView | undefined;
-        if (translate) {
+        if (translate && !options.localOnly && raw.sourceType !== 'meeting') {
           try {
             if (!deps.translations) throw new Error('Translation service unavailable');
             translation = await deps.translations.start(raw.id);
@@ -182,6 +233,7 @@ export async function importRawFile(input: {
   bytes: Buffer;
   fileName: string;
   metadata: unknown;
+  localOnly?: boolean;
 }): Promise<ImportResult> {
   const { store, assets, bytes } = input;
   const fileName = input.fileName?.trim() ? input.fileName : '未命名文件';
@@ -275,18 +327,21 @@ export async function importRawFile(input: {
   // 4) create the formal Raw and record the original-file linkage.
   let raw: RawRecord;
   try {
-    raw = await store.create({
-      ...metadata,
-      body: extracted.body,
-      assetId: asset.id,
-      assetFileName: fileName,
-      assetFormat: detection.format,
-      assetByteSize: asset.byteSize,
-      assetSha256: asset.sha256,
-      extractionParser: extracted.parser,
-      extractionNote: extracted.note,
-      ...(extracted.pdf ? { pdf: extracted.pdf } : {}),
-    });
+    raw = await store.create(
+      {
+        ...metadata,
+        body: extracted.body,
+        assetId: asset.id,
+        assetFileName: fileName,
+        assetFormat: detection.format,
+        assetByteSize: asset.byteSize,
+        assetSha256: asset.sha256,
+        extractionParser: extracted.parser,
+        extractionNote: extracted.note,
+        ...(extracted.pdf ? { pdf: extracted.pdf } : {}),
+      },
+      { localOnly: input.localOnly },
+    );
   } catch (error) {
     throw await retentionError(
       'RAW_WRITE_FAILED',

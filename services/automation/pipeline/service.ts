@@ -3,6 +3,7 @@ import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import type { ExtractionJob, ExtractionRunner } from '../../llm/jobs.ts';
 import type { RawStateStore } from '../../raw/state.ts';
+import type { RawIngestPipeline } from '../../raw/ingest-pipeline.ts';
 import { RawMediaImportError } from '../../raw/store.ts';
 import type { WikiStore } from '../../wiki/store.ts';
 import { shanghaiDate, validNewsDate, type NewsService } from '../../news/service.ts';
@@ -15,6 +16,7 @@ import { AutomationCheckError, type AutomationScheduler, type TaskContext } from
 import { isNewsMode, isNewsScore, isObject, type NewsMode, type NewsScore } from './screen.ts';
 
 export const organizeType = 'pipeline.organize';
+export const newsCandidateDirectory = 'state/automation/news-candidates';
 export const defaultNewsTopics = ['快消品类与品牌', '渠道与零售', '消费者趋势', 'AI 产品与工作方法'];
 export const isTopics = (value: unknown): value is string[] =>
   Array.isArray(value) &&
@@ -49,6 +51,9 @@ type Execution = {
   error?: string;
   canKeepPartial?: boolean;
   keepPartial?: boolean;
+  notePipeline?: boolean;
+  retryNote?: boolean;
+  restored?: boolean;
 };
 export type NewsCandidate = {
   id: string;
@@ -156,14 +161,16 @@ function isDay(value: unknown, date: string): value is Day {
         !phases.some((phase) => phase === execution.phase) ||
         ['rawId', 'jobId', 'draftId'].some((key) => execution[key] !== undefined && !isUuid(execution[key])) ||
         (execution.error !== undefined && typeof execution.error !== 'string') ||
-        ['canKeepPartial', 'keepPartial'].some(
+        ['canKeepPartial', 'keepPartial', 'notePipeline', 'retryNote', 'restored'].some(
           (key) => execution[key] !== undefined && typeof execution[key] !== 'boolean',
         ) ||
         (['queued_organize', 'organizing', 'organize_failed', 'interrupted', 'saved', 'draft_ready'].includes(
           String(execution.phase),
         ) &&
           !execution.rawId) ||
-        (['organizing', 'interrupted', 'draft_ready'].includes(String(execution.phase)) && !execution.jobId) ||
+        (['organizing', 'interrupted', 'draft_ready'].includes(String(execution.phase)) &&
+          !execution.jobId &&
+          execution.notePipeline !== true) ||
         (execution.phase === 'draft_ready' && !execution.draftId)
       )
         return false;
@@ -173,6 +180,25 @@ function isDay(value: unknown, date: string): value is Day {
   return true;
 }
 
+export function pauseRestoredNewsDay(value: unknown, date: string) {
+  if (!validNewsDate(date) || !isDay(value, date)) return;
+  let changed = false;
+  for (const row of value.items) {
+    const execution = row.execution;
+    if (!execution || !activePhase(execution.phase)) continue;
+    const saving = execution.phase === 'queued_raw' || execution.phase === 'saving_raw';
+    row.execution = {
+      ...execution,
+      phase: saving ? 'raw_failed' : 'organize_failed',
+      restored: true,
+      error: saving ? '备份中的资料尚未保存完成，请手动重试保存。' : '备份中的整理未完成，请手动重试整理。',
+      ...(saving && execution.keepPartial ? { canKeepPartial: true } : {}),
+    };
+    changed = true;
+  }
+  if (changed) return value;
+}
+
 type Dependencies = {
   root: string;
   news: NewsService;
@@ -180,6 +206,7 @@ type Dependencies = {
   wiki: Pick<WikiStore, 'withLock'>;
   states: Pick<RawStateStore, 'get'>;
   withProvider: <T>(work: () => Promise<T>) => Promise<T>;
+  ingest?: Pick<RawIngestPipeline, 'register' | 'settle' | 'status' | 'retry'>;
   scheduler: Pick<AutomationScheduler, 'canStartAuthorized' | 'runAuthorized'>;
   clock?: () => Date;
 };
@@ -194,7 +221,7 @@ export class NewsPipeline {
   private timer?: ReturnType<typeof setInterval>;
 
   constructor(private readonly deps: Dependencies) {
-    this.dir = path.join(deps.root, 'state', 'automation', 'news-candidates');
+    this.dir = path.join(deps.root, newsCandidateDirectory);
     this.settingsFile = path.join(deps.root, 'state', 'automation', 'pipeline-settings.json');
     this.clock = deps.clock ?? (() => new Date());
   }
@@ -313,7 +340,7 @@ export class NewsPipeline {
         const execution = row.execution;
         const staleExecution = execution?.rawId
           ? execution.rawId !== current?.rawId
-          : current && execution?.phase === 'raw_failed';
+          : current && execution?.phase === 'raw_failed' && !execution.restored;
         return {
           ...row,
           execution: staleExecution ? undefined : execution,
@@ -478,6 +505,8 @@ export class NewsPipeline {
         ...execution,
         phase: stage === 'raw' ? 'queued_raw' : 'queued_organize',
         error: undefined,
+        restored: undefined,
+        ...(this.deps.ingest && stage === 'organize' ? { notePipeline: true, retryNote: true } : {}),
         ...(stage === 'raw' ? { canKeepPartial: undefined, keepPartial } : {}),
         runId: randomUUID(),
       };
@@ -506,7 +535,12 @@ export class NewsPipeline {
         const execution = row.execution;
         if (!execution || !activePhase(execution.phase)) continue;
         changed = true;
-        if (execution.phase === 'organizing') {
+        if (execution.notePipeline && execution.phase === 'organizing') {
+          row.execution = { ...execution, phase: 'queued_organize', runId: randomUUID() };
+          this.needed.add(date);
+        } else if (this.deps.ingest && !execution.notePipeline && execution.phase === 'queued_organize') {
+          row.execution = { ...execution, phase: 'organize_failed', error: '请手动继续整理已保存的资料。' };
+        } else if (execution.phase === 'organizing') {
           const result = await this.deps.runner.readJob(execution.jobId!).catch(() => undefined);
           const job = result?.job;
           if (!result?.recovery && job?.rawId === execution.rawId && job?.status === 'completed' && job.draftId) {
@@ -599,6 +633,7 @@ export class NewsPipeline {
           });
         await patch({
           rawId: saved.rawId,
+          ...(this.deps.ingest ? { notePipeline: true } : {}),
           phase:
             confirmation.organize && saved.owned && !execution.keepPartial && !saved.material.issue
               ? 'queued_organize'
@@ -614,6 +649,40 @@ export class NewsPipeline {
       });
     } else await link();
     if (execution.phase !== 'queued_organize') return;
+    const ingest = this.deps.ingest;
+    if (ingest) {
+      await context.step('整理来源笔记', async () => {
+        try {
+          const rawId = execution.rawId!;
+          if (rawId !== (await this.deps.news.rawSaves().savedRawId(row.item)))
+            throw new AutomationCheckError('原 Raw 已删除，请重新导入。');
+          const retry = execution.retryNote;
+          await patch({ phase: 'organizing', notePipeline: true, jobId: undefined, retryNote: undefined });
+          if (retry) {
+            const status = await ingest.status(rawId);
+            if (status.availableActions.includes('retry_note') || status.availableActions.includes('retry_pdf'))
+              await ingest.retry(rawId);
+            else await ingest.register(rawId);
+          } else await ingest.register(rawId);
+          const status = await ingest.settle(rawId);
+          if (status.noteStatus === 'skipped_no_model')
+            throw new AutomationCheckError('尚未配置产品 LLM Provider，请配置后重试整理。');
+          if (status.failedStage && status.failedStage !== 'index')
+            throw new AutomationCheckError(status.error?.message ?? '来源笔记未完成，请重试整理。');
+          if (status.noteStatus === 'queued' || status.noteStatus === 'running')
+            throw new AutomationCheckError('来源笔记仍待继续，请重试整理。');
+          await patch({ phase: 'saved' });
+          return status.noteStatus === 'ready' || status.noteStatus === 'partial'
+            ? '来源笔记已生成。'
+            : '已保存来源材料，暂无来源笔记。';
+        } catch (error) {
+          const message = error instanceof AutomationCheckError ? error.message : '来源笔记未完成，请重试整理。';
+          await patch({ phase: 'organize_failed', error: message });
+          throw new AutomationCheckError(message);
+        }
+      });
+      return;
+    }
     await context.step('整理知识草稿', async () => {
       let job: ExtractionJob | undefined;
       try {

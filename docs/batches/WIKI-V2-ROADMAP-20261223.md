@@ -8,7 +8,7 @@
   - 原产品方案：`Wiki资料库-V2.0-产品方案与施工计划.md`（2026-12-21）
   - Antigravity 独立产品审查（`dispatchId: ctx_bab1191d17c6`，`gemini-4-neon` / `high`）：有条件通过
   - Codex 独立技术审查（`dispatchId: ctx_4da29c12411a`，`gpt-6.3-astra` / `medium`）：需修订后通过
-- **当前授权状态**：2026-12-23 **WK01 已通过双独立终验（`PASS`**，见 [WK01-20261223-review.md](../reports/WK01-20261223-review.md)）；WK02～WK07 仍为 **`NOT_RUN`**，须获用户逐批明确授权后方可启动；Git 提交/推送/合并/部署另行授权。
+- **当前授权状态**：2026-12-24 **WK01 已提交推送（`4973b21`）**，**WK02 已通过双独立终验（`PASS`**，见 [WK02-20261224-review.md](../reports/WK02-20261224-review.md)，未提交）；WK03～WK07 仍为 **`NOT_RUN`**，须获用户明确授权（且 WK03 需明确 D2/D4 决策）后方可启动。
 
 ---
 

@@ -165,6 +165,7 @@ test('PB04 production HTTP projects five capabilities, bounds requests and resto
   const raw = await request<{ id: string }>('/api/raw', 201, {
     body: {
       title: '合成门店访谈',
+      autoOrganize: false,
       sourceType: 'note',
       sourceName: '内部测试元数据',
       body: quote,
@@ -174,6 +175,7 @@ test('PB04 production HTTP projects five capabilities, bounds requests and resto
   const bigRaw = await request<{ id: string }>('/api/raw', 201, {
     body: {
       title: '超限资料',
+      autoOrganize: false,
       sourceType: 'note',
       sourceName: 'PB04',
       body: '测'.repeat(45_000),
@@ -183,6 +185,7 @@ test('PB04 production HTTP projects five capabilities, bounds requests and resto
   const secretRaw = await request<{ id: string }>('/api/raw', 201, {
     body: {
       title: '合成凭证资料',
+      autoOrganize: false,
       sourceType: 'note',
       sourceName: 'PB04',
       body: secret,

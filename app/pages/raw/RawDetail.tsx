@@ -4,6 +4,14 @@ import { api, bytesText, dateText, formatLabels, pdfOriginalPageUrl, rawStatusLa
 import { useRawDetail } from './useRawDetail';
 import type { RawDetailProps } from './useRawDetail';
 import { RawBodyEditor, RawBodyHistory } from './RawBodyEditor';
+import type { RawNote, RawPipelineStatus } from '../../api/wiki';
+import {
+  formatPages,
+  noteStatusMeta,
+  noteStrategyLabels,
+  pdfGapSummary,
+  pipelineStageLabels,
+} from './ImportResultPanels';
 export function RawDetail({
   initialOriginal = false,
   initialCitation,
@@ -21,6 +29,7 @@ export function RawDetail({
   onStorageReconciled,
   onBodySaved,
   onOpenAsk,
+  onPipelineStatusChange,
 }: RawDetailProps) {
   const {
     modelDisabled,
@@ -50,10 +59,18 @@ export function RawDetail({
     savingState,
     savingError,
     meetingOnly,
+    detailTab,
+    setDetailTab,
     indexStatus,
     indexError,
     indexLoading,
     indexRebuilding,
+    pipelineStatus,
+    rawNote,
+    pipelineActionBusy,
+    pipelineActionError,
+    retryPipelineStage,
+    continuePdfScan,
     handleRebuildIndex,
     refreshIndexStatus,
     acquiredRevision,
@@ -85,6 +102,7 @@ export function RawDetail({
     onOpenDraft,
     onStorageReconciled,
     onBodySaved,
+    onPipelineStatusChange,
   });
   const translationCurrent = translation?.rawSha256 === item.bodySha256;
   const translatedBody = translationCurrent && translation.status === 'completed' ? translation.body : undefined;
@@ -129,7 +147,7 @@ export function RawDetail({
         {meetingOnly ? (
           <div className="raw-index-status-main">
             <span className="raw-index-badge meeting">本机专用</span>
-            <span className="raw-index-note">本机专用 · 不进入问答检索索引</span>
+            <span className="raw-index-note">本机专用 · 不进入问答检索索引与自动整理</span>
           </div>
         ) : indexLoading ? (
           <p className="raw-index-note" role="status">
@@ -175,14 +193,119 @@ export function RawDetail({
             <button
               type="button"
               className="secondary-button"
-              disabled={indexRebuilding}
+              disabled={indexRebuilding || !!pipelineActionBusy}
               onClick={() => void handleRebuildIndex()}
             >
-              {indexRebuilding ? '正在重试…' : '重试索引'}
+              {indexRebuilding || pipelineActionBusy === 'index' ? '正在重试…' : '重试索引'}
             </button>
           </div>
         ) : null}
       </section>
+      {!meetingOnly && pipelineStatus && (
+        <section className="raw-pipeline-status" aria-label="AI 来源笔记整理状态">
+          <div className="raw-pipeline-head">
+            <span className="raw-pipeline-title">AI 来源笔记</span>
+            <span className={`raw-index-badge ${noteStatusMeta(pipelineStatus.noteStatus).tone}`}>
+              {noteStatusMeta(pipelineStatus.noteStatus).label}
+            </span>
+            {pipelineStatus.strategy && (
+              <span className="raw-strategy-chip">档位：{noteStrategyLabels[pipelineStatus.strategy]}</span>
+            )}
+            <span className="raw-strategy-chip">正式 Wiki：将在 WK03 接入</span>
+          </div>
+          {pipelineStatus.segments && pipelineStatus.segments.total > 0 && (
+            <p className="raw-pipeline-detail">
+              长文分段：已完成 {pipelineStatus.segments.completed} / {pipelineStatus.segments.total} 段
+              {pipelineStatus.segments.failed > 0 ? ` · 失败 ${pipelineStatus.segments.failed} 段` : ''}
+              {pipelineStatus.segments.missingRanges.length > 0
+                ? ` · 缺失段：${pipelineStatus.segments.missingRanges
+                    .map((seg) => `#${seg.segmentIndex + 1} [${seg.globalStart}, ${seg.globalEnd})`)
+                    .join('、')}`
+                : ''}
+            </p>
+          )}
+          {pipelineStatus.pdfScan && (
+            <div className="raw-pipeline-detail">
+              <p>
+                扫描 PDF：总计 {pipelineStatus.pdfScan.pageCount} 页 · 已识别{' '}
+                {pipelineStatus.pdfScan.recognizedPages.length} 页 · 空白 {pipelineStatus.pdfScan.blankPages.length} 页
+                · 失败 {pipelineStatus.pdfScan.failedPages.length} 页 · 待按需识别{' '}
+                {pipelineStatus.pdfScan.unprocessedPages.length} 页
+              </p>
+              <p>
+                {pdfGapSummary(pipelineStatus.pdfScan)}
+                {pipelineStatus.pdfScan.unprocessedPages.length > 0
+                  ? `（待按需识别：${formatPages(pipelineStatus.pdfScan.unprocessedPages)}）`
+                  : ''}
+                {pipelineStatus.pdfScan.failedPages.length > 0
+                  ? `（失败：${formatPages(pipelineStatus.pdfScan.failedPages)}）`
+                  : ''}
+                {pipelineStatus.pdfScan.blankPages.length > 0
+                  ? `（空白：${formatPages(pipelineStatus.pdfScan.blankPages)}）`
+                  : ''}
+              </p>
+            </div>
+          )}
+          {pipelineStatus.error && (
+            <p className="notice-warn raw-pipeline-alert" role="alert">
+              {pipelineStatus.failedStage ? `${pipelineStageLabels[pipelineStatus.failedStage]}：` : ''}
+              {pipelineStatus.error.message}
+              {pipelineStatus.error.code ? `（${pipelineStatus.error.code}）` : ''}
+            </p>
+          )}
+          {pipelineActionError && (
+            <p className="form-error raw-pipeline-alert" role="alert">
+              {pipelineActionError}
+            </p>
+          )}
+          {pipelineStatus.availableActions.some(
+            (action) => action !== 'retry_index' || indexStatus?.ftsStatus !== 'failed',
+          ) && (
+            <div className="raw-pipeline-actions">
+              {pipelineStatus.availableActions.includes('retry_note') && (
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={!!pipelineActionBusy}
+                  onClick={() => void retryPipelineStage('note')}
+                >
+                  {pipelineActionBusy === 'note' ? '正在重试…' : '重试整理'}
+                </button>
+              )}
+              {pipelineStatus.availableActions.includes('retry_pdf') && (
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={!!pipelineActionBusy}
+                  onClick={() => void retryPipelineStage('pdf_scan')}
+                >
+                  {pipelineActionBusy === 'pdf_scan' ? '正在重试…' : '重试失败扫描页'}
+                </button>
+              )}
+              {pipelineStatus.availableActions.includes('continue_pdf') && (
+                <button
+                  type="button"
+                  className="primary-button"
+                  disabled={!!pipelineActionBusy}
+                  onClick={() => void continuePdfScan()}
+                >
+                  {pipelineActionBusy === 'continue_pdf' ? '正在提交…' : '继续识别其余扫描页'}
+                </button>
+              )}
+              {pipelineStatus.availableActions.includes('retry_index') && indexStatus?.ftsStatus !== 'failed' && (
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={!!pipelineActionBusy}
+                  onClick={() => void retryPipelineStage('index')}
+                >
+                  {pipelineActionBusy === 'index' ? '正在重试…' : '重试索引'}
+                </button>
+              )}
+            </div>
+          )}
+        </section>
+      )}
       {!!item.bodyRevision && (
         <p className="extract-note">
           {(item.bodyRevision ?? 0) === acquiredRevision && item.newsMaterial ? '已补采来源正文。' : '原文已人工修改。'}
@@ -577,65 +700,115 @@ export function RawDetail({
           )}
         </>
       )}
-      <div className="body-divider">
-        <span>{showTranslation ? 'AI 中文译文' : editedPdf ? '人工修订后的提取文字' : '原始正文'}</span>
-        {translatedBody ? (
-          <div className="raw-reader-tabs" role="group" aria-label="正文语言">
-            <button
-              className="text-button"
-              aria-pressed={showTranslation}
-              disabled={!!citation}
-              onClick={() => setReadingOriginal(false)}
-            >
-              中文译文
-            </button>
-            <button className="text-button" aria-pressed={!showTranslation} onClick={() => setReadingOriginal(true)}>
-              原文
-            </button>
-          </div>
-        ) : (
-          <span>SHA-256 已保存</span>
-        )}
-      </div>
-      {citation && (
-        <div className="raw-citation-notice">
-          <p className={citationMatches ? 'extract-note' : 'form-error'}>
-            {citationMatches
-              ? `本次引用原句：[${citation.start}, ${citation.end})${citationPageNumber !== undefined ? ` · 第 ${citationPageNumber} 页` : ''}`
-              : '引用位置或原文版本已变化，未标记旧位置。'}
-          </p>
-          {citationMatches && citationPageNumber !== undefined && (
-            <a
-              href={pdfOriginalPageUrl(item.id, citationPageNumber)}
-              target="_blank"
-              rel="noreferrer"
-              className="text-button"
-            >
-              打开 PDF 原件第 {citationPageNumber} 页
-            </a>
-          )}
+      {!meetingOnly && (
+        <div className="raw-detail-tabs" role="tablist" aria-label="资料视图">
+          <button
+            type="button"
+            role="tab"
+            id="raw-view-tab-source"
+            aria-selected={detailTab === 'source'}
+            aria-controls="raw-view-panel-source"
+            className={`raw-detail-tab ${detailTab === 'source' ? 'active' : ''}`}
+            onClick={() => setDetailTab('source')}
+          >
+            原始资料
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="raw-view-tab-note"
+            aria-selected={detailTab === 'note'}
+            aria-controls="raw-view-panel-note"
+            className={`raw-detail-tab ${detailTab === 'note' ? 'active' : ''}`}
+            onClick={() => setDetailTab('note')}
+          >
+            AI 来源笔记
+            {pipelineStatus?.noteStatus && (
+              <span className={`raw-tab-dot ${noteStatusMeta(pipelineStatus.noteStatus).tone}`} aria-hidden="true" />
+            )}
+          </button>
         </div>
       )}
-      {scannedPdf ? (
-        <p className="extract-note">未提取到文字层。请在上方查看原 PDF 页图。</p>
-      ) : !showTranslation && !citation && item.webImages?.length ? (
-        <RawWebContent key={`${item.id}:${item.bodySha256}`} raw={item} />
+      {!meetingOnly && detailTab === 'note' ? (
+        <section
+          id="raw-view-panel-note"
+          role="tabpanel"
+          aria-labelledby="raw-view-tab-note"
+          className="raw-note-panel"
+        >
+          <RawNoteView note={rawNote} status={pipelineStatus} />
+        </section>
       ) : (
-        <pre className="raw-body" lang={showTranslation ? 'zh-CN' : undefined}>
-          {showTranslation ? (
-            translatedBody
-          ) : citation && citationMatches ? (
-            <>
-              {item.body.slice(0, citation.start)}
-              <mark ref={citationMark} data-citation-start={citation.start} data-citation-end={citation.end}>
-                {item.body.slice(citation.start, citation.end)}
-              </mark>
-              {item.body.slice(citation.end)}
-            </>
-          ) : (
-            item.body
+        <div
+          id="raw-view-panel-source"
+          role={!meetingOnly ? 'tabpanel' : undefined}
+          aria-labelledby={!meetingOnly ? 'raw-view-tab-source' : undefined}
+        >
+          <div className="body-divider">
+            <span>{showTranslation ? 'AI 中文译文' : editedPdf ? '人工修订后的提取文字' : '原始正文'}</span>
+            {translatedBody ? (
+              <div className="raw-reader-tabs" role="group" aria-label="正文语言">
+                <button
+                  className="text-button"
+                  aria-pressed={showTranslation}
+                  disabled={!!citation}
+                  onClick={() => setReadingOriginal(false)}
+                >
+                  中文译文
+                </button>
+                <button
+                  className="text-button"
+                  aria-pressed={!showTranslation}
+                  onClick={() => setReadingOriginal(true)}
+                >
+                  原文
+                </button>
+              </div>
+            ) : (
+              <span>SHA-256 已保存</span>
+            )}
+          </div>
+          {citation && (
+            <div className="raw-citation-notice">
+              <p className={citationMatches ? 'extract-note' : 'form-error'}>
+                {citationMatches
+                  ? `本次引用原句：[${citation.start}, ${citation.end})${citationPageNumber !== undefined ? ` · 第 ${citationPageNumber} 页` : ''}`
+                  : '引用位置或原文版本已变化，未标记旧位置。'}
+              </p>
+              {citationMatches && citationPageNumber !== undefined && (
+                <a
+                  href={pdfOriginalPageUrl(item.id, citationPageNumber)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-button"
+                >
+                  打开 PDF 原件第 {citationPageNumber} 页
+                </a>
+              )}
+            </div>
           )}
-        </pre>
+          {scannedPdf ? (
+            <p className="extract-note">未提取到文字层。请在上方查看原 PDF 页图。</p>
+          ) : !showTranslation && !citation && item.webImages?.length ? (
+            <RawWebContent key={`${item.id}:${item.bodySha256}`} raw={item} />
+          ) : (
+            <pre className="raw-body" lang={showTranslation ? 'zh-CN' : undefined}>
+              {showTranslation ? (
+                translatedBody
+              ) : citation && citationMatches ? (
+                <>
+                  {item.body.slice(0, citation.start)}
+                  <mark ref={citationMark} data-citation-start={citation.start} data-citation-end={citation.end}>
+                    {item.body.slice(citation.start, citation.end)}
+                  </mark>
+                  {item.body.slice(citation.end)}
+                </>
+              ) : (
+                item.body
+              )}
+            </pre>
+          )}
+        </div>
       )}
       {!!item.bodyRevision && (
         <button className="text-button" onClick={() => setHistoryOpen(true)}>
@@ -694,6 +867,177 @@ export function RawDetail({
     </article>
   );
 }
+function RawNoteView({ note, status }: { note: RawNote | null; status: RawPipelineStatus | null }) {
+  if (note?.stale) {
+    return (
+      <div className="notice-warn raw-note-stale" role="alert">
+        <b>原文已人工修改，旧来源笔记已失效，不作为当前正文依据</b>
+        <p>
+          旧笔记绑定版本 v{note.bodyRevision}（SHA-256：<code>{note.bodySha256.slice(0, 16)}…</code>
+          ），为防止误用旧事实，当前已隐藏旧整理结果。
+        </p>
+      </div>
+    );
+  }
+  if (!note) {
+    const messages: Record<RawPipelineStatus['noteStatus'], string> = {
+      local_only: '已仅本地归档，未调用外部模型，未生成 AI 来源笔记。',
+      skipped_no_model: '当前未配置可用模型，仅保留本地原文与检索索引；配置模型后可点击上方「重试整理」。',
+      skipped_empty: '当前资料没有可用正文（仅链接或未识别扫描件），暂未生成文本来源笔记。',
+      queued: '后台正在排队整理来源笔记，完成后会自动显示在这里。',
+      running: '后台正在整理来源笔记，完成后会自动显示在这里；整理期间原文已可检索问答。',
+      failed: '来源笔记整理失败，请查看上方失败原因后点击「重试整理」。',
+      partial: '来源笔记正在分阶段生成或存在未完成部分，请刷新查看最新状态。',
+      ready: '暂未读取到来源笔记内容，请刷新重试。',
+      idle: '尚未生成 AI 来源笔记。',
+    };
+    return (
+      <p className="raw-note-empty" role="status">
+        {status ? messages[status.noteStatus] : '尚未生成 AI 来源笔记。'}
+      </p>
+    );
+  }
+  return (
+    <div className="raw-note-sections">
+      <div className="raw-note-meta">
+        <span>档位：{noteStrategyLabels[note.strategy]}</span>
+        <span>绑定版本：v{note.bodyRevision}</span>
+        <span>
+          笔记身份：<code>{note.id.slice(0, 8)}…</code>
+        </span>
+      </div>
+
+      <section className="raw-note-card">
+        <h3>① 整理概要与章节</h3>
+        {note.organizedSections.length === 0 ? (
+          <p className="extract-note">暂无整理章节。</p>
+        ) : (
+          <div className="raw-note-list">
+            {note.organizedSections.map((section, index) => (
+              <div key={`${section.title}-${index}`} className="raw-note-item">
+                <b>{section.title}</b>
+                <p>{section.text}</p>
+                {section.factIds.length > 0 && <small>关联事实：{section.factIds.join('、')}</small>}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="raw-note-card">
+        <h3>② 来源事实与定位</h3>
+        {note.facts.length === 0 ? (
+          <p className="extract-note">暂无可定位来源事实。</p>
+        ) : (
+          <ul className="raw-note-facts">
+            {note.facts.map((fact) => (
+              <li key={fact.id} className="raw-note-item">
+                <div className="raw-note-fact-head">
+                  <code>{fact.id}</code>
+                  <span className="raw-strategy-chip">
+                    {fact.source === 'pdf_scan'
+                      ? `扫描页 · 第 ${fact.pageNumber} 页`
+                      : `原文偏移 [${fact.start}, ${fact.end})${fact.pageNumber !== undefined ? ` · 第 ${fact.pageNumber} 页` : ''}`}
+                  </span>
+                </div>
+                <p>{fact.text}</p>
+                <blockquote>{fact.quote}</blockquote>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="raw-note-card">
+        <h3>③ 推断与建议</h3>
+        {note.inferences.length === 0 ? (
+          <p className="extract-note">暂无推断或建议。</p>
+        ) : (
+          <ul className="raw-note-simple-list">
+            {note.inferences.map((entry, index) => (
+              <li key={index}>{entry}</li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="raw-note-card">
+        <h3>④ 待确认问题</h3>
+        {note.openQuestions.length === 0 ? (
+          <p className="extract-note">暂无待确认问题。</p>
+        ) : (
+          <ul className="raw-note-simple-list">
+            {note.openQuestions.map((question, index) => (
+              <li key={index}>{question}</li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="raw-note-card">
+        <h3>⑤ 覆盖与缺口说明</h3>
+        <div className="raw-note-coverage">
+          <p>
+            分段覆盖：已完成 {note.coverage.completedSegments.length} / {note.coverage.totalSegments} 段
+            {note.coverage.failedSegments.length > 0
+              ? ` · 失败段：${note.coverage.failedSegments.map((idx) => `#${idx + 1}`).join('、')}`
+              : ''}
+          </p>
+          {note.coverage.missingRanges.length > 0 && (
+            <p className="notice-warn">
+              缺失范围：
+              {note.coverage.missingRanges
+                .map((seg) => `第 ${seg.segmentIndex + 1} 段 [${seg.globalStart}, ${seg.globalEnd})`)
+                .join('、')}
+            </p>
+          )}
+          {note.coverage.textLayerPages && (
+            <p>
+              文字层页码：已覆盖 {formatPages(note.coverage.textLayerPages.covered)}
+              {note.coverage.textLayerPages.unlocated.length > 0
+                ? ` · 未定位 ${formatPages(note.coverage.textLayerPages.unlocated)}`
+                : ''}
+            </p>
+          )}
+          {note.coverage.pdfScan && (
+            <p>
+              扫描 PDF（上限 {note.coverage.pdfScan.autoCap} 页 / 总计 {note.coverage.pdfScan.pageCount} 页）：已识别{' '}
+              {formatPages(note.coverage.pdfScan.recognizedPages)} · 空白{' '}
+              {formatPages(note.coverage.pdfScan.blankPages)} · 失败 {formatPages(note.coverage.pdfScan.failedPages)} ·
+              待按需识别 {formatPages(note.coverage.pdfScan.unprocessedPages)}
+            </p>
+          )}
+        </div>
+      </section>
+
+      <section className="raw-note-card">
+        <div className="raw-note-candidates-head">
+          <h3>⑥ 待沉淀知识候选预览</h3>
+          <span className="raw-strategy-chip">将在 WK03 自动维护阶段接入 Wiki</span>
+        </div>
+        {note.candidates.length === 0 ? (
+          <p className="extract-note">暂无待沉淀知识候选（将在 WK03 自动维护阶段接入 Wiki）。</p>
+        ) : (
+          <ul className="raw-note-list">
+            {note.candidates.map((candidate, index) => (
+              <li key={`${candidate.title}-${index}`} className="raw-note-item">
+                <div className="raw-note-fact-head">
+                  <b>{candidate.title}</b>
+                  <span className="raw-strategy-chip">
+                    {candidate.type} · {candidate.category}
+                  </span>
+                </div>
+                <p>{candidate.summary}</p>
+                {candidate.factIds.length > 0 && <small>支撑事实：{candidate.factIds.join('、')}</small>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
+
 function Meta({ label, value, link, mono }: { label: string; value: string; link?: boolean; mono?: boolean }) {
   return (
     <div className="meta">

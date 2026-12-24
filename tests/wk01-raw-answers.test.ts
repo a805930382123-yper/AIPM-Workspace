@@ -79,6 +79,28 @@ async function upstream(t: TestContext) {
       return;
     }
     const payload = JSON.parse(wire.messages[1].content);
+    if (payload.stage === 'raw_note_segment') {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(
+        JSON.stringify({
+          choices: [
+            {
+              finish_reason: 'stop',
+              message: {
+                content: JSON.stringify({
+                  facts: [],
+                  organizedSections: [{ title: 'WK01 来源笔记夹具', text: payload.text, factIds: [] }],
+                  inferences: [],
+                  openQuestions: [],
+                  candidates: [],
+                }),
+              },
+            },
+          ],
+        }),
+      );
+      return;
+    }
     answers.push(payload);
     const citations = reply(payload.rawFragments).map((item, i) => ({ ...item, id: 'c' + i }));
     const section = citations.length
