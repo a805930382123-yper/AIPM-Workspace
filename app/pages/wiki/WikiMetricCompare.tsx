@@ -9,6 +9,7 @@ import {
   type MetricCompareWikiEntry,
 } from '../../api/metric-compare';
 import { inspectSource } from '../../components/InspectorDrawer';
+import { emitSourceRevoked } from './wikiShared';
 import {
   DENOMINATOR_DIFFERS_WARNING,
   EMPTY_METRIC_HINT,
@@ -100,7 +101,12 @@ const emptySide = (): SideState => ({
   expanded: false,
 });
 const sameSource = (a: MetricOrigin | null, b: MetricOrigin | null) => !!a && !!b && a.kind === b.kind && a.id === b.id;
-const isRevokedError = (error: unknown) => error instanceof ApiError && [403, 404, 409].includes(error.status);
+const isRevokedError = (error: unknown) =>
+  error instanceof ApiError &&
+  ((error.status === 403 && error.code === 'MEETING_SOURCE_RESTRICTED') ||
+    error.status === 404 ||
+    (error.status === 409 &&
+      (error.code === 'KNOWLEDGE_SOURCE_MISSING' || error.code === 'MEETING_SOURCE_RESTRICTED')));
 const update = (state: State, side: SideKey, patch: Partial<SideState>): State => ({
   ...state,
   sides: { ...state.sides, [side]: { ...state.sides[side], ...patch } },
@@ -255,9 +261,14 @@ export type MetricComparePrefill = { id: string; title: string; nonce: number };
 export function WikiMetricCompare({
   prefill,
   onPrefillConsumed,
+  onContinueStockoutCase,
+  stockoutBusy = false,
 }: {
   prefill: MetricComparePrefill | null;
   onPrefillConsumed: () => void;
+  /** LEARN01: optional learning-path bridge to jump from comparison to the stockout case step. */
+  onContinueStockoutCase?: () => void;
+  stockoutBusy?: boolean;
 }) {
   const [state, dispatch] = useReducer(reducer, prefill, (seed): State => ({
     catalogStatus: 'loading',
@@ -277,6 +288,7 @@ export function WikiMetricCompare({
   const inFlight = useRef(new Map<string, AbortController>());
   const bodyRefs = useRef<Record<SideKey, HTMLPreElement | null>>({ A: null, B: null });
   const handledPrefill = useRef(prefill?.nonce ?? 0);
+  const selfDispatchingRevoke = useRef(false);
   const { catalogStatus, catalogGen, sides } = state;
 
   const abortSide = useCallback((side: SideKey) => {
@@ -285,7 +297,7 @@ export function WikiMetricCompare({
   }, []);
 
   /** Invalidates catalogs, generations and in-flight work before anything re-enters through a guarded read. */
-  const revoke = useCallback((hit: Hit, relatedHit?: Hit) => {
+  const revoke = useCallback((hit: Hit, relatedHit?: Hit, broadcast = false) => {
     const catalogGen = ++catalogGenRef.current;
     for (const controller of controllers.current.values()) controller.abort();
     controllers.current.clear();
@@ -293,6 +305,14 @@ export function WikiMetricCompare({
     catalogControllers.current.clear();
     inFlight.current.clear();
     dispatch({ type: 'revoked', hit, relatedHit, catalogGen });
+    if (broadcast) {
+      selfDispatchingRevoke.current = true;
+      try {
+        emitSourceRevoked(relatedHit ?? hit);
+      } finally {
+        selfDispatchingRevoke.current = false;
+      }
+    }
   }, []);
 
   /** One guarded read for first loads and permission re-checks; every 403/404/409 funnels into `revoke` or clears the side. */
@@ -319,7 +339,7 @@ export function WikiMetricCompare({
           doc.sources.map((id) =>
             metricCompareReadRaw(id, signal).catch((error: unknown) => {
               if (!signal.aborted && isRevokedError(error))
-                revoke({ kind: 'wiki', id: origin.id }, { kind: 'raw', id });
+                revoke({ kind: 'wiki', id: origin.id }, { kind: 'raw', id }, true);
               throw error;
             }),
           ),
@@ -337,7 +357,7 @@ export function WikiMetricCompare({
         if (signal.aborted) return;
         const revoked = isRevokedError(error);
         if (revoked) {
-          revoke({ kind: origin.kind, id: origin.id });
+          revoke({ kind: origin.kind, id: origin.id }, undefined, true);
           return;
         }
         dispatch({
@@ -357,6 +377,7 @@ export function WikiMetricCompare({
 
   useEffect(() => {
     const listener = (event: Event) => {
+      if (selfDispatchingRevoke.current) return;
       const detail = (event as CustomEvent<{ kind?: unknown; id?: unknown }>).detail;
       if (!detail || (detail.kind !== 'raw' && detail.kind !== 'wiki') || typeof detail.id !== 'string') return;
       revoke({ kind: detail.kind, id: detail.id });
@@ -573,6 +594,14 @@ export function WikiMetricCompare({
           </span>
         ))}
       </div>
+      {onContinueStockoutCase && (
+        <div className="metric-learning-bridge">
+          <span>学完指标口径后，可结合实际缺货案例复盘。</span>
+          <button type="button" className="secondary-button" disabled={stockoutBusy} onClick={onContinueStockoutCase}>
+            沿学习路径继续 → 阅读缺货案例
+          </button>
+        </div>
+      )}
       {catalogStatus === 'loading' && <p role="status">正在读取可见目录…</p>}
       {catalogStatus === 'rechecking' && (
         <p role="status" data-metric-rechecking>

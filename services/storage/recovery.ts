@@ -17,10 +17,12 @@ import {
   isExtractionDraft,
 } from './record-validators.ts';
 import { validStoredDraft } from '../prompt-ai/service.ts';
+import { isLearningProgressRecord } from '../wiki/learning-map.ts';
 import { withJobFileAccess } from './job-file-access.ts';
 export type RecoveryIssue = { id: string; kind: string; reason: 'read' | 'parse' | 'shape' | 'directory' };
 const directories = [
   ['wiki', 'knowledge/wiki'],
+  ['learning-map', 'state/learning-map'],
   ['raw-state', 'state/raw-processing'],
   ['jobs', 'state/extraction-jobs'],
   ['workflows', 'drafts/knowledge-workflows'],
@@ -61,6 +63,7 @@ function validShape(kind: string, v: unknown, id: string) {
   if (kind === 'workflows') return isWorkflow(x);
   if (kind === 'drafts') return isExtractionDraft(v, id);
   if (kind === 'wiki') return wikiRecord(x);
+  if (kind === 'learning-map') return id === 'progress' && isLearningProgressRecord(v);
   return true;
 }
 export class RecoveryRegistry {

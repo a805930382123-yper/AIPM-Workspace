@@ -1082,6 +1082,14 @@ test('U1-03: WikiPage 与 PromptLibraryPage 删除弹窗支持 Escape 关闭、�
     const url = String(input);
     const method = (init.method ?? 'GET').toUpperCase();
     if (url === '/api/wiki/schema') return jsonResponse(wikiSchema);
+    if (url === '/api/wiki-learning-map')
+      return jsonResponse({
+        revision: 0,
+        steps: [],
+        summary: { completedSteps: 0, totalSteps: 4, learnedCount: 0, totalVisibleCount: 0 },
+        resumeTarget: null,
+        stockoutTarget: null,
+      });
     if (
       url.startsWith('/api/raw?') ||
       url.startsWith('/api/drafts?') ||

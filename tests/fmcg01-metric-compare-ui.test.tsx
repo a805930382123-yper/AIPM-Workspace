@@ -250,6 +250,14 @@ async function harness(options: { intercept?: Intercept; drawer?: boolean } = {}
     const overridden = intercept(route);
     if (overridden) return overridden;
     if (route === '/api/wiki/schema') return reply(schema);
+    if (route === '/api/wiki-learning-map')
+      return reply({
+        revision: 0,
+        steps: [],
+        summary: { completedSteps: 0, totalSteps: 4, learnedCount: 0, totalVisibleCount: 0 },
+        resumeTarget: null,
+        stockoutTarget: null,
+      });
     if (route.startsWith('/api/raw?') || route.startsWith('/api/drafts?') || route === '/api/knowledge/workflows')
       return reply({ items: [] });
     if (route === '/api/wiki?summary=true')

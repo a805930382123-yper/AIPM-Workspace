@@ -1,27 +1,39 @@
 import type { RawCitationTarget } from '../../components/WikiQuestionPanel';
-import type { WikiSummary } from '../../api';
+import type { LearningStepId } from '../../../services/wiki/learning-map';
 import type { WikiWorkspace } from './useWikiWorkspace';
+import type { WikiLearningPathState } from './useWikiLearningMap';
+import { WikiLearningPath } from './WikiLearningPath';
 import { WikiEditor } from './WikiEditor';
 import { WikiDetail } from './WikiDetail';
 import { statusLabels, typeLabel } from './wikiShared';
 
 export function WikiOverview({
   workspace,
+  learning,
+  stockoutHint,
+  onClearStockoutHint,
+  onOpenLearningItem,
   onOpenWorkflow,
   onOpenDraft,
   onOpenRaw,
   onChanged,
+  onReviewed,
   initialAudit,
   onCompareMetric,
 }: {
   workspace: WikiWorkspace;
+  learning?: WikiLearningPathState;
+  stockoutHint?: string;
+  onClearStockoutHint?: () => void;
+  onOpenLearningItem?: (stepId: LearningStepId, wikiId: string) => void;
   onOpenWorkflow?: (id: string) => void;
   onOpenDraft?: (id: string) => void;
   onOpenRaw: (id: string, target?: RawCitationTarget) => void;
   onChanged: () => void;
+  onReviewed?: WikiWorkspace['applyReview'];
   initialAudit?: { wikiId: string; auditId: string; revision: number; wikiRevision: number } | null;
   /** FMCG01: opens the 口径对比 workbench with this metric page prefilled as 口径 A. */
-  onCompareMetric?: (item: WikiSummary) => void;
+  onCompareMetric?: (item: { id: string; title: string }) => void;
 }) {
   const {
     error,
@@ -41,6 +53,7 @@ export function WikiOverview({
     selectedId,
     chooseItem,
     startCreate,
+    startCreateForStep,
     detailPanel,
     form,
     raws,
@@ -58,8 +71,17 @@ export function WikiOverview({
     openWiki,
     applyReview,
     refreshReviewPage,
-    setActiveSubView,
+    switchSubView,
   } = workspace;
+  const selectedLearningEntry = selected && learning ? learning.itemLookup.get(selected.id) : undefined;
+  const selectedLearningState =
+    selectedLearningEntry && learning
+      ? {
+          learned: selectedLearningEntry.item.learned,
+          busy: Boolean(learning.pendingIds[selectedLearningEntry.item.id]),
+          onToggle: () => void learning.setLearned(selectedLearningEntry.item.id, !selectedLearningEntry.item.learned),
+        }
+      : undefined;
   return (
     <>
       {error && (
@@ -118,6 +140,20 @@ export function WikiOverview({
             ))}
           </div>
         </section>
+      )}
+      {learning && (
+        <WikiLearningPath
+          learning={learning}
+          stockoutHint={stockoutHint ?? ''}
+          onClearStockoutHint={() => onClearStockoutHint?.()}
+          onOpenItem={(stepId, id) => {
+            if (onOpenLearningItem) onOpenLearningItem(stepId, id);
+            else openWiki(id);
+          }}
+          onCompareMetric={onCompareMetric}
+          onCreateForStep={startCreateForStep}
+          onGenerateFromRaw={() => switchSubView('raw-to-wiki')}
+        />
       )}
       <div className="wiki-workspace">
         <section className="panel wiki-list-panel">
@@ -197,7 +233,7 @@ export function WikiOverview({
                 <span className="empty-symbol">▤</span>
                 <b>没有匹配的知识页</b>
                 <span>换个关键词，或为当前主题创建一页。</span>
-                <button className="secondary-button" onClick={startCreate}>
+                <button className="secondary-button" onClick={() => startCreate()}>
                   新建 Wiki
                 </button>
               </div>
@@ -239,19 +275,22 @@ export function WikiOverview({
               onOpenRaw={onOpenRaw}
               onOpenWiki={openWiki}
               onChanged={onChanged}
-              onReviewed={applyReview}
+              onReviewed={onReviewed ?? applyReview}
               onReviewOutdated={() => refreshReviewPage(selected.id)}
-              onCompareMetric={onCompareMetric ? () => onCompareMetric(selected) : undefined}
+              onCompareMetric={
+                onCompareMetric ? () => onCompareMetric({ id: selected.id, title: selected.title }) : undefined
+              }
+              learningState={selectedLearningState}
             />
           ) : (
             <div className="detail-empty">
               <span className="empty-symbol">▤</span>
               <b>从学习地图开始整理知识</b>
               <span>创建六类 Wiki 页面，并关联保存过的 Raw 来源。</span>
-              <button className="primary-button" onClick={() => setActiveSubView('raw-to-wiki')}>
+              <button className="primary-button" onClick={() => switchSubView('raw-to-wiki')}>
                 从 Raw 生成 Wiki 草稿
               </button>
-              <button className="secondary-button" onClick={startCreate}>
+              <button className="secondary-button" onClick={() => startCreate()}>
                 手动创建 Wiki
               </button>
             </div>

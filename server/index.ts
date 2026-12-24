@@ -46,6 +46,8 @@ import { loadExtractionRules } from '../services/llm/rules.ts';
 import { registerWorkspaceSearchRoutes, workspaceReadBoundary, workspaceReadError } from './workspace-search-api.ts';
 import { WorkInsightStore } from '../services/work-items/insights-store.ts';
 import { registerWorkInsightBoundary, registerWorkInsightRoutes } from './work-insights-api.ts';
+import { LearningMapStore } from '../services/wiki/learning-map.ts';
+import { registerLearningMapBoundary, registerLearningMapRoutes } from './learning-map-api.ts';
 import { workspaceVisibility } from '../services/workspace/visibility.ts';
 import { registerHomeRoutes } from './home-api.ts';
 import { registerB04Routes } from './llm-api.ts';
@@ -339,6 +341,7 @@ const searchStores = {
   prompts,
 };
 const visibility = workspaceVisibility(searchStores);
+const learningMap = new LearningMapStore(root, wikiStore, visibility);
 const workInsights = new WorkInsightStore(root, store, workItems, productBlueprints, visibility);
 await workInsights.initialize();
 const weeklyPlans = new WeeklyPlanStore(root, productBlueprints, workItems, metadata, visibility);
@@ -406,6 +409,7 @@ await knowledgeInspections.initialize();
 await automation.initialize();
 registerAutomationRoutes(app, automation, pipeline, wikiHealth, reminders, { store: weeklyReviews, task: weeklyTask });
 registerWorkInsightBoundary(app, (req) => canWriteWeek(req));
+registerLearningMapBoundary(app, (req) => canWriteWeek(req));
 app.use(express.json({ limit: '3mb', strict: true }));
 // Resolve a provider only for routes that actually start AI work. A broken optional config file
 // must not prevent the manual workspace or unrelated read APIs from starting/responding.
@@ -829,6 +833,7 @@ registerHomeRoutes(app, {
 registerWorkItemRoutes(app, workItems, workAnalysis);
 const canWriteWeek = registerWeeklyPlanRoutes(app, weeklyPlans);
 registerWorkInsightRoutes(app, workInsights);
+registerLearningMapRoutes(app, learningMap);
 registerProductBlueprintRoutes(
   app,
   productBlueprints,

@@ -149,6 +149,14 @@ test('U4-01 & U4-02: Wiki 待审核前置、选段无反馈展开聚焦绑定/�
     const url = String(input);
     const method = (init.method ?? 'GET').toUpperCase();
     if (url === '/api/wiki/schema') return jsonResponse(schema);
+    if (url === '/api/wiki-learning-map')
+      return jsonResponse({
+        revision: 0,
+        steps: [],
+        summary: { completedSteps: 0, totalSteps: 4, learnedCount: 0, totalVisibleCount: 0 },
+        resumeTarget: null,
+        stockoutTarget: null,
+      });
     if (url.startsWith('/api/raw?')) return jsonResponse({ items: [] });
     if (url.startsWith('/api/wiki?'))
       return jsonResponse({ items: [wikiA, wikiB], categoryCounts: { industry_basics: 2 } });
@@ -770,6 +778,14 @@ test('U4-03 & U4-04: 会议本地纪要默认展开、弹窗焦点与 Escape/遮
         pageTemplates: {},
         enums: { knowledge_status: [], confidence: [], source_level: [] },
         sourcePolicy: { levels: [], guidance: '' },
+      });
+    if (url === '/api/wiki-learning-map')
+      return jsonResponse({
+        revision: 0,
+        steps: [],
+        summary: { completedSteps: 0, totalSteps: 4, learnedCount: 0, totalVisibleCount: 0 },
+        resumeTarget: null,
+        stockoutTarget: null,
       });
     if (url.startsWith('/api/wiki')) return jsonResponse({ items: [], categoryCounts: {} });
     if (url.startsWith('/api/drafts')) return jsonResponse({ items: [] });

@@ -1165,7 +1165,8 @@
   }
   .wiki-list-panel {
     min-height: auto;
-    max-height: 330px;
+    max-height: none;
+    overflow: visible;
   }
   .wiki-list-content {
     max-height: 260px;
@@ -1293,6 +1294,8 @@
   }
   .wiki-list-panel {
     min-height: auto;
+    max-height: none;
+    overflow: visible;
   }
   .wiki-list-content {
     max-height: 300px;
@@ -1305,6 +1308,308 @@
   }
   .wiki-meta-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+/* LEARN01 full-width learning path card and metric-compare bridge */
+.wiki-learning-path {
+  margin-bottom: 12px;
+  padding: 14px 16px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.learning-path-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.learning-path-heading {
+  min-width: 0;
+  flex: 1 1 320px;
+}
+.learning-path-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.learning-path-title-row h2 {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.4;
+}
+.learning-path-subtitle {
+  font-size: 12px;
+  color: var(--muted);
+}
+.learning-path-desc {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.learning-path-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.learning-path-summary {
+  font-size: 12px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.learning-path-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+.learning-step-capsules {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.learning-step-capsule {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid #d9e0ea;
+  border-radius: 999px;
+  background: #f8fafc;
+  color: #2f3b52;
+  font-size: 12px;
+  cursor: pointer;
+  max-width: 100%;
+}
+.learning-step-capsule.completed {
+  border-color: #9dd4b5;
+  background: #f0faf4;
+  color: #1e6b43;
+}
+.learning-step-capsule.gap {
+  border-style: dashed;
+  border-color: #d6c5a3;
+  background: #fffcf5;
+  color: #7c5815;
+}
+.learning-step-capsule.focused {
+  border-color: #6b52ef;
+  box-shadow: 0 0 0 2px rgba(107, 82, 239, 0.14);
+}
+.learning-step-capsule small {
+  color: inherit;
+  opacity: 0.85;
+  font-size: 11px;
+}
+.learning-capsule-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #e9eef5;
+  color: #2f3b52;
+  font-size: 11px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.learning-step-capsule.completed .learning-capsule-index {
+  background: #ccebd9;
+  color: #1e6b43;
+}
+.learning-resume-button {
+  max-width: 100%;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.learning-empty-hint,
+.learning-path-status {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.learning-path-notice {
+  margin-top: 10px;
+}
+.learning-notice-actions {
+  display: flex;
+  gap: 8px;
+}
+.learning-path-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.learning-step-card {
+  min-width: 0;
+  border: 1px solid #e5eaf1;
+  border-radius: 8px;
+  background: #fff;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.learning-step-card.completed {
+  border-color: #b7e1c8;
+  background: #fafdfb;
+}
+.learning-step-card.gap {
+  border-style: dashed;
+  border-color: #dfd1b5;
+  background: #fffdf8;
+}
+.learning-step-card.focused {
+  border-color: #6b52ef;
+  box-shadow: 0 0 0 2px rgba(107, 82, 239, 0.12);
+}
+.learning-step-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.learning-step-order {
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.learning-step-badge {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #f0f3f8;
+  color: #46536b;
+}
+.learning-step-badge.completed {
+  background: #e7f6ed;
+  color: #1e6b43;
+}
+.learning-step-badge.gap {
+  background: #fdf3de;
+  color: #7c5815;
+}
+.learning-step-card h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.learning-step-desc {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.learning-item-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.learning-item-row {
+  border: 1px solid #edf0f5;
+  border-radius: 6px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.learning-item-open {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.learning-item-open:hover {
+  color: var(--accent);
+}
+.learning-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.learning-mark-button {
+  min-height: 28px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+.learning-mark-button.learned,
+.wiki-learning-toggle.learned {
+  border-color: #9dd4b5;
+  background: #f0faf4;
+  color: #1e6b43;
+}
+.learning-more-button {
+  align-self: flex-start;
+  font-size: 12px;
+}
+.learning-gap-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+  color: #6f5522;
+}
+.learning-gap-box p {
+  margin: 0;
+  line-height: 1.45;
+}
+.learning-gap-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.metric-learning-bridge {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 8px 0 12px;
+  padding: 9px 12px;
+  border: 1px solid #dfe7ef;
+  border-radius: 8px;
+  background: #f7f9fc;
+  font-size: 12px;
+  color: #36455f;
+}
+@media (max-width: 960px) {
+  .learning-path-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 760px) {
+  .learning-path-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .learning-path-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .learning-resume-button {
+    width: 100%;
   }
 }
 .reading-tabs {
