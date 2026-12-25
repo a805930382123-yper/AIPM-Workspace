@@ -442,7 +442,8 @@ export function WikiPage({
       <div role="tabpanel" id="wiki-view-hub" aria-labelledby="wiki-tab-hub" hidden={!showHub}>
         {showHub && (
           <WikiHub
-            recentImports={[...raws]
+            recentImports={raws
+              .filter((raw) => raw.origin === undefined)
               .sort((a, b) => b.importedAt.localeCompare(a.importedAt))
               .slice(0, 6)
               .map((raw) => ({ raw, pipeline: pipeline[raw.id] }))}

@@ -414,6 +414,8 @@ export class WikiSearchIndexer {
           state === 'upgrade' &&
           db.prepare("SELECT value FROM meta WHERE key='schema_version'").pluck().get() === '6'
         ) {
+          // Migrating an existing library builds local indexes without sending historical Wiki text.
+          setIndexMeta(db, { defer_vector_backfill: '1' });
           upgradeRawSearchSchema(db);
           state = 'current';
         }

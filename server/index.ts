@@ -1,4 +1,4 @@
-import { assertRawNotMeeting } from '../services/meeting/source-policy.ts';
+import { assertRawNotMeeting, meetingOrigin } from '../services/meeting/source-policy.ts';
 import { SerialQueue } from '../services/storage/files.ts';
 import { meetingProjection } from '../services/search/meeting-metadata.ts';
 import { WorkspaceMetadata } from '../services/search/metadata.ts';
@@ -483,10 +483,18 @@ app.post('/api/demo/import', async (req, res, next) => {
     next(error);
   }
 });
+const allowedRawListEntry = (raw: { origin?: unknown }) => {
+  if (raw.origin === undefined) return true;
+  const origin = meetingOrigin(raw);
+  return (
+    origin !== null &&
+    (origin.registered_confidentiality === 'Public' || origin.registered_confidentiality === 'Internal')
+  );
+};
 app.get('/api/raw', async (_req, res, next) => {
   try {
-    const items = _req.query.summary === 'true' ? await store.listSummaries() : await store.list();
-    res.json({ items });
+    const rawItems = _req.query.summary === 'true' ? await store.listSummaries() : await store.list();
+    res.json({ items: rawItems.filter(allowedRawListEntry) });
   } catch (error) {
     next(error);
   }
