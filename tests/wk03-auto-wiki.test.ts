@@ -24,7 +24,7 @@ import type { KnowledgeScope } from '../services/search/raw-index.ts';
 import { writeJsonAtomic } from '../services/storage/files.ts';
 import { WikiSearchIndexer } from '../services/search/indexer.ts';
 import { RecoveryRegistry } from '../services/storage/recovery.ts';
-import { autoBlockPath, parseAutoBlocks, wikiAutoWrite } from '../services/wiki/auto-blocks.ts';
+import { autoBlockPath, parseAutoBlocks, readAutoBlocks, wikiAutoWrite } from '../services/wiki/auto-blocks.ts';
 import { autoCommitPath, type WikiMaintenanceOutcome } from '../services/wiki/auto-commit.ts';
 import { WikiAutoMaintenanceService } from '../services/wiki/auto-maintenance.ts';
 import { WikiStore } from '../services/wiki/store.ts';
@@ -52,7 +52,7 @@ const firstEnable = async (service: WikiAutoMaintenanceService) => {
 const meta = { sourceType: 'article', sourceName: '隔离来源' } as const;
 const industry = { scopeType: 'industry', confirmed: true } as const;
 
-async function fixture(t: TestContext, loopback = false) {
+async function fixture(t: TestContext, loopback = false, noteText = (text: string) => text) {
   const parent = await mkdtemp(path.join(os.tmpdir(), 'aipm-wk03-'));
   const close: (() => Promise<void>)[] = [];
   t.after(async () => {
@@ -65,7 +65,7 @@ async function fixture(t: TestContext, loopback = false) {
     calls.push(data.stage);
     return data.stage === 'raw_note_segment'
       ? {
-          facts: [{ id: 'source', text: data.text, quote: data.text }],
+          facts: [{ id: 'source', text: noteText(data.text), quote: data.text }],
           candidates: [],
           organizedSections: [],
           inferences: [],
@@ -1013,6 +1013,584 @@ test('WK03 Round 5 unresolved metadata survives a same-category match while a bo
   assert.deepEqual(updated.sources, [first.raw.id, same.raw.id]);
   assert.equal(parseAutoBlocks(updated.body)?.size, 1);
   assert.match(updated.body, /适用范围：客户 A · 便利店/u);
+});
+
+test('WK03-TUNE an equivalent customer label covers a clause without a repeated customer name', async (t) => {
+  const f = await fixture(t);
+  await firstEnable(f.service);
+  f.plan(() => [{ ...create('客户 A'), scopeLabel: '客户 A', organized: '蓝标双签复核。' }]);
+  const quote = '到货验收环节执行独有的「蓝标双签复核」流程。';
+  const first = await f.submit('客户 A 订货与陈列调研', quote);
+  assert.equal(first.wikiMaintenanceStatus, 'ready');
+  const id = first.wikiMaintenanceOutcome!.targetPages[0].id;
+  const before = (await f.wiki.get(id))!;
+  assert.match(before.body, /适用范围：客户 A/u);
+  assert.ok(before.body.includes(quote));
+  f.plan(() => [{ ...base, action: 'update', targetWikiId: id, scopeLabel: '便利店' }]);
+  const unrelated = await f.submit('客户 A 补充调研', '复核通过后归档。');
+  assert.equal(unrelated.wikiMaintenanceOutcome?.conflictReason, 'scope_or_definition_uncertain');
+  assert.deepEqual(await f.wiki.get(id), before);
+});
+
+test('WK03-TUNE customer pages omit cross-customer links and retain a general topic link', async (t) => {
+  const f = await fixture(t);
+  await firstEnable(f.service);
+  const general = await f.submit('门店收货', '门店在到货后执行验收。');
+  const generalId = general.wikiMaintenanceOutcome!.targetPages[0].id;
+  f.plan(() => [create('冷柜收货')]);
+  const a = await f.submit('客户 A', '验收要求蓝标双签复核。');
+  const aId = a.wikiMaintenanceOutcome!.targetPages[0].id;
+  f.plan(({ pages }) => {
+    assert.ok(pages.some(({ id }) => id === aId));
+    return [{ ...create('客户 B'), relatedWikiIds: [aId, generalId] }];
+  });
+  const b = await f.submit('客户 B', '验收要求红单扫码入库。');
+  const page = (await f.wiki.get(b.wikiMaintenanceOutcome!.targetPages[0].id))!;
+  assert.match(page.body, /\[\[门店收货\]\]/u);
+  assert.doesNotMatch(page.body, /\[\[冷柜收货\]\]/u);
+});
+
+test('WK03-TUNE duplicate Raw skips the model after a partially applied commit without crossing customer scope', async (t) => {
+  const f = await fixture(t);
+  await firstEnable(f.service);
+  f.plan(() => [create('经销商'), { ...base, changeId: 'pending', action: 'deferred' }]);
+  const plain = '经销商负责覆盖区域小店。';
+  const s02 = await f.submit('经销商经营模式（S02）', plain);
+  assert.equal(s02.wikiMaintenanceStatus, 'partial');
+  const distributor = (await f.wiki.get(s02.wikiMaintenanceOutcome!.targetPages[0].id))!;
+  const wikiCalls = () => f.calls.filter((stage) => stage === 'wiki_maintenance').length;
+  const count = wikiCalls();
+  f.plan(() => [create('重复微页')]);
+  const s13 = await f.submit('重复导入（S13）', plain);
+  assert.deepEqual(
+    s13.wikiMaintenanceOutcome?.actions.map(({ action, status }) => [action, status]),
+    [['noop', 'noop']],
+  );
+  assert.equal(wikiCalls(), count);
+  assert.deepEqual(await f.wiki.allRecords(), [distributor]);
+
+  const body = '便利店起订规则为四件。';
+  f.plan(() => [create('客户配送规范')]);
+  const a = await f.submit('客户 A', body);
+  const id = a.wikiMaintenanceOutcome!.targetPages[0].id;
+  f.plan(() => [{ ...base, action: 'update', targetWikiId: id }]);
+  const b = await f.submit('客户 B', body);
+  assert.equal(b.wikiMaintenanceOutcome?.action, 'update');
+  assert.equal(wikiCalls(), count + 2);
+  const page = (await f.wiki.get(id))!;
+  assert.deepEqual(page.sources, [a.raw.id, b.raw.id]);
+  assert.equal(parseAutoBlocks(page.body)?.size, 2);
+  assert.equal((await f.submit('客户 A', body)).wikiMaintenanceOutcome?.action, 'noop');
+  assert.equal(wikiCalls(), count + 2);
+  assert.deepEqual(await f.wiki.get(id), page);
+  await f.wiki.delete(id, page.revision);
+  f.plan(() => [create('客户配送规范')]);
+  assert.equal((await f.submit('客户 A', body)).wikiMaintenanceOutcome?.action, 'create');
+  assert.equal(wikiCalls(), count + 3);
+});
+
+test('WK03-TUNE Round 2 model paraphrases cannot establish a customer identity', async (t) => {
+  const f = await fixture(t, false, () => '客户 Z 执行双签。');
+  await firstEnable(f.service);
+  f.plan(() => [{ ...create('验收流程'), scopeLabel: '客户 Z' }]);
+  const result = await f.submit('验收资料', '到货双签。');
+  assert.equal(result.wikiMaintenanceOutcome?.conflictReason, 'scope_or_definition_uncertain');
+  assert.deepEqual(await f.wiki.allRecords(), []);
+});
+
+test('WK03-TUNE Round 2 unresolved customer identity filters scoped links and keeps general backlinks', async (t) => {
+  const f = await fixture(t);
+  await firstEnable(f.service);
+  const general = await f.submit('到货验收', '门店到货后核对单据。');
+  const generalId = general.wikiMaintenanceOutcome!.targetPages[0].id;
+  f.plan(() => [create('客户 A'), { ...create('专属验收说明'), changeId: 'b' }]);
+  const a = await f.submit('客户 A', '到货单执行蓝标双签。');
+  const restricted = a.wikiMaintenanceOutcome!.targetPages.map(({ id }) => id);
+  f.plan(() => [{ ...create('华南验收调研'), relatedWikiIds: [generalId, ...restricted] }]);
+  const b = await f.submit('客户 B 华南重点客户', '到货环节扫描红色单据。');
+  const result = (await f.wiki.get(b.wikiMaintenanceOutcome!.targetPages[0].id))!;
+  assert.match(result.body, /\[\[到货验收\]\]/u);
+  assert.doesNotMatch(result.body, /\[\[(?:客户 A|专属验收说明)\]\]/u);
+  assert.deepEqual(await f.wiki.backlinks((await f.wiki.get(generalId))!), [{ id: result.id, title: result.title }]);
+});
+
+test('WK03-TUNE Round 2 an old noop receipt cannot suppress rebuilding a rolled-back update', async (t) => {
+  const f = await fixture(t);
+  await firstEnable(f.service);
+  const first = await f.submit('配送规范', '配送规范要求门店验收。', industry);
+  const id = first.wikiMaintenanceOutcome!.targetPages[0].id;
+  f.plan(() => [{ ...base, action: 'update', targetWikiId: id, organized: '配送规范规定签收后归档。' }]);
+  const body = '配送规范要求签收后归档。';
+  const updated = await f.submit('配送补充', body, industry);
+  assert.equal(updated.wikiMaintenanceOutcome?.action, 'update');
+  const receipt = await f.submit('配送补充', body, industry);
+  assert.equal(receipt.wikiMaintenanceOutcome?.action, 'noop');
+  await f.service.rollback(updated.wikiMaintenanceOutcome!.operationId);
+  assert.deepEqual((await f.wiki.get(id))!.sources, [first.raw.id]);
+  const calls = f.calls.filter((stage) => stage === 'wiki_maintenance').length;
+  const restored = await f.submit('配送补充', body, industry);
+  assert.equal(f.calls.filter((stage) => stage === 'wiki_maintenance').length, calls + 1);
+  assert.equal(restored.wikiMaintenanceOutcome?.action, 'update');
+  assert.deepEqual((await f.wiki.get(id))!.sources, [first.raw.id, restored.raw.id]);
+});
+
+test('WK03-TUNE Round 2 a changed historical scope requires planning and cannot suppress a new scoped block', async (t) => {
+  const f = await fixture(t);
+  await firstEnable(f.service);
+  const body = '门店每批到货后双签。';
+  const first = await f.submit('验收规则', body);
+  const id = first.wikiMaintenanceOutcome!.targetPages[0].id;
+  const scope = { scopeType: 'customer_project', confirmed: true, entityRef: '客户乙' } as const;
+  await writeJsonAtomic(path.join(f.root, 'state', 'knowledge-scope', first.raw.id + '.json'), scope);
+  f.plan(() => [{ ...base, action: 'update', targetWikiId: id }]);
+  const calls = f.calls.filter((stage) => stage === 'wiki_maintenance').length;
+  const customer = await f.submit('验收规则', body, scope);
+  assert.equal(f.calls.filter((stage) => stage === 'wiki_maintenance').length, calls + 1);
+  assert.equal(customer.wikiMaintenanceOutcome?.action, 'update');
+  const page = (await f.wiki.get(id))!;
+  assert.deepEqual(page.sources, [first.raw.id, customer.raw.id]);
+  assert.match(page.body, /适用范围：客户乙/u);
+  assert.equal(parseAutoBlocks(page.body)?.size, 2);
+});
+
+test('WK03-TUNE Round 3 a customer project without an entity reference cannot link a customer page', async (t) => {
+  const f = await fixture(t);
+  await firstEnable(f.service);
+  const a = await f.submit('客户 A', '门店签收时核对蓝标。', {
+    scopeType: 'customer_project',
+    confirmed: true,
+    entityRef: '客户 A',
+  });
+  const aId = a.wikiMaintenanceOutcome!.targetPages[0].id;
+  f.plan(() => [{ ...create('客户 B 验收说明'), relatedWikiIds: [aId] }]);
+  const b = await f.submit('客户 B', '门店签收时核对红标。', {
+    scopeType: 'customer_project',
+    confirmed: true,
+  });
+  const page = (await f.wiki.get(b.wikiMaintenanceOutcome!.targetPages[0].id))!;
+  assert.doesNotMatch(page.body, /\[\[客户 A\]\]/u);
+  assert.deepEqual(await f.wiki.backlinks((await f.wiki.get(aId))!), []);
+});
+
+test('WK03-TUNE Round 3 identical customer project text with missing references still checks metadata', async (t) => {
+  const f = await fixture(t);
+  await firstEnable(f.service);
+  const wikiCalls = () => f.calls.filter((stage) => stage === 'wiki_maintenance').length;
+  const cases = [
+    { confirmed: true, body: '库存要求保持四件。', title: '库存要求' },
+    { confirmed: false, entityRef: '  ', body: '验收要求双签。', title: '验收要求' },
+  ];
+  for (const { body, title, ...reference } of cases) {
+    const scope = { scopeType: 'customer_project', ...reference } as const;
+    f.plan(() => [create(title)]);
+    const a = await f.submit('客户 A', body, scope);
+    const id = a.wikiMaintenanceOutcome!.targetPages[0].id;
+    const seed = (await f.wiki.get(id))!;
+    f.plan(() => [{ ...base, action: 'update', targetWikiId: id }]);
+    const before = wikiCalls();
+    const b = await f.submit('客户 B', body, scope);
+    assert.equal(wikiCalls(), before + 1);
+    assert.equal(b.wikiMaintenanceOutcome?.conflictReason, 'scope_or_definition_uncertain');
+    assert.equal((await f.submit('客户 A', body, scope)).wikiMaintenanceOutcome?.action, 'noop');
+    assert.equal(wikiCalls(), before + 1);
+    assert.deepEqual(await f.wiki.get(id), seed);
+  }
+});
+
+test('WK03-TUNE Round 3 historical block identity limits links after the source scope changes', async (t) => {
+  const f = await fixture(t);
+  await firstEnable(f.service);
+  const customerA = { scopeType: 'customer_project', confirmed: true, entityRef: '客户甲' } as const;
+  const customerB = { ...customerA, entityRef: '客户乙' };
+  const general = await f.submit('行业验收', '所有门店应及时更新到货记录。', industry);
+  const generalId = general.wikiMaintenanceOutcome!.targetPages[0].id;
+  f.plan(() => [create('专属验收说明')]);
+  const original = await f.submit('客户甲', '到货双签后归档。', customerA);
+  const historicalId = original.wikiMaintenanceOutcome!.targetPages[0].id;
+  await writeJsonAtomic(path.join(f.root, 'state', 'knowledge-scope', original.raw.id + '.json'), industry);
+  assert.match((await f.wiki.get(historicalId))!.body, /适用范围：客户甲/u);
+
+  f.plan(() => [create('签收说明')]);
+  const same = await f.submit('客户乙', '红单扫码后入库。', customerB);
+  const sameId = same.wikiMaintenanceOutcome!.targetPages[0].id;
+  f.plan(() => [create('待核说明')]);
+  const corrupt = await f.submit('行业调研', '登记批号后存档。', industry);
+  const corruptId = corrupt.wikiMaintenanceOutcome!.targetPages[0].id;
+  await writeFile(autoBlockPath(f.root, corruptId), '{corrupt');
+
+  f.plan(() => [{ ...create('签收流程补充'), relatedWikiIds: [historicalId, sameId, generalId, corruptId] }]);
+  const followUp = await f.submit('客户乙', '录入签收人员和时间。', customerB);
+  const page = (await f.wiki.get(followUp.wikiMaintenanceOutcome!.targetPages[0].id))!;
+  assert.doesNotMatch(page.body, /\[\[(?:专属验收说明|待核说明)\]\]/u);
+  for (const [id, title] of [
+    [sameId, '签收说明'],
+    [generalId, '行业验收'],
+  ]) {
+    assert.ok(page.body.includes(`[[${title}]]`));
+    assert.deepEqual(await f.wiki.backlinks((await f.wiki.get(id))!), [{ id: page.id, title: page.title }]);
+  }
+  f.plan(() => [{ ...create('原验收补充'), relatedWikiIds: [historicalId] }]);
+  const a = await f.submit('客户甲', '复核完成后保存扫描件。', customerA);
+  const aPage = (await f.wiki.get(a.wikiMaintenanceOutcome!.targetPages[0].id))!;
+  assert.match(aPage.body, /\[\[专属验收说明\]\]/u);
+  assert.deepEqual(await f.wiki.backlinks((await f.wiki.get(historicalId))!), [{ id: aPage.id, title: aPage.title }]);
+});
+
+test('WK03-TUNE Round 4 an unconfirmed entity reference does not authorize customer links', async (t) => {
+  const f = await fixture(t);
+  await firstEnable(f.service);
+  const a = await f.submit('客户 A', '收货时核对蓝标。', {
+    scopeType: 'customer_project',
+    confirmed: true,
+    entityRef: '客户 A',
+  });
+  const aId = a.wikiMaintenanceOutcome!.targetPages[0].id;
+  f.plan(() => [{ ...create('客户 B 收货说明'), relatedWikiIds: [aId] }]);
+  const b = await f.submit('客户 B', '收货时核对红标。', {
+    scopeType: 'customer_project',
+    confirmed: false,
+    entityRef: '待确认',
+  });
+  const page = (await f.wiki.get(b.wikiMaintenanceOutcome!.targetPages[0].id))!;
+  assert.doesNotMatch(page.body, /\[\[客户 A\]\]/u);
+  assert.deepEqual(await f.wiki.backlinks((await f.wiki.get(aId))!), []);
+});
+
+test('WK03-TUNE Round 4 unconfirmed customer references still require identical metadata to dedupe', async (t) => {
+  const f = await fixture(t);
+  await firstEnable(f.service);
+  const scope = { scopeType: 'customer_project', confirmed: false, entityRef: '待确认' } as const;
+  const body = '每批验收使用双签。';
+  f.plan(() => [create('验收规则')]);
+  const a = await f.submit('客户 A', body, scope);
+  const id = a.wikiMaintenanceOutcome!.targetPages[0].id;
+  const original = (await f.wiki.get(id))!;
+  f.plan(() => [{ ...base, action: 'update', targetWikiId: id }]);
+  const wikiCalls = () => f.calls.filter((stage) => stage === 'wiki_maintenance').length;
+  const before = wikiCalls();
+  const b = await f.submit('客户 B', body, scope);
+  assert.equal(wikiCalls(), before + 1);
+  assert.equal(b.wikiMaintenanceOutcome?.conflictReason, 'scope_or_definition_uncertain');
+  assert.equal((await f.submit('客户 A', body, scope)).wikiMaintenanceOutcome?.action, 'noop');
+  assert.equal(wikiCalls(), before + 1);
+  assert.deepEqual(await f.wiki.get(id), original);
+});
+
+test('WK03-TUNE Round 4 automated links require complete ledgers for every target anchor', async (t) => {
+  const f = await fixture(t);
+  await firstEnable(f.service);
+  const a = { scopeType: 'customer_project', confirmed: true, entityRef: '客户 A' } as const;
+  const b = { ...a, entityRef: '客户 B' };
+  const titles = ['验收原稿', '收货原稿', '签收原稿', '复核原稿'];
+  f.plan(() => titles.map((title, index) => ({ ...create(title), changeId: `seed-${index}` })));
+  const original = await f.submit('客户 A', '签收后保存蓝标单据。', a);
+  const targets = original.wikiMaintenanceOutcome!.targetPages;
+  const [missing, empty, partial, broken] = targets;
+  f.plan(() => [{ ...base, action: 'update', targetWikiId: partial.id, sectionKey: '核对' }]);
+  const second = await f.submit('客户 A 补充', '复核时确认负责人。', a);
+  assert.equal(second.wikiMaintenanceOutcome?.action, 'update');
+  for (const rawId of [original.raw.id, second.raw.id]) {
+    await writeJsonAtomic(path.join(f.root, 'state', 'knowledge-scope', rawId + '.json'), industry);
+  }
+  await rm(autoBlockPath(f.root, missing.id));
+  await writeJsonAtomic(autoBlockPath(f.root, empty.id), { wikiId: empty.id, blocks: [] });
+  const ledger = (await readAutoBlocks(f.root, partial.id))!;
+  assert.equal(ledger.blocks.length, 2);
+  // Remove visible scope clues to exercise anchor validation independently of identity checks.
+  for (const { id } of targets) {
+    const markdown = (await f.wiki.readPageFile(id))!.replaceAll('### 适用范围：客户 A', '### 适用范围：行业');
+    await writeFile(
+      path.join(f.root, 'knowledge', 'wiki', id + '.md'),
+      id === broken.id ? markdown.replace('<!-- /aipm:auto-block -->', '') : markdown,
+      'utf8',
+    );
+  }
+  const brokenLedger = (await readAutoBlocks(f.root, broken.id))!;
+  await writeJsonAtomic(autoBlockPath(f.root, broken.id), {
+    ...brokenLedger,
+    blocks: brokenLedger.blocks.map((block) => ({ ...block, scopeKey: 'industry:industry' })),
+  });
+  // A remaining general entry cannot stand in for the missing second block.
+  await writeJsonAtomic(autoBlockPath(f.root, partial.id), {
+    ...ledger,
+    blocks: [{ ...ledger.blocks[0], scopeKey: 'industry:industry' }],
+  });
+
+  const general = await f.wiki.create({
+    title: '人工验收概念',
+    type: 'concept',
+    category: 'channel',
+    sources: [],
+    tags: [],
+    aliases: [],
+    knowledge_status: 'ai_organized',
+    confidence: 'high',
+    source_level: 'A',
+    review_status: 'reviewed',
+    body: '签收与复核的通用定义。',
+  });
+  const scoped = await f.wiki.create({
+    title: '人工验收须知',
+    type: 'concept',
+    category: 'channel',
+    sources: [],
+    tags: [],
+    aliases: [],
+    knowledge_status: 'ai_organized',
+    confidence: 'high',
+    source_level: 'A',
+    review_status: 'reviewed',
+    body: '### 适用范围：客户 A\n\n签收后保存蓝标单据。',
+  });
+  f.plan(() => [create('红标签收说明')]);
+  const same = await f.submit('客户 B', '红标入库时核对批号。', b);
+  const sameId = same.wikiMaintenanceOutcome!.targetPages[0].id;
+  f.plan(() => [
+    {
+      ...create('签收补充流程'),
+      relatedWikiIds: [...targets.map(({ id }) => id), scoped.id, general.id, sameId],
+    },
+  ]);
+  const result = await f.submit('客户 B 补充', '登记签收时刻。', b);
+  const page = (await f.wiki.get(result.wikiMaintenanceOutcome!.targetPages[0].id))!;
+  for (const target of [...targets, scoped]) {
+    assert.ok(!page.body.includes(`[[${target.title}]]`), target.title);
+    assert.deepEqual(await f.wiki.backlinks((await f.wiki.get(target.id))!), []);
+  }
+  for (const [id, title] of [
+    [general.id, general.title],
+    [sameId, '红标签收说明'],
+  ]) {
+    assert.ok(page.body.includes(`[[${title}]]`));
+    assert.deepEqual(await f.wiki.backlinks((await f.wiki.get(id))!), [{ id: page.id, title: page.title }]);
+  }
+});
+
+test('WK03-TUNE Round 5 customer links preserve word boundaries within names', async (t) => {
+  const f = await fixture(t);
+  await firstEnable(f.service);
+  const cases = [
+    { title: '客户「A B」', body: '验收说明。', linked: false },
+    { title: '签收说明', body: '### 适用范围：客户「A B」', linked: false },
+    { title: '客户AB', body: '验收说明。', linked: true },
+    { title: '普通说明', body: '验收说明。', linked: true },
+    { title: '到货说明', body: '### 适用范围：客户 C', linked: false },
+  ];
+  const targets = await Promise.all(
+    cases.map(({ title, body }) =>
+      f.wiki.create({
+        title,
+        body,
+        type: 'concept',
+        category: 'channel',
+        sources: [],
+        tags: [],
+        aliases: [],
+        knowledge_status: 'ai_organized',
+        confidence: 'high',
+        source_level: 'A',
+        review_status: 'reviewed',
+      }),
+    ),
+  );
+  f.plan(() => [{ ...create('验收补充'), relatedWikiIds: targets.map(({ id }) => id) }]);
+  const result = await f.submit('客户 AB', '验收时复核签收编号。', {
+    scopeType: 'customer_project',
+    confirmed: true,
+    entityRef: '客户 AB',
+  });
+  const page = (await f.wiki.get(result.wikiMaintenanceOutcome!.targetPages[0].id))!;
+  for (const [index, { title, linked }] of cases.entries()) {
+    await t.test(title, async () => {
+      assert.equal(page.body.includes(`[[${title}]]`), linked);
+      assert.deepEqual(await f.wiki.backlinks(targets[index]), linked ? [{ id: page.id, title: page.title }] : []);
+    });
+  }
+});
+
+test('WK03-TUNE final industry brand terms allow dealer updates and Raw-level duplicate detection', async (t) => {
+  const f = await fixture(t);
+  await firstEnable(f.service);
+  const body = '快消品牌通过经销商覆盖零售门店。';
+  f.plan(() => [create('经销商')]);
+  const first = await f.submit('经销商与快消品牌', body);
+  const id = first.wikiMaintenanceOutcome!.targetPages[0].id;
+  f.plan(() => [{ ...base, action: 'update', targetWikiId: id, organized: '经销商与品牌商共享补货信息。' }]);
+  const supplement = await f.submit('经销商与品牌商协作', '经销商与品牌商共享补货信息。');
+  assert.equal(supplement.wikiMaintenanceOutcome?.action, 'update');
+  const merged = (await f.wiki.get(id))!;
+  assert.deepEqual(merged.sources, [first.raw.id, supplement.raw.id]);
+  assert.match(merged.body, /快消品牌通过经销商覆盖零售门店。/u);
+  assert.match(merged.body, /经销商与品牌商共享补货信息。/u);
+
+  const before = f.calls.filter((stage) => stage === 'wiki_maintenance').length;
+  const duplicate = await f.submit('分销资料副本', body);
+  assert.equal(duplicate.wikiMaintenanceOutcome?.action, 'noop');
+  assert.equal(f.calls.filter((stage) => stage === 'wiki_maintenance').length, before);
+  assert.deepEqual(await f.wiki.get(id), merged);
+
+  for (const term of [
+    '品牌商与经销商',
+    '品牌方承担陈列费',
+    '竞品品牌陈列',
+    '多品牌矩阵',
+    '品牌建设与品牌力',
+    '重点，品牌商承担陈列费',
+    '重点\n品牌方承担陈列费',
+  ]) {
+    const general = await f.submit('经销商行业资料', `经销商行业资料讨论${term}。`);
+    assert.equal(general.wikiMaintenanceOutcome?.action, 'update', term);
+    assert.ok((await f.wiki.get(id))?.sources.includes(general.raw.id), term);
+  }
+});
+
+test('WK03-TUNE final industry brand terms preserve deferral for unresolved brands', async (t) => {
+  const f = await fixture(t);
+  await firstEnable(f.service);
+  f.plan(() => [create('经销商')]);
+  const first = await f.submit('经销商资料', '快消品牌通过经销商覆盖零售门店。');
+  const id = first.wikiMaintenanceOutcome!.targetPages[0].id;
+  const original = await f.wiki.get(id);
+  f.plan(() => [{ ...base, action: 'update', targetWikiId: id }]);
+  for (const [title, body] of [
+    ['华东重点品牌', '品牌商与经销商同步库存。'],
+    ['经销商补货资料', '快消品牌通过经销商补货，华南重点品牌参与试点。'],
+    ['经销商协作资料', '品牌商与经销商共享某品牌的补货记录。'],
+    ['某重点品牌形象升级', '品牌商与经销商同步方案。'],
+    ['某品牌方', '经销商参与试点。'],
+    ['华东品牌商', '经销商参与执行。'],
+    ['某多品牌矩阵', '经销商协作配送。'],
+  ]) {
+    const result = await f.submit(title, body);
+    assert.equal(result.wikiMaintenanceOutcome?.conflictReason, 'scope_or_definition_uncertain', title);
+    assert.deepEqual(await f.wiki.get(id), original);
+  }
+});
+
+test('WK03-TUNE brand word boundaries protect a specific brand before 商品', async (t) => {
+  const f = await fixture(t);
+  await firstEnable(f.service);
+  f.plan(() => [create('经销商')]);
+  const first = await f.submit('经销商', '经销商服务零售门店。');
+  const id = first.wikiMaintenanceOutcome!.targetPages[0].id;
+  f.plan(() => [{ ...base, action: 'update', targetWikiId: id }]);
+  const result = await f.submit('经销商专柜安排', '经销商仅为某品牌商品提供专柜。');
+  assert.equal(result.wikiMaintenanceOutcome?.conflictReason, 'scope_or_definition_uncertain');
+  assert.deepEqual((await f.wiki.get(id))?.sources, [first.raw.id]);
+});
+
+test('WK03-TUNE brand word boundaries keep different regional brand plans out of Raw deduplication', async (t) => {
+  const f = await fixture(t);
+  await firstEnable(f.service);
+  const body = '门店入库双签。';
+  f.plan(() => [create('双签')]);
+  const first = await f.submit('双签', body, industry);
+  const id = first.wikiMaintenanceOutcome!.targetPages[0].id;
+  f.plan(() => [{ ...base, action: 'update', targetWikiId: id }]);
+  const before = f.calls.filter((stage) => stage === 'wiki_maintenance').length;
+  const east = await f.submit('华东重点品牌方案', body);
+  const south = await f.submit('华南重点品牌方案', body);
+  assert.deepEqual(
+    [east, south].map(({ wikiMaintenanceOutcome }) => wikiMaintenanceOutcome?.conflictReason),
+    ['scope_or_definition_uncertain', 'scope_or_definition_uncertain'],
+  );
+  assert.equal(f.calls.filter((stage) => stage === 'wiki_maintenance').length, before + 2);
+  assert.deepEqual((await f.wiki.get(id))?.sources, [first.raw.id]);
+});
+
+for (const compound of ['快消品牌', '竞品品牌']) {
+  test(`WK03-TUNE compound brand start preserves the qualifier in 某${compound}`, async (t) => {
+    const f = await fixture(t);
+    await firstEnable(f.service);
+    f.plan(() => [create('经销商')]);
+    const first = await f.submit('经销商', '经销商服务零售门店。');
+    const id = first.wikiMaintenanceOutcome!.targetPages[0].id;
+    f.plan(() => [{ ...base, action: 'update', targetWikiId: id }]);
+    const result = await f.submit('经销商资料', `经销商资料涉及某${compound}。`);
+    assert.equal(result.wikiMaintenanceOutcome?.action, 'deferred');
+    assert.equal(result.wikiMaintenanceOutcome?.conflictReason, 'scope_or_definition_uncertain');
+    assert.deepEqual((await f.wiki.get(id))?.sources, [first.raw.id]);
+  });
+}
+
+test('WK03-TUNE compound brand start prevents deduplication across regional qualifiers', async (t) => {
+  const f = await fixture(t);
+  await firstEnable(f.service);
+  const body = '门店入库双签。';
+  f.plan(() => [create('双签')]);
+  const first = await f.submit('双签', body, industry);
+  const id = first.wikiMaintenanceOutcome!.targetPages[0].id;
+  f.plan(() => [{ ...base, action: 'update', targetWikiId: id }]);
+  const planned = () => f.calls.filter((stage) => stage === 'wiki_maintenance').length;
+  const before = planned();
+  const east = await f.submit('华东快消品牌', body);
+  const south = await f.submit('华南快消品牌', body);
+  assert.deepEqual(
+    [east, south].map(({ wikiMaintenanceOutcome }) => wikiMaintenanceOutcome?.action),
+    ['deferred', 'deferred'],
+  );
+  assert.deepEqual(
+    [east, south].map(({ wikiMaintenanceOutcome }) => wikiMaintenanceOutcome?.conflictReason),
+    ['scope_or_definition_uncertain', 'scope_or_definition_uncertain'],
+  );
+  assert.equal(planned(), before + 2);
+  assert.deepEqual((await f.wiki.get(id))?.sources, [first.raw.id]);
+});
+
+test('WK03-TUNE Raw title substrings recall a parent topic and keep same-name metrics together', async (t) => {
+  const f = await fixture(t);
+  await firstEnable(f.service);
+  const seed = await f.submit('经销商', '经销商负责区域分销。', industry);
+  const parent = seed.wikiMaintenanceOutcome!.targetPages[0].id;
+  f.plan(() => [{ ...create('动销率'), type: 'metric', sectionKey: '门店口径', metricFields: { 分母: '门店总数' } }]);
+  const metricSeed = await f.submit('门店口径动销率', '门店口径的分母为门店总数。', industry);
+  const metricId = metricSeed.wikiMaintenanceOutcome!.targetPages[0].id;
+  for (let index = 0; index < 17; index++)
+    await f.wiki.create({
+      title: `无关资料 ${index + 1}`,
+      type: 'concept',
+      category: 'channel',
+      sources: [],
+      tags: [],
+      aliases: [],
+      knowledge_status: 'ai_organized',
+      confidence: 'high',
+      source_level: 'A',
+      review_status: 'reviewed',
+      body: '无关资料。',
+    });
+  const rawIds = [seed.raw.id];
+  for (const section of ['库存管理', '数字化转型']) {
+    f.plan(({ pages }) => {
+      assert.equal(pages[0].id, parent);
+      return [{ ...base, action: 'update', targetWikiId: parent, sectionKey: section }];
+    });
+    const result = await f.submit(`经销商${section}`, `经销商提供${section}说明。`, industry);
+    assert.equal(result.wikiMaintenanceStatus, 'ready');
+    rawIds.push(result.raw.id);
+  }
+  f.plan(({ pages }) => {
+    assert.equal(pages[0].id, metricId);
+    return [
+      {
+        ...base,
+        action: 'update',
+        targetWikiId: metricId,
+        sectionKey: 'SKU 口径',
+        metricFields: { 分母: 'SKU 总数' },
+      },
+    ];
+  });
+  assert.equal(
+    (await f.submit('SKU 口径动销率', 'SKU 口径的分母为 SKU 总数。', industry)).wikiMaintenanceStatus,
+    'ready',
+  );
+  assert.deepEqual((await f.wiki.get(parent))!.sources, rawIds);
+  const metric = (await f.wiki.get(metricId))!;
+  assert.match(metric.body, /门店口径[\s\S]+分母：门店总数/u);
+  assert.match(metric.body, /SKU 口径[\s\S]+分母：SKU 总数/u);
+  assert.equal(parseAutoBlocks(metric.body)?.size, 2);
+  assert.equal((await f.wiki.allRecords()).length, 19);
 });
 
 test('WK03 Round 2 same metric section cannot overwrite declared denominator or erase declared fields', async (t) => {

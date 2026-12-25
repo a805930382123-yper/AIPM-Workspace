@@ -111,13 +111,15 @@ function responseContent(text: string) {
 type Call = {
   model: string;
   stage: string;
+  system?: string;
+  responseFormat?: string;
   segmentIndex?: number;
   text?: string;
   page?: number;
   image?: boolean;
   rawFragments?: Array<{ rawId: string; start: number; quote: string }>;
 };
-type MockResult = { content?: unknown; failure?: number; wait?: Promise<void> };
+type MockResult = { content?: unknown; failure?: number; wait?: Promise<void>; finishReason?: string | null };
 
 async function loopback(t: TestContext) {
   const calls: Call[] = [];
@@ -134,6 +136,8 @@ async function loopback(t: TestContext) {
       const call: Call = {
         stage: payload.stage ?? 'knowledge_answer',
         model: wire.model,
+        system: wire.messages.find((message: { role: string }) => message.role === 'system')?.content,
+        responseFormat: wire.response_format?.type,
         segmentIndex: payload.segmentIndex,
         text: payload.text,
         page: payload.page,
@@ -198,7 +202,12 @@ async function loopback(t: TestContext) {
       assert.ok(result, 'unexpected Provider request: ' + call.stage);
       res.end(
         JSON.stringify({
-          choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(result) } }],
+          choices: [
+            {
+              finish_reason: controlled?.finishReason === undefined ? 'stop' : controlled.finishReason,
+              message: { content: JSON.stringify(result) },
+            },
+          ],
           usage: { prompt_tokens: 15, completion_tokens: 18 },
         }),
       );
@@ -676,6 +685,170 @@ test('WK02-A07/A08 empty model output fails a nonempty note and repeated partial
     upstream.calls.slice(4).map(({ segmentIndex }) => segmentIndex),
     [1],
   );
+});
+
+test('WK03-TUNE note organization keeps exact facts and drops invalid entries without losing the segment', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), rootPrefix));
+  const upstream = await loopback(t);
+  const service = await product(t, root, upstream.url);
+  t.after(async () => {
+    await service.stop();
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
+  });
+  const exact = '门店每周盘点。\n盘点后核对差异。';
+  upstream.control(() => ({
+    content: {
+      facts: [
+        { id: 'bad', text: '无依据', quote: '未出现在原文。' },
+        { id: 'ok', text: '每周盘点并核对差异。', quote: exact },
+        { id: 'ok', text: '重复 ID', quote: '门店每周盘点。' },
+        { id: 'incomplete', quote: '门店每周盘点。' },
+      ],
+      organizedSections: [
+        { title: '库存', text: '盘点', factIds: ['ok', 'bad'] },
+        { title: '无依据', text: '误报', factIds: ['bad'] },
+      ],
+      candidates: [
+        { title: '库存管理', type: 'business_process', category: '库存', summary: '核对差异', factIds: ['ok', 'bad'] },
+        { title: '异常类型', type: 'bad', category: '库存', summary: '无依据', factIds: ['ok'] },
+      ],
+      openQuestions: ['哪些门店参与？', '  ', null],
+    },
+  }));
+  const raw = await service.makeRaw(exact.replace('\n', '\r\n'));
+  await service.wait(raw.id, 'ready');
+  const note = (await service.note(raw.id)).note!;
+  assert.equal(upstream.calls[0].responseFormat, 'json_object');
+  assert.equal(note.facts.length, 1);
+  const [fact] = note.facts;
+  assert.equal(fact.source, 'raw');
+  if (fact.source === 'raw') assert.equal(fact.quote, raw.body.slice(fact.start, fact.end));
+  assert.equal(fact.quote, raw.body);
+  assert.deepEqual(
+    note.organizedSections.map(({ factIds }) => factIds),
+    [[fact.id]],
+  );
+  assert.deepEqual(
+    note.candidates.map(({ factIds }) => factIds),
+    [[fact.id]],
+  );
+  assert.deepEqual(note.inferences, []);
+  assert.deepEqual(note.openQuestions, ['哪些门店参与？']);
+
+  upstream.control(() => ({ content: { facts: [{ id: 'bad', text: '异常', quote: '该引文不存在。' }] } }));
+  const invalid = await service.makeRaw('供应商每月提供合同。');
+  assert.equal((await service.wait(invalid.id, 'failed')).error?.code, 'RAW_NOTE_INVALID');
+  assert.equal((await service.note(invalid.id)).note, null);
+});
+
+test('WK03-TUNE final overlong segment lists keep the first 48 entries with exact citations', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), rootPrefix));
+  const upstream = await loopback(t);
+  const service = await product(t, root, upstream.url);
+  t.after(async () => {
+    await service.stop();
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
+  });
+  const facts = Array.from({ length: 50 }, (_, i) => ({
+    id: `f${i}`,
+    text: `盘点 ${i}`,
+    quote: `📦记录 ${i}。\n已盘点。`,
+  }));
+  const content = {
+    facts,
+    organizedSections: facts.map(({ id, text }) => ({ title: text, text, factIds: [id] })),
+    candidates: facts.map(({ id, text }) => ({
+      title: text,
+      type: 'concept',
+      category: '渠道',
+      summary: text,
+      factIds: [id],
+    })),
+    inferences: facts.map(({ text }) => `推断 ${text}`),
+    openQuestions: facts.map(({ text }) => `核对 ${text}？`),
+  };
+  assert.ok(Buffer.byteLength(JSON.stringify(content)) < 16 * 1024);
+  upstream.control(() => ({ content }));
+  const crlfQuote = (quote: string) => quote.replaceAll('\n', '\r\n');
+  const raw = await service.makeRaw(facts.map(({ quote }) => crlfQuote(quote)).join('\r\n\r\n'), {
+    sourceType: 'report',
+  });
+  const status = await service.wait(raw.id, 'ready');
+  assert.equal(status.segments?.total, 1);
+  assert.equal(upstream.calls.length, 1);
+  const note = (await service.note(raw.id)).note!;
+  assert.equal(note.facts.length, 48);
+  for (const [i, fact] of note.facts.entries()) {
+    assert.equal(fact.quote, crlfQuote(facts[i].quote));
+    assert.equal(fact.source, 'raw');
+    if (fact.source === 'raw') assert.equal(fact.quote, raw.body.slice(fact.start, fact.end));
+  }
+  const expectedReferences = note.facts.map(({ id }) => [id]);
+  assert.deepEqual(
+    note.organizedSections.map(({ factIds }) => factIds),
+    expectedReferences,
+  );
+  assert.deepEqual(
+    note.candidates.map(({ factIds }) => factIds),
+    expectedReferences,
+  );
+  assert.deepEqual(note.inferences, content.inferences.slice(0, 48));
+  assert.deepEqual(note.openQuestions, content.openQuestions.slice(0, 48));
+  assert.match(upstream.calls[0].system ?? '', /每段聚焦提炼最关键的 5–20 条不重复事实/u);
+});
+
+test('WK03-TUNE Round 2 a valid JSON note requires a stop finish reason', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), rootPrefix));
+  const upstream = await loopback(t);
+  const service = await product(t, root, upstream.url);
+  t.after(async () => {
+    await service.stop();
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
+  });
+  for (const [index, finishReason] of [null, 'unexpected_finish', 'tool_calls', 'length'].entries()) {
+    upstream.control(() => ({ finishReason }));
+    const raw = await service.makeRaw(`门店每周盘点第 ${index + 1} 类商品。`);
+    const status = await eventually(async () => {
+      const current = await service.status(raw.id);
+      return ['failed', 'ready'].includes(current.noteStatus) ? current : undefined;
+    });
+    assert.equal(status.error?.code, 'RAW_NOTE_INVALID', String(finishReason));
+    assert.equal((await service.note(raw.id)).note, null);
+  }
+  upstream.control(() => ({ finishReason: 'stop' }));
+  const valid = await service.makeRaw('门店提供盘点签收记录。');
+  assert.equal((await service.wait(valid.id, 'ready')).noteStatus, 'ready');
+});
+
+test('WK03-TUNE deep note segments accept JSON above 16 KiB within the 32 KiB limit', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), rootPrefix));
+  const upstream = await loopback(t);
+  const service = await product(t, root, upstream.url);
+  t.after(async () => {
+    await service.stop();
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
+  });
+  upstream.control(({ text }) => {
+    const quote = text!.trim().slice(0, 32);
+    const content = {
+      facts: [{ id: 'f', text: quote, quote, start: text!.indexOf(quote) }],
+      openQuestions: ['问'.repeat(8_000)],
+    };
+    const bytes = Buffer.byteLength(JSON.stringify(content));
+    assert.ok(bytes > 16 * 1024 && bytes < 32 * 1024);
+    return { content };
+  });
+  const raw = await service.makeRaw('周度库存盘点与差异复核。\n\n'.repeat(2_600), { sourceType: 'report' });
+  const status = await service.wait(raw.id, 'ready');
+  assert.equal(status.strategy, 'deep');
+  assert.ok(status.segments && status.segments.total > 1);
+  assert.equal(status.segments.completed, status.segments.total);
+  assert.equal(upstream.calls.length, status.segments.total);
+  assert.ok(upstream.calls.every(({ responseFormat }) => responseFormat === 'json_object'));
+  for (const fact of (await service.note(raw.id)).note!.facts) {
+    assert.equal(fact.source, 'raw');
+    if (fact.source === 'raw') assert.equal(fact.quote, raw.body.slice(fact.start, fact.end));
+  }
 });
 
 test('WK02-A04–A08 long UTF-16 quote coordinates, first-question retrieval, failed-only retry and crash restart', async (t) => {
