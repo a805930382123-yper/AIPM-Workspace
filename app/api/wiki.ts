@@ -13,6 +13,39 @@ import type {
 } from '../../services/raw/ingest-pipeline';
 import type { Raw, RawImportResult, RawUrlImportResult } from './raw';
 import { api, apiForm } from './client';
+import type { WikiMaintenanceOutcome } from '../../services/wiki/auto-commit';
+import type { AutoWikiMode, AutoWikiPolicy } from '../../services/wiki/auto-maintenance-policy';
+export type { WikiMaintenanceOutcome, WikiMaintenanceStatus } from '../../services/wiki/auto-commit';
+export type { AutoWikiMode, AutoWikiPolicy } from '../../services/wiki/auto-maintenance-policy';
+
+export type WikiAutoPolicyView = {
+  policy: AutoWikiPolicy;
+  firstEnableRequired: boolean;
+  modes: Record<AutoWikiMode, string>;
+  writeToken: string;
+};
+const autoWikiPath = '/api/wiki/auto-maintenance';
+export const getWikiAutoPolicy = (signal?: AbortSignal) =>
+  api<WikiAutoPolicyView>(`${autoWikiPath}/policy`, { signal });
+export const updateWikiAutoPolicy = (
+  input: { mode: AutoWikiMode; revision: number; acknowledge?: boolean },
+  writeToken: string,
+) =>
+  api<WikiAutoPolicyView>(`${autoWikiPath}/policy`, {
+    method: 'POST',
+    headers: { 'x-fmcg-wiki-auto-token': writeToken },
+    body: JSON.stringify(input),
+  });
+export const listRecentWikiMaintenance = (limit = 20, signal?: AbortSignal) =>
+  api<{ items: WikiMaintenanceOutcome[] }>(`${autoWikiPath}/recent?limit=${limit}`, { signal });
+export const listDeferredWikiMaintenance = (signal?: AbortSignal) =>
+  api<{ items: WikiMaintenanceOutcome[] }>(`${autoWikiPath}/deferred`, { signal });
+export const rollbackWikiMaintenance = (operationId: string, writeToken: string) =>
+  api<WikiMaintenanceOutcome>(`${autoWikiPath}/${encodeURIComponent(operationId)}/rollback`, {
+    method: 'POST',
+    headers: { 'x-fmcg-wiki-auto-token': writeToken },
+    body: '{}',
+  });
 export type { KnowledgeScope, RawIndexStatus } from '../../services/search/raw-index';
 export type {
   ContinuePdfOptions,

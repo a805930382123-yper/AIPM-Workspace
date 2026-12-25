@@ -29,6 +29,7 @@ export function RawPage({
   selectionGeneration = 0,
   onOpenDraft,
   onOpenWorkflow,
+  onOpenWiki,
   onOpenAsk,
   onRefresh,
 }: RawPageProps) {
@@ -227,6 +228,19 @@ export function RawPage({
                           : ''}
                         {pipeline?.indexStatus.ftsStatus === 'ready' ? ' · 已可问答' : ''}
                         {pipelineBadge && pipeline?.noteStatus !== 'idle' ? ` · 笔记${pipelineBadge.label}` : ''}
+                        {pipeline?.wikiMaintenanceStatus === 'queued' || pipeline?.wikiMaintenanceStatus === 'running'
+                          ? ' · Wiki维护中'
+                          : pipeline?.wikiMaintenanceStatus === 'ready'
+                            ? ' · Wiki已维护'
+                            : pipeline?.wikiMaintenanceStatus === 'partial'
+                              ? ' · Wiki部分维护'
+                              : pipeline?.wikiMaintenanceStatus === 'deferred'
+                                ? ' · Wiki已暂缓'
+                                : pipeline?.wikiMaintenanceStatus === 'failed'
+                                  ? ' · Wiki维护失败'
+                                  : pipeline?.wikiMaintenanceStatus === 'rolled_back'
+                                    ? ' · Wiki已撤回'
+                                    : ''}
                       </small>
                     </span>
                   </button>
@@ -256,6 +270,7 @@ export function RawPage({
               onReimport={() => setReimport(selected)}
               onDelete={() => setDeletingItem(selected)}
               onOpenDraft={onOpenDraft}
+              onOpenWiki={onOpenWiki}
               onOpenAsk={onOpenAsk}
               onPipelineStatusChange={updatePipelineStatus}
               onBodySaved={

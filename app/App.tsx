@@ -706,6 +706,7 @@ function Workspace() {
                     onOpenReviewReference={openReviewReference}
                     onQuickCapture={() => setQuickCaptureOpen(true)}
                     onOpenAutomation={() => nav('automation')}
+                    onOpenSettings={() => nav('settings')}
                     onOpenReminders={openReminders}
                     onOpenPipeline={(filter) => {
                       if (!nav('automation')) return;
@@ -842,6 +843,7 @@ function Workspace() {
                     selectionGeneration={rawSelectionGeneration}
                     onOpenDraft={setReviewDraftId}
                     onOpenWorkflow={setWorkflowId}
+                    onOpenWiki={(id) => openReviewReference({ kind: 'wiki', id })}
                     onOpenAsk={() => {
                       if (!nav('wiki')) return;
                       routeAction.current = new CustomEvent('wiki:ask');

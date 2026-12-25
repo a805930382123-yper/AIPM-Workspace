@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { setImmediate as yieldToRequests } from 'node:timers/promises';
@@ -35,6 +36,8 @@ import {
 } from './notes.ts';
 import type { PdfPageService, ScannedPageUnderstanding } from './pdf-pages.ts';
 import { hasEditedPdfBody, type RawRecord, type RawStore } from './store.ts';
+import type { WikiAutoMaintenanceService } from '../wiki/auto-maintenance.ts';
+import type { WikiMaintenanceOutcome, WikiMaintenanceStatus } from '../wiki/auto-commit.ts';
 
 export const rawPipelineDirectory = 'state/raw-ingest-pipeline';
 export const DEFAULT_SCANNED_PDF_AUTO_PAGES = 10;
@@ -51,8 +54,8 @@ const noteStatuses = [
   'skipped_no_model',
   'skipped_empty',
 ] as const;
-const stages = ['index', 'note', 'pdf_scan'] as const;
-export type RawPipelineAction = 'retry_index' | 'retry_note' | 'retry_pdf' | 'continue_pdf';
+const stages = ['index', 'note', 'pdf_scan', 'wiki_maintenance'] as const;
+export type RawPipelineAction = 'retry_index' | 'retry_note' | 'retry_pdf' | 'continue_pdf' | 'retry_wiki_maintenance';
 export type RawPipelineStage = (typeof stages)[number];
 export type RawPipelineStatus = {
   contractVersion: 1;
@@ -63,7 +66,8 @@ export type RawPipelineStatus = {
   strategy: NoteStrategy | null;
   indexStatus: RawIndexStatus;
   noteStatus: (typeof noteStatuses)[number];
-  wikiMaintenanceStatus: 'deferred_to_wk03';
+  wikiMaintenanceStatus: WikiMaintenanceStatus;
+  wikiMaintenanceOutcome?: WikiMaintenanceOutcome;
   segments?: SegmentProgress;
   pdfScan?: PdfScanProgress;
   failedStage?: RawPipelineStage;
@@ -95,6 +99,13 @@ type PipelineState = Pick<
   attempt: number;
   failures: number[];
   contentSignatures?: string[];
+  wiki?: {
+    operationId: string;
+    policyRevision: number;
+    status: 'idle' | 'queued' | 'running' | 'failed' | 'done';
+    explicit?: boolean;
+    error?: NoteIssue;
+  };
 };
 
 const inProgress = (state: PipelineState) => state.noteStatus === 'queued' || state.noteStatus === 'running';
@@ -133,12 +144,24 @@ export function isRawPipelineState(v: unknown, id: string): v is PipelineState {
     !noteStatuses.some((status) => status === v.noteStatus) ||
     (v.strategy !== null && !noteStrategies.some((strategy) => strategy === v.strategy)) ||
     (v.strategy === null ? v.fingerprint !== null : !isNoteHash(v.fingerprint)) ||
-    (v.failedStage !== undefined && !stages.some((stage) => stage === v.failedStage && stage !== 'index')) ||
+    (v.failedStage !== undefined && v.failedStage !== 'note' && v.failedStage !== 'pdf_scan') ||
     (v.error !== undefined && !isNoteIssue(v.error)) ||
     !!v.error !== !!v.failedStage ||
     (v.localOnly ? v.noteStatus !== 'local_only' : v.noteStatus === 'local_only') ||
     (['queued', 'running', 'ready', 'partial', 'failed', 'skipped_no_model'].includes(String(v.noteStatus)) &&
       (v.strategy === null || v.attempt === 0))
+  )
+    return false;
+  if (
+    v.wiki !== undefined &&
+    (!isRecord(v.wiki) ||
+      v.localOnly ||
+      !isRawId(v.wiki.operationId) ||
+      !isOffset(v.wiki.policyRevision) ||
+      !v.wiki.policyRevision ||
+      !['idle', 'queued', 'running', 'failed', 'done'].some((status) => isRecord(v.wiki) && v.wiki.status === status) ||
+      (v.wiki.explicit !== undefined && typeof v.wiki.explicit !== 'boolean') ||
+      (v.wiki.error !== undefined && (v.wiki.status !== 'failed' || !isNoteIssue(v.wiki.error))))
   )
     return false;
   if (v.scan === undefined) return true;
@@ -451,6 +474,7 @@ export class RawIngestPipeline {
       provider: () => Promise<LlmProvider | undefined>;
       withSourceLock: <T>(work: () => Promise<T>) => Promise<T>;
       autoScannedPdfMaxPages?: number;
+      wikiMaintenance?: WikiAutoMaintenanceService;
     },
   ) {}
 
@@ -495,7 +519,30 @@ export class RawIngestPipeline {
       (value, file): value is PipelineState => isRawPipelineState(value, path.basename(file, '.json')),
       root,
     );
-    for (const { value } of records) this.records.set(value.rawId, value);
+    for (const { value } of records) {
+      const wiki = value.wiki;
+      if (
+        wiki &&
+        (wiki.status === 'queued' || wiki.status === 'running' || (wiki.status === 'idle' && inProgress(value)))
+      ) {
+        // Startup reconciliation belongs to the frozen journal. A pipeline receipt
+        // alone cannot authorize planning again, including after resuming a note.
+        const frozen = await this.deps.wikiMaintenance
+          ?.getOutcome(value.rawId, wiki.operationId)
+          .catch(() => undefined);
+        value.wiki = {
+          operationId: wiki.operationId,
+          policyRevision: wiki.policyRevision,
+          status: frozen && !['failed', 'running'].includes(frozen.status) ? 'done' : 'failed',
+          ...(!frozen
+            ? {
+                error: { code: 'WIKI_MAINTENANCE_INTERRUPTED', message: 'Wiki 维护在计划冻结前中断，请手动重试。' },
+              }
+            : {}),
+        };
+        await this.save(value);
+      } else this.records.set(value.rawId, value);
+    }
     for (const { value } of records) if (inProgress(value)) this.schedule(value);
   }
 
@@ -512,7 +559,8 @@ export class RawIngestPipeline {
       const raw = await this.raw(rawId);
       const prior = await this.load(rawId);
       if (prior) return prior;
-      const localOnly = options.localOnly === true || raw.sourceType === 'meeting';
+      const policy = await this.deps.wikiMaintenance?.policy.read().catch(() => ({ mode: 'local_only' }) as const);
+      const localOnly = options.localOnly === true || raw.sourceType === 'meeting' || policy?.mode === 'local_only';
       const scan = this.scan(raw, options.autoScannedPdfMaxPages);
       const text = normalizedBody(raw.body).text;
       let strategy =
@@ -557,6 +605,9 @@ export class RawIngestPipeline {
         updatedAt: raw.importedAt,
         attempt: strategy ? 1 : 0,
         failures: [],
+        ...(strategy && policy?.mode === 'auto_wiki' && policy.acknowledgedAt && raw.importedAt >= policy.acknowledgedAt
+          ? { wiki: { operationId: randomUUID(), policyRevision: policy.revision, status: 'idle' as const } }
+          : {}),
       };
       await this.save(state);
       return state;
@@ -634,7 +685,12 @@ export class RawIngestPipeline {
     group.ids.add(state.rawId);
     const stop = new AbortController();
     const done = yieldToRequests()
-      .then(() => group.queue.run(() => this.run(state, stop.signal, predecessors)))
+      .then(() =>
+        group.queue.run(async () => {
+          if (inProgress(state)) await this.run(state, stop.signal, predecessors);
+          await this.runWiki(state.rawId, stop.signal);
+        }),
+      )
       .catch(() => console.warn('[raw-ingest] Could not persist background work.', { rawId: state.rawId }))
       .finally(() => {
         this.active.delete(state.rawId);
@@ -788,12 +844,15 @@ export class RawIngestPipeline {
       const complete = [...parts.values()].some((part) => part.status !== 'failed');
       const total = state.scan?.pageCount ?? segments.length;
       const error = failures[0]?.error ?? (wanted.some((key) => !parts.has(key)) ? priorFailure : undefined);
+      const wiki =
+        state.wiki?.status === 'idle' && complete ? { ...state.wiki, status: 'queued' as const } : state.wiki;
       await locked(() =>
         this.save({
           ...state,
           noteStatus: error && !complete ? 'failed' : error || parts.size < total ? 'partial' : 'ready',
           failedStage: error ? stage : undefined,
           error,
+          wiki,
         }),
       );
     } catch (error) {
@@ -802,6 +861,45 @@ export class RawIngestPipeline {
         this.save({ ...state, noteStatus: 'failed', failedStage: stage, error: noteIssue(stage, error) }),
       );
     }
+  }
+
+  private async runWiki(rawId: string, signal: AbortSignal) {
+    const maintenance = this.deps.wikiMaintenance;
+    if (!maintenance || signal.aborted) return;
+    const state = await this.deps.withSourceLock(async () => {
+      const current = await this.load(rawId);
+      if (
+        !current ||
+        !current.wiki ||
+        !['queued', 'running'].includes(current.wiki.status) ||
+        !['ready', 'partial'].includes(current.noteStatus)
+      )
+        return;
+      await this.current(current);
+      current.wiki.status = 'running';
+      await this.save(current);
+      return current as PipelineState & { wiki: NonNullable<PipelineState['wiki']> };
+    });
+    if (!state) return;
+    try {
+      const { bodySha256, bodyRevision } = state;
+      const outcome = await maintenance.maintain(
+        rawId,
+        { ...state.wiki, bodySha256, bodyRevision },
+        signal,
+        state.wiki.explicit,
+      );
+      state.wiki.status = ['failed', 'running'].includes(outcome.status) ? 'failed' : 'done';
+    } catch {
+      if (signal.aborted) return;
+      state.wiki.status = 'failed';
+    }
+    await this.deps.withSourceLock(async () => {
+      if (signal.aborted) return;
+      await this.current(state);
+      delete state.wiki.explicit;
+      await this.save(state);
+    });
   }
 
   private async view(
@@ -857,6 +955,26 @@ export class RawIngestPipeline {
       if (pdfScan?.unprocessedPages.length) availableActions.push('continue_pdf');
     }
     const noteStatus = state?.noteStatus ?? (localOnly ? 'local_only' : 'idle');
+    const maintenance = this.deps.wikiMaintenance;
+    const policy = await maintenance?.policy.read().catch(() => undefined);
+    const wiki = state?.wiki;
+    const wikiOutcome = wiki && (await maintenance?.getOutcome(raw.id, wiki.operationId));
+    const enabled = policy?.mode === 'auto_wiki' && !!policy.acknowledgedAt && !localOnly;
+    const wikiStatus: WikiMaintenanceStatus =
+      wiki?.status === 'queued' || wiki?.status === 'running'
+        ? wiki.status
+        : wikiOutcome?.status === 'running'
+          ? 'failed'
+          : (wikiOutcome?.status ?? (wiki?.status === 'failed' ? 'failed' : enabled ? 'idle' : 'disabled_mode'));
+    if (
+      wiki &&
+      enabled &&
+      wiki.policyRevision === policy.revision &&
+      ['ready', 'partial'].includes(noteStatus) &&
+      ['partial', 'deferred', 'failed'].includes(wikiStatus) &&
+      !this.stopping
+    )
+      availableActions.push('retry_wiki_maintenance');
     const status: RawPipelineStatus = {
       contractVersion: 1,
       rawId: raw.id,
@@ -866,7 +984,8 @@ export class RawIngestPipeline {
       strategy: state?.strategy ?? null,
       noteStatus,
       indexStatus,
-      wikiMaintenanceStatus: 'deferred_to_wk03',
+      wikiMaintenanceStatus: wikiStatus,
+      ...(wikiOutcome ? { wikiMaintenanceOutcome: wikiOutcome } : {}),
       availableActions,
       updatedAt: state?.updatedAt ?? raw.bodyEditedAt ?? raw.importedAt,
       ...(layout.length
@@ -875,9 +994,17 @@ export class RawIngestPipeline {
       ...(pdfScan ? { pdfScan } : {}),
       ...(state?.failedStage
         ? { failedStage: state.failedStage, error: state.error }
-        : indexStatus.error
-          ? { failedStage: 'index', error: indexStatus.error }
-          : {}),
+        : wikiStatus === 'failed'
+          ? {
+              failedStage: 'wiki_maintenance',
+              error: wiki?.error ?? {
+                code: 'WIKI_MAINTENANCE_FAILED',
+                message: wikiOutcome?.summary ?? 'Wiki 自动维护失败。',
+              },
+            }
+          : indexStatus.error
+            ? { failedStage: 'index', error: indexStatus.error }
+            : {}),
     };
     if (!note || (currentNote && !parts.some((part) => part.status !== 'failed'))) return { note: null, status };
     const content = emptyNoteContent();
@@ -966,6 +1093,19 @@ export class RawIngestPipeline {
         return;
       }
       const state = await this.load(id);
+      if (
+        stage === 'wiki_maintenance' &&
+        state?.wiki &&
+        !this.active.has(id) &&
+        status.availableActions.includes('retry_wiki_maintenance')
+      ) {
+        if (status.wikiMaintenanceOutcome?.completedAt) state.wiki.operationId = randomUUID();
+        state.wiki.status = 'queued';
+        state.wiki.explicit = true;
+        delete state.wiki.error;
+        await this.save(state);
+        return state;
+      }
       if (
         !state ||
         this.active.has(id) ||

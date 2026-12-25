@@ -20,11 +20,17 @@ import { validStoredDraft } from '../prompt-ai/service.ts';
 import { withJobFileAccess } from './job-file-access.ts';
 import { isRawPipelineState, rawPipelineDirectory } from '../raw/ingest-pipeline.ts';
 import { isStoredNote, rawNoteDirectory } from '../raw/notes.ts';
+import { autoPolicyDirectory, isAutoWikiPolicy } from '../wiki/auto-maintenance-policy.ts';
+import { autoBlockDirectory, isAutoBlockLedger } from '../wiki/auto-blocks.ts';
+import { autoCommitDirectory, isAutoCommit } from '../wiki/auto-commit.ts';
 export type RecoveryIssue = { id: string; kind: string; reason: 'read' | 'parse' | 'shape' | 'directory' };
 const directories = [
   ['wiki', 'knowledge/wiki'],
   ['raw-ingest-pipeline', rawPipelineDirectory],
   ['raw-notes', rawNoteDirectory],
+  ['wiki-auto-policy', autoPolicyDirectory],
+  ['wiki-auto-blocks', autoBlockDirectory],
+  ['wiki-auto-commits', autoCommitDirectory],
   ['raw-state', 'state/raw-processing'],
   ['jobs', 'state/extraction-jobs'],
   ['workflows', 'drafts/knowledge-workflows'],
@@ -61,6 +67,9 @@ function validShape(kind: string, v: unknown, id: string) {
   if (kind === 'raw-state') return isRawState(x);
   if (kind === 'raw-ingest-pipeline') return isRawPipelineState(v, id);
   if (kind === 'raw-notes') return isStoredNote(v, id);
+  if (kind === 'wiki-auto-policy') return id === 'policy' && isAutoWikiPolicy(v);
+  if (kind === 'wiki-auto-blocks') return isAutoBlockLedger(v, id);
+  if (kind === 'wiki-auto-commits') return isAutoCommit(v, id);
   if (kind === 'commits') return isCommitManifest(x);
   if (kind === 'workflow-commits') return isWorkflowManifest(x);
   if (kind === 'prompt-drafts') return validStoredDraft(v, id);

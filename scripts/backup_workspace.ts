@@ -5,6 +5,9 @@ import { fileURLToPath } from 'node:url';
 import { renameAtomic } from '../services/storage/files.ts';
 import { isRawPipelineState, rawPipelineDirectory } from '../services/raw/ingest-pipeline.ts';
 import { rawNoteDirectory } from '../services/raw/notes.ts';
+import { autoPolicyDirectory } from '../services/wiki/auto-maintenance-policy.ts';
+import { autoBlockDirectory } from '../services/wiki/auto-blocks.ts';
+import { autoCommitDirectory, isAutoCommit } from '../services/wiki/auto-commit.ts';
 import { newsCandidateDirectory, pauseRestoredNewsDay } from '../services/automation/pipeline/service.ts';
 
 const FORMAT = 'fmcg-workspace-backup';
@@ -38,7 +41,10 @@ const localSearchState =
   /^state\/(?:(?:raw-)?search-index\.sqlite(?:\.rebuilding)?(?:-wal|-shm|-journal)?$|raw-vector-permissions(?:\/|$))/iu;
 const excludedState = (file: string) =>
   localSearchState.test(file) ||
-  (file.endsWith('.tmp') && [rawPipelineDirectory, rawNoteDirectory].some((dir) => file.startsWith(dir + '/')));
+  (file.endsWith('.tmp') &&
+    [rawPipelineDirectory, rawNoteDirectory, autoPolicyDirectory, autoBlockDirectory, autoCommitDirectory].some((dir) =>
+      file.startsWith(dir + '/'),
+    ));
 
 async function walk(root: string): Promise<string[]> {
   const found: string[] = [];
@@ -214,7 +220,10 @@ export async function restoreWorkspace(inputArg: string, dataRootArg: string) {
       await mkdir(path.dirname(destination), { recursive: true });
       let bytes = Buffer.from(file.base64, 'base64');
       const directory = path.posix.dirname(file.path).toLowerCase();
-      if ((directory === rawPipelineDirectory || directory === newsCandidateDirectory) && file.path.endsWith('.json')) {
+      if (
+        [rawPipelineDirectory, newsCandidateDirectory, autoCommitDirectory].includes(directory) &&
+        file.path.endsWith('.json')
+      ) {
         // Restore durable checkpoints without granting the new installation an
         // automatic outbound run. Ordinary restarts retain their queued work.
         let state: unknown;
@@ -227,13 +236,24 @@ export async function restoreWorkspace(inputArg: string, dataRootArg: string) {
         let paused: unknown;
         if (directory === newsCandidateDirectory) {
           paused = pauseRestoredNewsDay(state, id);
-        } else if (isRawPipelineState(state, id) && (state.noteStatus === 'queued' || state.noteStatus === 'running')) {
-          paused = {
-            ...state,
-            noteStatus: 'failed',
-            failedStage: state.scan ? 'pdf_scan' : 'note',
-            error: { code: 'RAW_PIPELINE_RESTORED', message: '备份中的整理未完成，请手动继续。' },
-          };
+        } else if (directory === autoCommitDirectory) {
+          if (isAutoCommit(state, id) && (!state.completedAt || (state.rollbackStartedAt && !state.rolledBackAt)))
+            paused = { ...state, pausedReason: 'restored_requires_retry' };
+        } else if (isRawPipelineState(state, id)) {
+          const notePending = state.noteStatus === 'queued' || state.noteStatus === 'running';
+          const wikiPending = state.wiki?.status === 'queued' || state.wiki?.status === 'running';
+          if (notePending || wikiPending)
+            paused = {
+              ...state,
+              ...(notePending
+                ? {
+                    noteStatus: 'failed',
+                    failedStage: state.scan ? 'pdf_scan' : 'note',
+                    error: { code: 'RAW_PIPELINE_RESTORED', message: '备份中的整理未完成，请手动继续。' },
+                  }
+                : {}),
+              ...(wikiPending ? { wiki: { ...state.wiki, status: 'failed', explicit: false } } : {}),
+            };
         }
         if (paused) bytes = Buffer.from(JSON.stringify(paused, null, 2) + '\n');
       }

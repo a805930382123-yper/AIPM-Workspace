@@ -425,7 +425,7 @@ test('WK02-A01/A02/A03/A08/A10 JSON paste, capture, DOCX, text PDF, batch, local
   for (const item of [raw, duplicate]) {
     const { note, status } = await service.note(item.id);
     assert.equal(status.strategy, 'light');
-    assert.equal(status.wikiMaintenanceStatus, 'deferred_to_wk03');
+    assert.equal(status.wikiMaintenanceStatus, 'disabled_mode');
     assert.equal(status.indexStatus.ftsStatus, 'ready');
     assert.equal(note?.id, item.id);
     assert.equal(note?.facts[0].quote, facts[0]);

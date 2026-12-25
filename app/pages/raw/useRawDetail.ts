@@ -16,8 +16,10 @@ import {
 import {
   continueRawPdf,
   getRawNote,
+  getWikiAutoPolicy,
   rebuildRawIndex,
   retryRawPipeline,
+  rollbackWikiMaintenance,
   type ContinuePdfOptions,
   type RawIndexStatus,
   type RawNote,
@@ -28,6 +30,25 @@ import { isPipelineActive } from './ImportResultPanels';
 import { isPdfRaw, isScannedPdf } from './rawPdf';
 
 const PIPELINE_POLL_INTERVAL_MS = 1500;
+const isDetailPipelineActive = (status?: RawPipelineStatus | null): boolean =>
+  isPipelineActive(status) || status?.wikiMaintenanceStatus === 'queued' || status?.wikiMaintenanceStatus === 'running';
+
+const formatRollbackConflict = (problem: unknown): string | null => {
+  if (!(problem instanceof ApiError) || problem.code !== 'ROLLBACK_CONFLICT') return null;
+  const pages = (problem.details as { pages?: unknown } | undefined)?.pages;
+  const titles = Array.isArray(pages)
+    ? pages
+        .map((page) =>
+          page && typeof page === 'object' && typeof (page as { title?: unknown }).title === 'string'
+            ? (page as { title: string }).title
+            : '',
+        )
+        .filter(Boolean)
+    : [];
+  return titles.length > 0
+    ? `无法撤回：以下页面已被人工修改，已保护人工内容未被覆盖：${titles.join('、')}。`
+    : problem.message || '无法撤回：目标页面已被人工修改，已保护人工内容未被覆盖。';
+};
 export type RawDetailProps = {
   initialOriginal?: boolean;
   initialCitation?: RawCitationTarget | null;
@@ -43,6 +64,7 @@ export type RawDetailProps = {
   onReimport: () => void;
   onDelete: () => void;
   onOpenDraft: (draftId: string) => void;
+  onOpenWiki?: (wikiId: string) => void;
   onBodySaved: (raw: Raw) => void;
   onOpenAsk?: () => void;
   onPipelineStatusChange?: (rawId: string, status: RawPipelineStatus) => void;
@@ -246,11 +268,14 @@ export function useRawDetail({
   const [pipelineError, setPipelineError] = useState('');
   const [pipelineActionBusy, setPipelineActionBusy] = useState<RawPipelineStage | 'continue_pdf' | null>(null);
   const [pipelineActionError, setPipelineActionError] = useState('');
+  const [wikiRollbackBusy, setWikiRollbackBusy] = useState(false);
+  const [wikiRollbackError, setWikiRollbackError] = useState('');
+  const [wikiRollbackNotice, setWikiRollbackNotice] = useState('');
   const [indexReload, setIndexReload] = useState(0);
   const indexRebuildGeneration = useRef(0);
   const pipelineGeneration = useRef(0);
   const pipelineActiveRef = useRef(false);
-  pipelineActiveRef.current = isPipelineActive(pipelineStatus);
+  pipelineActiveRef.current = isDetailPipelineActive(pipelineStatus);
   const onPipelineStatusChangeRef = useRef(onPipelineStatusChange);
   onPipelineStatusChangeRef.current = onPipelineStatusChange;
   const applyPipelineStatus = (targetId: string, next: RawPipelineStatus) => {
@@ -283,6 +308,9 @@ export function useRawDetail({
     setIndexRebuilding(false);
     setPipelineActionBusy(null);
     setPipelineActionError('');
+    setWikiRollbackBusy(false);
+    setWikiRollbackError('');
+    setWikiRollbackNotice('');
     if (meetingOnly) {
       setIndexStatus(null);
       setIndexError('');
@@ -327,7 +355,7 @@ export function useRawDetail({
     };
   }, [meetingOnly, item.id, item.bodySha256, item.bodyRevision, indexReload]);
 
-  const shouldPollPipeline = !meetingOnly && isPipelineActive(pipelineStatus);
+  const shouldPollPipeline = !meetingOnly && isDetailPipelineActive(pipelineStatus);
   useEffect(() => {
     if (!shouldPollPipeline) return;
     const generation = pipelineGeneration.current;
@@ -359,7 +387,7 @@ export function useRawDetail({
         applyPipelineStatus(targetId, result.status);
         setIndexError('');
         setPipelineError('');
-        if (isPipelineActive(result.status)) schedule();
+        if (isDetailPipelineActive(result.status)) schedule();
       } catch (problem: unknown) {
         if (cancelled || activeController.signal.aborted || generation !== pipelineGeneration.current) return;
         setPipelineError(safeReadError(problem));
@@ -399,7 +427,7 @@ export function useRawDetail({
       applyPipelineStatus(targetId, updated);
       setIndexError('');
       setPipelineError('');
-      if (!isPipelineActive(updated)) {
+      if (!isDetailPipelineActive(updated)) {
         const controller = new AbortController();
         try {
           const refreshed = await getRawNote(targetId, controller.signal);
@@ -435,7 +463,7 @@ export function useRawDetail({
       if (generation !== pipelineGeneration.current) return;
       applyPipelineStatus(targetId, updated);
       setPipelineError('');
-      if (!isPipelineActive(updated)) {
+      if (!isDetailPipelineActive(updated)) {
         const controller = new AbortController();
         try {
           const refreshed = await getRawNote(targetId, controller.signal);
@@ -452,6 +480,47 @@ export function useRawDetail({
       setPipelineActionError(safeActionError(problem, '提交继续识别失败，请稍后再试。'));
     } finally {
       if (generation === pipelineGeneration.current) setPipelineActionBusy(null);
+    }
+  };
+
+  const retryWikiMaintenance = () => retryPipelineStage('wiki_maintenance');
+
+  const rollbackWikiMaintenanceAction = async (operationId: string) => {
+    if (meetingOnly || wikiRollbackBusy || pipelineActionBusy) return;
+    const generation = pipelineGeneration.current;
+    const targetId = item.id;
+    setWikiRollbackBusy(true);
+    setWikiRollbackError('');
+    setWikiRollbackNotice('');
+    const refreshAfterRollback = async () => {
+      try {
+        const refreshed = await getRawNote(targetId);
+        if (generation === pipelineGeneration.current) {
+          setRawNote(refreshed.note);
+          applyPipelineStatus(targetId, refreshed.status);
+        }
+      } catch {
+        /* Keep existing status snapshot if refresh fails. */
+      }
+    };
+    try {
+      const policyView = await getWikiAutoPolicy();
+      if (generation !== pipelineGeneration.current) return;
+      await rollbackWikiMaintenance(operationId, policyView.writeToken);
+      if (generation !== pipelineGeneration.current) return;
+      setWikiRollbackNotice('已撤回本次自动写入。');
+      await refreshAfterRollback();
+    } catch (problem: unknown) {
+      if (generation !== pipelineGeneration.current) return;
+      const conflictMessage = formatRollbackConflict(problem);
+      if (conflictMessage) {
+        setWikiRollbackError(conflictMessage);
+        await refreshAfterRollback();
+      } else {
+        setWikiRollbackError(safeActionError(problem, '撤回本次自动写入失败，请稍后重试。'));
+      }
+    } finally {
+      if (generation === pipelineGeneration.current) setWikiRollbackBusy(false);
     }
   };
 
@@ -596,7 +665,12 @@ export function useRawDetail({
     pipelineError,
     pipelineActionBusy,
     pipelineActionError,
+    wikiRollbackBusy,
+    wikiRollbackError,
+    wikiRollbackNotice,
     retryPipelineStage,
+    retryWikiMaintenance,
+    rollbackWikiMaintenanceAction,
     continuePdfScan,
     handleRebuildIndex,
     refreshIndexStatus,

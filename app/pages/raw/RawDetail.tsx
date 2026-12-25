@@ -4,7 +4,7 @@ import { api, bytesText, dateText, formatLabels, pdfOriginalPageUrl, rawStatusLa
 import { useRawDetail } from './useRawDetail';
 import type { RawDetailProps } from './useRawDetail';
 import { RawBodyEditor, RawBodyHistory } from './RawBodyEditor';
-import type { RawNote, RawPipelineStatus } from '../../api/wiki';
+import type { RawNote, RawPipelineStatus, WikiMaintenanceStatus } from '../../api/wiki';
 import {
   formatPages,
   noteStatusMeta,
@@ -12,6 +12,32 @@ import {
   pdfGapSummary,
   pipelineStageLabels,
 } from './ImportResultPanels';
+
+const wikiMaintenanceMeta: Record<
+  WikiMaintenanceStatus,
+  { label: string; tone: 'idle' | 'local' | 'pending' | 'partial' | 'ready' | 'failed' | 'empty'; noteHint: string }
+> = {
+  idle: { label: '未开始', tone: 'idle', noteHint: '未开始自动维护' },
+  disabled_mode: { label: '当前模式未开启自动维护', tone: 'local', noteHint: '当前模式未开启自动维护' },
+  queued: { label: '维护中', tone: 'pending', noteHint: 'Wiki 自动维护中' },
+  running: { label: '维护中', tone: 'pending', noteHint: 'Wiki 自动维护中' },
+  ready: { label: '已自动维护', tone: 'ready', noteHint: '已自动维护正式 Wiki' },
+  partial: { label: '部分维护 · 含暂缓项', tone: 'partial', noteHint: '部分已维护 · 含暂缓项' },
+  deferred: { label: '已暂缓', tone: 'empty', noteHint: '自动维护已暂缓' },
+  failed: { label: '维护失败', tone: 'failed', noteHint: '自动维护失败' },
+  rolled_back: { label: '已撤回', tone: 'local', noteHint: '本次自动写入已撤回' },
+};
+
+const deferredReasonLabels: Record<string, string> = {
+  human_content_protected: '人工内容受保护',
+  anchor_corrupt: '锚点异常',
+  dependency_deferred: '依赖项暂缓',
+  review_required: '归属或口径待核',
+  scope_or_definition_uncertain: '归属或口径待核',
+  insufficient_evidence: '证据不足',
+};
+
+const deferredReasonLabel = (reason?: string) => (reason ? (deferredReasonLabels[reason] ?? reason) : '暂缓处理');
 export function RawDetail({
   initialOriginal = false,
   initialCitation,
@@ -26,6 +52,7 @@ export function RawDetail({
   onReimport,
   onDelete,
   onOpenDraft,
+  onOpenWiki,
   onStorageReconciled,
   onBodySaved,
   onOpenAsk,
@@ -69,7 +96,12 @@ export function RawDetail({
     rawNote,
     pipelineActionBusy,
     pipelineActionError,
+    wikiRollbackBusy,
+    wikiRollbackError,
+    wikiRollbackNotice,
     retryPipelineStage,
+    retryWikiMaintenance,
+    rollbackWikiMaintenanceAction,
     continuePdfScan,
     handleRebuildIndex,
     refreshIndexStatus,
@@ -201,111 +233,198 @@ export function RawDetail({
           </div>
         ) : null}
       </section>
-      {!meetingOnly && pipelineStatus && (
-        <section className="raw-pipeline-status" aria-label="AI 来源笔记整理状态">
-          <div className="raw-pipeline-head">
-            <span className="raw-pipeline-title">AI 来源笔记</span>
-            <span className={`raw-index-badge ${noteStatusMeta(pipelineStatus.noteStatus).tone}`}>
-              {noteStatusMeta(pipelineStatus.noteStatus).label}
-            </span>
-            {pipelineStatus.strategy && (
-              <span className="raw-strategy-chip">档位：{noteStrategyLabels[pipelineStatus.strategy]}</span>
-            )}
-            <span className="raw-strategy-chip">正式 Wiki：将在 WK03 接入</span>
-          </div>
-          {pipelineStatus.segments && pipelineStatus.segments.total > 0 && (
-            <p className="raw-pipeline-detail">
-              长文分段：已完成 {pipelineStatus.segments.completed} / {pipelineStatus.segments.total} 段
-              {pipelineStatus.segments.failed > 0 ? ` · 失败 ${pipelineStatus.segments.failed} 段` : ''}
-              {pipelineStatus.segments.missingRanges.length > 0
-                ? ` · 缺失段：${pipelineStatus.segments.missingRanges
-                    .map((seg) => `#${seg.segmentIndex + 1} [${seg.globalStart}, ${seg.globalEnd})`)
-                    .join('、')}`
-                : ''}
-            </p>
-          )}
-          {pipelineStatus.pdfScan && (
-            <div className="raw-pipeline-detail">
-              <p>
-                扫描 PDF：总计 {pipelineStatus.pdfScan.pageCount} 页 · 已识别{' '}
-                {pipelineStatus.pdfScan.recognizedPages.length} 页 · 空白 {pipelineStatus.pdfScan.blankPages.length} 页
-                · 失败 {pipelineStatus.pdfScan.failedPages.length} 页 · 待按需识别{' '}
-                {pipelineStatus.pdfScan.unprocessedPages.length} 页
-              </p>
-              <p>
-                {pdfGapSummary(pipelineStatus.pdfScan)}
-                {pipelineStatus.pdfScan.unprocessedPages.length > 0
-                  ? `（待按需识别：${formatPages(pipelineStatus.pdfScan.unprocessedPages)}）`
-                  : ''}
-                {pipelineStatus.pdfScan.failedPages.length > 0
-                  ? `（失败：${formatPages(pipelineStatus.pdfScan.failedPages)}）`
-                  : ''}
-                {pipelineStatus.pdfScan.blankPages.length > 0
-                  ? `（空白：${formatPages(pipelineStatus.pdfScan.blankPages)}）`
-                  : ''}
-              </p>
-            </div>
-          )}
-          {pipelineStatus.error && (
-            <p className="notice-warn raw-pipeline-alert" role="alert">
-              {pipelineStatus.failedStage ? `${pipelineStageLabels[pipelineStatus.failedStage]}：` : ''}
-              {pipelineStatus.error.message}
-              {pipelineStatus.error.code ? `（${pipelineStatus.error.code}）` : ''}
-            </p>
-          )}
-          {pipelineActionError && (
-            <p className="form-error raw-pipeline-alert" role="alert">
-              {pipelineActionError}
-            </p>
-          )}
-          {pipelineStatus.availableActions.some(
-            (action) => action !== 'retry_index' || indexStatus?.ftsStatus !== 'failed',
-          ) && (
-            <div className="raw-pipeline-actions">
-              {pipelineStatus.availableActions.includes('retry_note') && (
-                <button
-                  type="button"
-                  className="secondary-button"
-                  disabled={!!pipelineActionBusy}
-                  onClick={() => void retryPipelineStage('note')}
-                >
-                  {pipelineActionBusy === 'note' ? '正在重试…' : '重试整理'}
-                </button>
+      {!meetingOnly &&
+        pipelineStatus &&
+        (() => {
+          const wikiStatus = pipelineStatus.wikiMaintenanceStatus ?? 'idle';
+          const wikiMeta = wikiMaintenanceMeta[wikiStatus] ?? wikiMaintenanceMeta.idle;
+          const outcome = pipelineStatus.wikiMaintenanceOutcome;
+          const deferredActions =
+            outcome?.actions.filter((change) => change.status === 'deferred' || change.action === 'deferred') ?? [];
+          const canRollback = Boolean(
+            outcome?.rollbackAvailable && outcome.status !== 'rolled_back' && !outcome.rolledBackAt,
+          );
+          const canRetryWiki = pipelineStatus.availableActions.includes('retry_wiki_maintenance');
+          const hasActions =
+            pipelineStatus.availableActions.some(
+              (action) => action !== 'retry_index' || indexStatus?.ftsStatus !== 'failed',
+            ) || canRollback;
+          return (
+            <section className="raw-pipeline-status" aria-label="AI 来源笔记整理状态">
+              <div className="raw-pipeline-head">
+                <span className="raw-pipeline-title">AI 来源笔记</span>
+                <span className={`raw-index-badge ${noteStatusMeta(pipelineStatus.noteStatus).tone}`}>
+                  {noteStatusMeta(pipelineStatus.noteStatus).label}
+                </span>
+                {pipelineStatus.strategy && (
+                  <span className="raw-strategy-chip">档位：{noteStrategyLabels[pipelineStatus.strategy]}</span>
+                )}
+              </div>
+              <div className="raw-wiki-maintenance" aria-label="Wiki 自动维护状态">
+                <div className="raw-pipeline-head">
+                  <span className="raw-pipeline-title">Wiki 自动维护</span>
+                  <span className={`raw-index-badge ${wikiMeta.tone}`}>{wikiMeta.label}</span>
+                </div>
+                {outcome?.summary && <p className="raw-pipeline-detail">{outcome.summary}</p>}
+                {outcome?.conflictReason && (
+                  <p className="notice-warn raw-pipeline-alert" role="alert">
+                    {outcome.conflictReason}
+                  </p>
+                )}
+                {outcome && outcome.targetPages.length > 0 && (
+                  <div className="raw-wiki-targets" aria-label="目标 Wiki 页面">
+                    <span className="raw-wiki-targets-label">目标页面：</span>
+                    {outcome.targetPages.map((page) =>
+                      onOpenWiki ? (
+                        <button
+                          key={page.id}
+                          type="button"
+                          className="text-button raw-wiki-target-link"
+                          onClick={() => onOpenWiki(page.id)}
+                        >
+                          {page.title}（v{page.revision}）
+                        </button>
+                      ) : (
+                        <span key={page.id} className="raw-strategy-chip">
+                          {page.title}（v{page.revision}）
+                        </span>
+                      ),
+                    )}
+                  </div>
+                )}
+                {deferredActions.length > 0 && (
+                  <ul className="raw-wiki-deferred-list" aria-label="Wiki 自动维护暂缓明细">
+                    {deferredActions.map((change) => (
+                      <li key={change.changeId}>
+                        <span className="raw-index-badge empty">{deferredReasonLabel(change.deferredReason)}</span>
+                        {change.suggestion && <span>{change.suggestion}</span>}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {wikiRollbackNotice && (
+                  <p className="notice-ok raw-pipeline-alert" role="status">
+                    {wikiRollbackNotice}
+                  </p>
+                )}
+                {wikiRollbackError && (
+                  <p className="form-error raw-pipeline-alert" role="alert">
+                    {wikiRollbackError}
+                  </p>
+                )}
+              </div>
+              {pipelineStatus.segments && pipelineStatus.segments.total > 0 && (
+                <p className="raw-pipeline-detail">
+                  长文分段：已完成 {pipelineStatus.segments.completed} / {pipelineStatus.segments.total} 段
+                  {pipelineStatus.segments.failed > 0 ? ` · 失败 ${pipelineStatus.segments.failed} 段` : ''}
+                  {pipelineStatus.segments.missingRanges.length > 0
+                    ? ` · 缺失段：${pipelineStatus.segments.missingRanges
+                        .map((seg) => `#${seg.segmentIndex + 1} [${seg.globalStart}, ${seg.globalEnd})`)
+                        .join('、')}`
+                    : ''}
+                </p>
               )}
-              {pipelineStatus.availableActions.includes('retry_pdf') && (
-                <button
-                  type="button"
-                  className="secondary-button"
-                  disabled={!!pipelineActionBusy}
-                  onClick={() => void retryPipelineStage('pdf_scan')}
-                >
-                  {pipelineActionBusy === 'pdf_scan' ? '正在重试…' : '重试失败扫描页'}
-                </button>
+              {pipelineStatus.pdfScan && (
+                <div className="raw-pipeline-detail">
+                  <p>
+                    扫描 PDF：总计 {pipelineStatus.pdfScan.pageCount} 页 · 已识别{' '}
+                    {pipelineStatus.pdfScan.recognizedPages.length} 页 · 空白 {pipelineStatus.pdfScan.blankPages.length}{' '}
+                    页 · 失败 {pipelineStatus.pdfScan.failedPages.length} 页 · 待按需识别{' '}
+                    {pipelineStatus.pdfScan.unprocessedPages.length} 页
+                  </p>
+                  <p>
+                    {pdfGapSummary(pipelineStatus.pdfScan)}
+                    {pipelineStatus.pdfScan.unprocessedPages.length > 0
+                      ? `（待按需识别：${formatPages(pipelineStatus.pdfScan.unprocessedPages)}）`
+                      : ''}
+                    {pipelineStatus.pdfScan.failedPages.length > 0
+                      ? `（失败：${formatPages(pipelineStatus.pdfScan.failedPages)}）`
+                      : ''}
+                    {pipelineStatus.pdfScan.blankPages.length > 0
+                      ? `（空白：${formatPages(pipelineStatus.pdfScan.blankPages)}）`
+                      : ''}
+                  </p>
+                </div>
               )}
-              {pipelineStatus.availableActions.includes('continue_pdf') && (
-                <button
-                  type="button"
-                  className="primary-button"
-                  disabled={!!pipelineActionBusy}
-                  onClick={() => void continuePdfScan()}
-                >
-                  {pipelineActionBusy === 'continue_pdf' ? '正在提交…' : '继续识别其余扫描页'}
-                </button>
+              {pipelineStatus.error && (
+                <p className="notice-warn raw-pipeline-alert" role="alert">
+                  {pipelineStatus.failedStage ? `${pipelineStageLabels[pipelineStatus.failedStage]}：` : ''}
+                  {pipelineStatus.error.message}
+                  {pipelineStatus.error.code ? `（${pipelineStatus.error.code}）` : ''}
+                </p>
               )}
-              {pipelineStatus.availableActions.includes('retry_index') && indexStatus?.ftsStatus !== 'failed' && (
-                <button
-                  type="button"
-                  className="secondary-button"
-                  disabled={!!pipelineActionBusy}
-                  onClick={() => void retryPipelineStage('index')}
-                >
-                  {pipelineActionBusy === 'index' ? '正在重试…' : '重试索引'}
-                </button>
+              {pipelineActionError && (
+                <p className="form-error raw-pipeline-alert" role="alert">
+                  {pipelineActionError}
+                </p>
               )}
-            </div>
-          )}
-        </section>
-      )}
+              {hasActions && (
+                <div className="raw-pipeline-actions">
+                  {pipelineStatus.availableActions.includes('retry_note') && (
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={!!pipelineActionBusy || wikiRollbackBusy}
+                      onClick={() => void retryPipelineStage('note')}
+                    >
+                      {pipelineActionBusy === 'note' ? '正在重试…' : '重试整理'}
+                    </button>
+                  )}
+                  {pipelineStatus.availableActions.includes('retry_pdf') && (
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={!!pipelineActionBusy || wikiRollbackBusy}
+                      onClick={() => void retryPipelineStage('pdf_scan')}
+                    >
+                      {pipelineActionBusy === 'pdf_scan' ? '正在重试…' : '重试失败扫描页'}
+                    </button>
+                  )}
+                  {pipelineStatus.availableActions.includes('continue_pdf') && (
+                    <button
+                      type="button"
+                      className="primary-button"
+                      disabled={!!pipelineActionBusy || wikiRollbackBusy}
+                      onClick={() => void continuePdfScan()}
+                    >
+                      {pipelineActionBusy === 'continue_pdf' ? '正在提交…' : '继续识别其余扫描页'}
+                    </button>
+                  )}
+                  {pipelineStatus.availableActions.includes('retry_index') && indexStatus?.ftsStatus !== 'failed' && (
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={!!pipelineActionBusy || wikiRollbackBusy}
+                      onClick={() => void retryPipelineStage('index')}
+                    >
+                      {pipelineActionBusy === 'index' ? '正在重试…' : '重试索引'}
+                    </button>
+                  )}
+                  {canRetryWiki && (
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={!!pipelineActionBusy || wikiRollbackBusy}
+                      onClick={() => void retryWikiMaintenance()}
+                    >
+                      {pipelineActionBusy === 'wiki_maintenance' ? '正在重试…' : '重试 Wiki 维护'}
+                    </button>
+                  )}
+                  {canRollback && outcome && (
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={wikiRollbackBusy || !!pipelineActionBusy}
+                      onClick={() => void rollbackWikiMaintenanceAction(outcome.operationId)}
+                    >
+                      {wikiRollbackBusy ? '撤回中…' : '撤回本次自动写入'}
+                    </button>
+                  )}
+                </div>
+              )}
+            </section>
+          );
+        })()}
       {!!item.bodyRevision && (
         <p className="extract-note">
           {(item.bodyRevision ?? 0) === acquiredRevision && item.newsMaterial ? '已补采来源正文。' : '原文已人工修改。'}
@@ -1013,10 +1132,15 @@ function RawNoteView({ note, status }: { note: RawNote | null; status: RawPipeli
       <section className="raw-note-card">
         <div className="raw-note-candidates-head">
           <h3>⑥ 待沉淀知识候选预览</h3>
-          <span className="raw-strategy-chip">将在 WK03 自动维护阶段接入 Wiki</span>
+          <span className="raw-strategy-chip">
+            {(wikiMaintenanceMeta[status?.wikiMaintenanceStatus ?? 'idle'] ?? wikiMaintenanceMeta.idle).noteHint}
+          </span>
         </div>
         {note.candidates.length === 0 ? (
-          <p className="extract-note">暂无待沉淀知识候选（将在 WK03 自动维护阶段接入 Wiki）。</p>
+          <p className="extract-note">
+            暂无待沉淀知识候选（
+            {(wikiMaintenanceMeta[status?.wikiMaintenanceStatus ?? 'idle'] ?? wikiMaintenanceMeta.idle).noteHint}）。
+          </p>
         ) : (
           <ul className="raw-note-list">
             {note.candidates.map((candidate, index) => (

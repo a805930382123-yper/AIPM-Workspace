@@ -34,6 +34,7 @@ export type RawPageProps = {
   selectionGeneration?: number;
   onOpenDraft: (draftId: string) => void;
   onOpenWorkflow?: (id: string) => void;
+  onOpenWiki?: (wikiId: string) => void;
   onOpenAsk?: () => void;
   onRefresh: () => Promise<void>;
 };
@@ -89,7 +90,11 @@ export function useRawSelection({
         current.noteStatus === status.noteStatus &&
         current.indexStatus.ftsStatus === status.indexStatus.ftsStatus &&
         current.bodySha256 === status.bodySha256 &&
-        current.bodyRevision === status.bodyRevision
+        current.bodyRevision === status.bodyRevision &&
+        current.wikiMaintenanceStatus === status.wikiMaintenanceStatus &&
+        current.wikiMaintenanceOutcome?.operationId === status.wikiMaintenanceOutcome?.operationId &&
+        current.wikiMaintenanceOutcome?.status === status.wikiMaintenanceOutcome?.status &&
+        current.wikiMaintenanceOutcome?.rollbackAvailable === status.wikiMaintenanceOutcome?.rollbackAvailable
       )
         return previous;
       return { ...previous, [rawId]: status };

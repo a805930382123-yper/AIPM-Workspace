@@ -2742,3 +2742,240 @@ a:focus-visible {
     padding: 10px;
   }
 }
+/* WK03: Wiki Auto Maintenance Safety Net, Recent Activity, Deferred & Rollback */
+.wiki-auto-policy-panel {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.wiki-auto-mode-list {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+.wiki-auto-mode-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line, #e4e7e5);
+  border-radius: 10px;
+  background: #fff;
+  cursor: pointer;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.wiki-auto-mode-option.selected {
+  border-color: #4f46e5;
+  background: #f5f7ff;
+}
+.wiki-auto-mode-option input[type='radio'] {
+  margin-top: 3px;
+  flex: none;
+}
+.wiki-auto-mode-copy {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.wiki-auto-mode-copy b {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: #0f172a;
+}
+.wiki-auto-mode-copy small {
+  color: #475569;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.wiki-auto-disclosure {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.wiki-auto-disclosure p {
+  margin: 0;
+  line-height: 1.5;
+}
+.wiki-auto-ack-checkbox {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-weight: 500;
+  cursor: pointer;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.wiki-auto-ack-checkbox input[type='checkbox'] {
+  margin-top: 3px;
+  flex: none;
+}
+.wiki-auto-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  max-width: 100%;
+}
+.home-auto-wiki {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.home-auto-wiki-title-group,
+.home-auto-wiki-head-actions,
+.home-auto-wiki-badges,
+.home-auto-wiki-subhead,
+.home-auto-wiki-links,
+.home-auto-wiki-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+.home-auto-wiki-subhead h3 {
+  margin: 0;
+  font-size: 14px;
+  color: #0f172a;
+}
+.home-auto-wiki-subhead small {
+  color: #64748b;
+  font-size: 12px;
+}
+.home-auto-wiki-banner {
+  margin: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.home-auto-wiki-deferred,
+.home-auto-wiki-recent {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+.home-auto-wiki-deferred {
+  padding: 12px;
+  border: 1px solid #fed7aa;
+  border-radius: 10px;
+  background: #fff7ed;
+}
+.home-auto-wiki-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+.home-auto-wiki-item {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line, #e4e7e5);
+  border-radius: 10px;
+  background: #f8fafc;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.home-auto-wiki-item.is-deferred {
+  border-color: #fdba74;
+  background: #fff;
+}
+.home-auto-wiki-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  min-width: 0;
+}
+.home-auto-wiki-raw-link {
+  font-weight: 600;
+  text-align: left;
+  padding: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.home-auto-wiki-summary,
+.home-auto-wiki-reason {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #475569;
+  overflow-wrap: anywhere;
+}
+.home-auto-wiki-links {
+  font-size: 13px;
+  color: #475569;
+}
+.raw-wiki-maintenance {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #e2e8f0;
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.raw-wiki-targets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 13px;
+  color: #475569;
+}
+.raw-wiki-target-link {
+  padding: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.raw-wiki-deferred-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 13px;
+  color: #475569;
+  overflow-wrap: anywhere;
+}
+.raw-wiki-deferred-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+@media (max-width: 760px) {
+  .wiki-auto-mode-option,
+  .home-auto-wiki-deferred,
+  .home-auto-wiki-item {
+    padding: 10px;
+  }
+  .home-auto-wiki-actions,
+  .wiki-auto-actions {
+    width: 100%;
+  }
+}

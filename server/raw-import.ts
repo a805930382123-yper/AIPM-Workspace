@@ -48,6 +48,7 @@ export function registerRawImportRoute(
     readUrl?: (value: string) => Promise<ImportedWebText | Awaited<ReturnType<typeof readWebMaterial>>>;
     translations?: RawTranslationService;
     ingest?: Pick<RawIngestPipeline, 'registerSaved'>;
+    localOnlyImport?: () => Promise<boolean>;
   },
 ): void {
   app.post(
@@ -76,6 +77,7 @@ export function registerRawImportRoute(
           },
           multipart === 'multipart/form-data',
         );
+        if (await deps.localOnlyImport?.()) options.localOnly = true;
         const uploads = req.files as Record<string, Express.Multer.File[]> | undefined;
         const single = uploads?.file?.[0];
         if (single && uploads?.files?.length) throw new InputError('INVALID_UPLOAD', '单文件与批量字段不可同时提交。');

@@ -138,7 +138,7 @@ const makeStatus = (rawId: string, overrides: Partial<RawPipelineStatus> = {}): 
     updatedAt: now,
   },
   noteStatus: 'ready',
-  wikiMaintenanceStatus: 'deferred_to_wk03',
+  wikiMaintenanceStatus: 'disabled_mode',
   availableActions: [],
   updatedAt: now,
   ...overrides,
@@ -568,7 +568,7 @@ test('RawDetail renders dual tracks, long-doc segments, D3 pdf actions, stale no
       text().includes('③ 推断与建议') &&
       text().includes('④ 待确认问题') &&
       text().includes('⑤ 覆盖与缺口说明') &&
-      text().includes('将在 WK03 自动维护阶段接入 Wiki'),
+      text().includes('当前模式未开启自动维护'),
     'all 6 AI note sections rendered',
   );
 

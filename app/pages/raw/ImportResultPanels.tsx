@@ -21,6 +21,7 @@ export const pipelineStageLabels: Record<RawPipelineStage, string> = {
   index: '本地索引',
   note: '来源笔记整理',
   pdf_scan: '扫描 PDF 识别',
+  wiki_maintenance: 'Wiki 自动维护',
 };
 
 export function noteStatusMeta(status: RawPipelineStatus['noteStatus']): {
@@ -109,6 +110,8 @@ export function actionLabel(action: RawPipelineAction): string {
       return '重试整理';
     case 'retry_pdf':
       return '重试失败扫描页';
+    case 'retry_wiki_maintenance':
+      return '重试 Wiki 自动维护';
     case 'continue_pdf':
       return '继续识别其余扫描页';
   }

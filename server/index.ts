@@ -21,6 +21,8 @@ import { PdfCleanupService } from '../services/raw/pdf-cleanup.ts';
 import { PdfPageService } from '../services/raw/pdf-pages.ts';
 import { MAX_PDF_PAGES_PER_REQUEST, RawIngestPipeline } from '../services/raw/ingest-pipeline.ts';
 import { registerRawPipelineRoutes, validateIngestOptions } from './raw-pipeline-api.ts';
+import { registerWikiAutoRoutes } from './wiki-auto-api.ts';
+import { WikiAutoMaintenanceService } from '../services/wiki/auto-maintenance.ts';
 import { registerRawTranslationRoutes } from './raw-translations.ts';
 import { RawTranslationService } from '../services/raw/translations.ts';
 import { validateRaw, validateRawBodyUpdate, InputError } from './validation.ts';
@@ -211,11 +213,18 @@ const providerFactory = async (): Promise<LlmProvider | undefined> => {
   if (routing) return new ProviderRouter(routing, llmAttempts);
 };
 const pdf = new PdfPageService({ root, raws: store, assets: assetStore, provider: providerFactory });
+const wikiAuto = new WikiAutoMaintenanceService(wikiStore, store, providerFactory);
+const localOnlyImport = () =>
+  wikiAuto.policy.read().then(
+    ({ mode }) => mode === 'local_only',
+    () => true,
+  );
 const autoPdfPages = process.env.FMCG_SCANNED_PDF_AUTO_PAGES;
 const rawIngest = new RawIngestPipeline({
   raws: store,
   pdf,
   provider: providerFactory,
+  wikiMaintenance: wikiAuto,
   withSourceLock: (work) => wikiStore.withLock(work),
   autoScannedPdfMaxPages:
     autoPdfPages && /^\d+$/u.test(autoPdfPages) && Number(autoPdfPages) <= MAX_PDF_PAGES_PER_REQUEST
@@ -533,8 +542,25 @@ app.get('/api/raw/assets', async (req, res, next) => {
   }
 });
 const rawTranslations = new RawTranslationService({ root, raws: store, provider: providerFactory });
-registerRawImportRoute(app, { store, assets: assetStore, translations: rawTranslations, ingest: rawIngest });
+registerRawImportRoute(app, {
+  store,
+  assets: assetStore,
+  translations: rawTranslations,
+  ingest: rawIngest,
+  localOnlyImport,
+});
 registerRawPipelineRoutes(app, rawIngest);
+registerWikiAutoRoutes(app, wikiAuto);
+app.use('/api/wiki', (req, _res, next) => {
+  if (
+    ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) &&
+    req.body &&
+    (['authorizationMode', 'autoApproved', 'wikiMaintenanceMode'].some((key) => Object.hasOwn(req.body, key)) ||
+      req.body.mode === 'auto_wiki')
+  )
+    return next(new InputError('AUTO_WIKI_HTTP_FORBIDDEN', 'HTTP 写入不能自行声明 Wiki 自动维护授权。'));
+  next();
+});
 const pdfCleanup = new PdfCleanupService({
   root,
   pdf,
@@ -705,6 +731,7 @@ app.post(
     try {
       const input = validateRaw(req.body);
       const options = validateIngestOptions(req.body, Boolean(req.is('multipart/form-data')));
+      if (await localOnlyImport()) options.localOnly = true;
       const raw = await store.create(input, options);
       await rawIngest.registerSaved(raw, options);
       res.status(201).json(raw);
@@ -1042,6 +1069,7 @@ app.use((error: unknown, _req: express.Request, res: express.Response, _next: ex
   res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: '保存或读取失败，请重试。' } });
 });
 
+await wikiAuto.initialize();
 await rawIngest.initialize();
 const server = app.listen(port, host);
 await new Promise<void>((resolve, reject) => {

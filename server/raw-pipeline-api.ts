@@ -8,6 +8,11 @@ import { InputError } from './validation.ts';
 import { workspaceReadBoundary } from './workspace-search-api.ts';
 
 export function validateIngestOptions(fields: Record<string, unknown>, multipart: boolean): IngestOptions {
+  if (
+    ['authorizationMode', 'autoApproved', 'wikiMaintenanceMode'].some((key) => Object.hasOwn(fields, key)) ||
+    fields.mode === 'auto_wiki'
+  )
+    throw new InputError('AUTO_WIKI_HTTP_FORBIDDEN', 'HTTP 写入不能自行声明 Wiki 自动维护授权。');
   const boolean = (key: 'localOnly' | 'autoOrganize') => {
     const value = fields[key];
     if (value === undefined || typeof value === 'boolean') return value;
@@ -51,8 +56,15 @@ export function registerRawPipelineRoutes(app: Express, pipeline: RawIngestPipel
     '/api/raw/:id/pipeline/retry',
     route((req) => {
       const stage: unknown = req.body?.stage;
-      if (stage !== undefined && stage !== 'index' && stage !== 'note' && stage !== 'pdf_scan')
-        throw new InputError('INVALID_PIPELINE_STAGE', '重试阶段必须为 index、note 或 pdf_scan。');
+      if (
+        Object.keys(req.body ?? {}).some((key) => key !== 'stage') ||
+        (stage !== undefined &&
+          stage !== 'index' &&
+          stage !== 'note' &&
+          stage !== 'pdf_scan' &&
+          stage !== 'wiki_maintenance')
+      )
+        throw new InputError('INVALID_PIPELINE_STAGE', '请选择有效的单一处理阶段。');
       return pipeline.retry(req.params.id, stage);
     }, 202),
   );
