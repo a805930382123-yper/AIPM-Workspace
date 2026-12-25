@@ -88,6 +88,8 @@ export function RawDetail({
     meetingOnly,
     detailTab,
     setDetailTab,
+    relatedWikis,
+    linkedWikisStatus,
     indexStatus,
     indexError,
     indexLoading,
@@ -174,6 +176,46 @@ export function RawDetail({
           </button>
         </div>
       </div>
+      {!meetingOnly && (
+        <div className="raw-detail-tabs" role="tablist" aria-label="资料视图">
+          <button
+            type="button"
+            role="tab"
+            id="raw-view-tab-source"
+            aria-selected={detailTab === 'source'}
+            aria-controls="raw-view-panel-source"
+            className={`raw-detail-tab ${detailTab === 'source' ? 'active' : ''}`}
+            onClick={() => setDetailTab('source')}
+          >
+            原始资料
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="raw-view-tab-note"
+            aria-selected={detailTab === 'note'}
+            aria-controls="raw-view-panel-note"
+            className={`raw-detail-tab ${detailTab === 'note' ? 'active' : ''}`}
+            onClick={() => setDetailTab('note')}
+          >
+            AI 来源笔记
+            {pipelineStatus?.noteStatus && (
+              <span className={`raw-tab-dot ${noteStatusMeta(pipelineStatus.noteStatus).tone}`} aria-hidden="true" />
+            )}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="raw-view-tab-wiki"
+            aria-selected={detailTab === 'wiki'}
+            aria-controls="raw-view-panel-wiki"
+            className={`raw-detail-tab ${detailTab === 'wiki' ? 'active' : ''}`}
+            onClick={() => setDetailTab('wiki')}
+          >
+            关联 Wiki
+          </button>
+        </div>
+      )}
       {savedBodyNotice && <p role="status">{savedBodyNotice}</p>}
       <section className="raw-index-status" aria-label="本地检索索引状态">
         {meetingOnly ? (
@@ -203,7 +245,7 @@ export function RawDetail({
             <span className="raw-index-badge ready">已可检索问答</span>
             <span className="raw-index-note">已建立 {indexStatus.chunkCount} 个检索分块，无需先整理 Wiki。</span>
             {onOpenAsk && (
-              <button type="button" className="secondary-button" onClick={onOpenAsk}>
+              <button type="button" className="secondary-button" onClick={() => onOpenAsk(item)}>
                 向知识库提问
               </button>
             )}
@@ -271,7 +313,7 @@ export function RawDetail({
                     {outcome.conflictReason}
                   </p>
                 )}
-                {outcome && outcome.targetPages.length > 0 && (
+                {detailTab !== 'wiki' && outcome && outcome.targetPages.length > 0 && (
                   <div className="raw-wiki-targets" aria-label="目标 Wiki 页面">
                     <span className="raw-wiki-targets-label">目标页面：</span>
                     {outcome.targetPages.map((page) =>
@@ -687,167 +729,6 @@ export function RawDetail({
           )
         )}
       </section>
-      {item.isDemo && <p className="demo-notice">【演示数据】虚构教学示例，不代表真实公司或业务事实。</p>}
-      <div className="detail-source">
-        {item.sourceName}
-        {item.author ? ` · ${item.author}` : ''}
-      </div>
-      <div className="metadata-grid">
-        <Meta label="导入时间" value={dateText(item.importedAt)} />
-        <Meta label="原发布日期" value={item.publishedAt || '未填写'} />
-        <Meta label="来源链接" value={item.url || '未填写'} link={!!item.url} />
-      </div>
-      {item.urlImport && (
-        <section className="detail-asset" aria-label="网页导入来源">
-          <div className="detail-asset-head">
-            <span>网页导入来源</span>
-          </div>
-          <div className="metadata-grid">
-            <Meta label="实际读取地址" value={item.urlImport.finalUrl} link />
-            <Meta label="网页读取时间" value={dateText(item.urlImport.fetchedAt)} />
-            <Meta label="解析方式" value={item.extractionParser === 'url_plain_text' ? '网页纯文本' : '静态网页正文'} />
-          </div>
-          {item.extractionNote && <p className="extract-note">{item.extractionNote}</p>}
-        </section>
-      )}
-
-      {item.tags.length > 0 && (
-        <div className="tag-row">
-          {item.tags.map((tag) => (
-            <span key={tag} className="tag">
-              {tag}
-            </span>
-          ))}
-        </div>
-      )}
-      {item.assetId && (
-        <section className="detail-asset">
-          <div className="detail-asset-head">
-            <span>原始文件</span>
-            <span className="retained-badge">原件已保留</span>
-          </div>
-          <div className="metadata-grid">
-            <Meta label="原文件名" value={item.assetFileName || '未记录'} />
-            <Meta
-              label="实际格式"
-              value={formatLabels[item.assetFormat ?? 'unknown'] ?? item.assetFormat ?? '未记录'}
-            />
-            <Meta label="原文件字节数" value={bytesText(item.assetByteSize)} />
-            <Meta label="asset ID" value={item.assetId} mono />
-            <Meta label="原文件 SHA-256" value={item.assetSha256 || '未记录'} mono />
-          </div>
-          {item.extractionNote && <p className="extract-note">提取说明：{item.extractionNote}</p>}
-        </section>
-      )}
-      {editedPdf && (
-        <section className="detail-asset" aria-label="PDF 原件">
-          <p className="notice-warn">
-            PDF 提取文字已人工修改，PDF 原件未改。原页文字位置、页理解与按页整理成果不适用于当前正文。
-          </p>
-          <a href={pdfOriginalPageUrl(item.id, 1)} target="_blank" rel="noreferrer" className="text-button">
-            打开 PDF 原件
-          </a>
-        </section>
-      )}
-      {pdf && <PdfPages rawId={item.id} onOpenDraft={onOpenDraft} />}
-      {canReadTranslation && (
-        <>
-          {translating && (
-            <section className="raw-translation-status" aria-label="翻译进度">
-              <span role="status">
-                {translation.status === 'queued'
-                  ? '等待翻译成中文'
-                  : `正在翻译成中文（${translation.completedChunks}/${translation.totalChunks} 段）`}
-              </span>
-              <button
-                className="text-button"
-                disabled={!!translationAction}
-                onClick={() => void updateTranslation('cancel')}
-              >
-                取消翻译
-              </button>
-            </section>
-          )}
-          {translationCurrent && translation.status === 'failed' && (
-            <div className="notice-warn raw-translation-status" role="alert">
-              <div>
-                <b>原始资料已保存，中文翻译未完成。</b>
-                {translation.error && <p>{translation.error.message}</p>}
-              </div>
-              <button
-                className="secondary-button"
-                disabled={!!translationAction || !!modelDisabled}
-                title={modelDisabled}
-                onClick={() => void updateTranslation('retry')}
-              >
-                {translationAction === 'retry' ? '正在重试…' : '重试翻译'}
-              </button>
-            </div>
-          )}
-          {translationCurrent && translation.status === 'cancelled' && (
-            <div className="raw-translation-status">
-              <span>翻译已取消，仍可阅读原文。</span>
-              <button
-                className="secondary-button"
-                disabled={!!translationAction || !!modelDisabled}
-                title={modelDisabled}
-                onClick={() => void updateTranslation('retry')}
-              >
-                继续翻译
-              </button>
-            </div>
-          )}
-          {translationCurrent && translation.status === 'skipped' && translation.reason && (
-            <p className="extract-note">{translation.reason}</p>
-          )}
-          {translationError && (
-            <div className="form-error raw-translation-status" role="alert">
-              <span>翻译状态暂不可用。{translationError}</span>
-              <button
-                className="text-button"
-                disabled={!!translationAction}
-                onClick={() => setTranslationRead((value) => value + 1)}
-              >
-                重读状态
-              </button>
-            </div>
-          )}
-          {translationActionError && (
-            <p className="form-error" role="alert">
-              {translationActionError}
-            </p>
-          )}
-        </>
-      )}
-      {!meetingOnly && (
-        <div className="raw-detail-tabs" role="tablist" aria-label="资料视图">
-          <button
-            type="button"
-            role="tab"
-            id="raw-view-tab-source"
-            aria-selected={detailTab === 'source'}
-            aria-controls="raw-view-panel-source"
-            className={`raw-detail-tab ${detailTab === 'source' ? 'active' : ''}`}
-            onClick={() => setDetailTab('source')}
-          >
-            原始资料
-          </button>
-          <button
-            type="button"
-            role="tab"
-            id="raw-view-tab-note"
-            aria-selected={detailTab === 'note'}
-            aria-controls="raw-view-panel-note"
-            className={`raw-detail-tab ${detailTab === 'note' ? 'active' : ''}`}
-            onClick={() => setDetailTab('note')}
-          >
-            AI 来源笔记
-            {pipelineStatus?.noteStatus && (
-              <span className={`raw-tab-dot ${noteStatusMeta(pipelineStatus.noteStatus).tone}`} aria-hidden="true" />
-            )}
-          </button>
-        </div>
-      )}
       {!meetingOnly && detailTab === 'note' ? (
         <section
           id="raw-view-panel-note"
@@ -857,12 +738,169 @@ export function RawDetail({
         >
           <RawNoteView note={rawNote} status={pipelineStatus} />
         </section>
+      ) : detailTab === 'wiki' && !meetingOnly ? (
+        <section id="raw-view-panel-wiki" role="tabpanel" aria-labelledby="raw-view-tab-wiki">
+          <h3>关联 Wiki 页面</h3>
+          {linkedWikisStatus === 'loading' && <p role="status">正在读取关联页面…</p>}
+          {linkedWikisStatus === 'error' && <p role="alert">无法读取全部关联页面，请切回后重试。</p>}
+          {linkedWikisStatus === 'ready' && relatedWikis.length === 0 && <p>这条资料尚未关联正式 Wiki 页面。</p>}
+          {relatedWikis.length > 0 && (
+            <ul>
+              {relatedWikis.map((page) => (
+                <li key={page.id}>
+                  {onOpenWiki ? (
+                    <button type="button" className="text-button" onClick={() => onOpenWiki(page.id)}>
+                      {page.title}
+                    </button>
+                  ) : (
+                    page.title
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       ) : (
         <div
           id="raw-view-panel-source"
           role={!meetingOnly ? 'tabpanel' : undefined}
           aria-labelledby={!meetingOnly ? 'raw-view-tab-source' : undefined}
         >
+          {item.isDemo && <p className="demo-notice">【演示数据】虚构教学示例，不代表真实公司或业务事实。</p>}
+          <div className="detail-source">
+            {item.sourceName}
+            {item.author ? ` · ${item.author}` : ''}
+          </div>
+          <div className="metadata-grid">
+            <Meta label="导入时间" value={dateText(item.importedAt)} />
+            <Meta label="原发布日期" value={item.publishedAt || '未填写'} />
+            <Meta label="来源链接" value={item.url || '未填写'} link={!!item.url} />
+          </div>
+          {item.urlImport && (
+            <section className="detail-asset" aria-label="网页导入来源">
+              <div className="detail-asset-head">
+                <span>网页导入来源</span>
+              </div>
+              <div className="metadata-grid">
+                <Meta label="实际读取地址" value={item.urlImport.finalUrl} link />
+                <Meta label="网页读取时间" value={dateText(item.urlImport.fetchedAt)} />
+                <Meta
+                  label="解析方式"
+                  value={item.extractionParser === 'url_plain_text' ? '网页纯文本' : '静态网页正文'}
+                />
+              </div>
+              {item.extractionNote && <p className="extract-note">{item.extractionNote}</p>}
+            </section>
+          )}
+
+          {item.tags.length > 0 && (
+            <div className="tag-row">
+              {item.tags.map((tag) => (
+                <span key={tag} className="tag">
+                  {tag}
+                </span>
+              ))}
+            </div>
+          )}
+          {item.assetId && (
+            <section className="detail-asset">
+              <div className="detail-asset-head">
+                <span>原始文件</span>
+                <span className="retained-badge">原件已保留</span>
+              </div>
+              <div className="metadata-grid">
+                <Meta label="原文件名" value={item.assetFileName || '未记录'} />
+                <Meta
+                  label="实际格式"
+                  value={formatLabels[item.assetFormat ?? 'unknown'] ?? item.assetFormat ?? '未记录'}
+                />
+                <Meta label="原文件字节数" value={bytesText(item.assetByteSize)} />
+                <Meta label="asset ID" value={item.assetId} mono />
+                <Meta label="原文件 SHA-256" value={item.assetSha256 || '未记录'} mono />
+              </div>
+              {item.extractionNote && <p className="extract-note">提取说明：{item.extractionNote}</p>}
+            </section>
+          )}
+          {editedPdf && (
+            <section className="detail-asset" aria-label="PDF 原件">
+              <p className="notice-warn">
+                PDF 提取文字已人工修改，PDF 原件未改。原页文字位置、页理解与按页整理成果不适用于当前正文。
+              </p>
+              <a href={pdfOriginalPageUrl(item.id, 1)} target="_blank" rel="noreferrer" className="text-button">
+                打开 PDF 原件
+              </a>
+            </section>
+          )}
+          {pdf && <PdfPages rawId={item.id} onOpenDraft={onOpenDraft} />}
+          {canReadTranslation && (
+            <>
+              {translating && (
+                <section className="raw-translation-status" aria-label="翻译进度">
+                  <span role="status">
+                    {translation.status === 'queued'
+                      ? '等待翻译成中文'
+                      : `正在翻译成中文（${translation.completedChunks}/${translation.totalChunks} 段）`}
+                  </span>
+                  <button
+                    className="text-button"
+                    disabled={!!translationAction}
+                    onClick={() => void updateTranslation('cancel')}
+                  >
+                    取消翻译
+                  </button>
+                </section>
+              )}
+              {translationCurrent && translation.status === 'failed' && (
+                <div className="notice-warn raw-translation-status" role="alert">
+                  <div>
+                    <b>原始资料已保存，中文翻译未完成。</b>
+                    {translation.error && <p>{translation.error.message}</p>}
+                  </div>
+                  <button
+                    className="secondary-button"
+                    disabled={!!translationAction || !!modelDisabled}
+                    title={modelDisabled}
+                    onClick={() => void updateTranslation('retry')}
+                  >
+                    {translationAction === 'retry' ? '正在重试…' : '重试翻译'}
+                  </button>
+                </div>
+              )}
+              {translationCurrent && translation.status === 'cancelled' && (
+                <div className="raw-translation-status">
+                  <span>翻译已取消，仍可阅读原文。</span>
+                  <button
+                    className="secondary-button"
+                    disabled={!!translationAction || !!modelDisabled}
+                    title={modelDisabled}
+                    onClick={() => void updateTranslation('retry')}
+                  >
+                    继续翻译
+                  </button>
+                </div>
+              )}
+              {translationCurrent && translation.status === 'skipped' && translation.reason && (
+                <p className="extract-note">{translation.reason}</p>
+              )}
+              {translationError && (
+                <div className="form-error raw-translation-status" role="alert">
+                  <span>翻译状态暂不可用。{translationError}</span>
+                  <button
+                    className="text-button"
+                    disabled={!!translationAction}
+                    onClick={() => setTranslationRead((value) => value + 1)}
+                  >
+                    重读状态
+                  </button>
+                </div>
+              )}
+              {translationActionError && (
+                <p className="form-error" role="alert">
+                  {translationActionError}
+                </p>
+              )}
+            </>
+          )}
           <div className="body-divider">
             <span>{showTranslation ? 'AI 中文译文' : editedPdf ? '人工修订后的提取文字' : '原始正文'}</span>
             {translatedBody ? (

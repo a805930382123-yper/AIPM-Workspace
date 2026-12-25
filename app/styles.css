@@ -2979,3 +2979,71 @@ a:focus-visible {
     width: 100%;
   }
 }
+
+/* WK04: 嵌入 RawPage 与窄屏零溢出防护 */
+.wiki-page .raw-page {
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+}
+.wiki-page .raw-page .raw-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  margin-bottom: 14px;
+}
+.wiki-page .raw-page .raw-heading .action-group {
+  margin-inline-start: auto;
+  max-width: 100%;
+}
+.raw-workspace,
+.raw-list-panel,
+.raw-detail-panel,
+.raw-detail {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.raw-list-item,
+.raw-list-item .recent-copy {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  body {
+    overflow-x: clip;
+  }
+  .main {
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: clip;
+  }
+  .sidebar {
+    max-width: 100%;
+    overflow: hidden;
+  }
+  .sidebar nav {
+    max-width: 100%;
+    padding-bottom: 2px;
+  }
+  .topbar {
+    max-width: 100%;
+    padding-inline: 12px;
+  }
+  .wiki-page .raw-page .raw-heading {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .wiki-page .raw-page .raw-heading .action-group {
+    width: 100%;
+    margin-inline-start: 0;
+    justify-content: flex-start;
+  }
+  .wiki-page .raw-page .raw-heading .primary-button {
+    align-self: auto;
+  }
+}

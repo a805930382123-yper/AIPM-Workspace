@@ -1,21 +1,58 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { recordRecentTarget } from './home/recentTargets';
 import { SlidingIndicator } from '../motion';
-import { WikiInspectionPanel } from '../components/WikiInspectionPanel';
-import { WikiQuestionPanel, type RawCitationTarget } from '../components/WikiQuestionPanel';
-import { WikiLintPanel } from '../components/WikiLintPanel';
+import {
+  WikiQuestionPanel,
+  type ExternalWikiAnswer,
+  type ExternalWikiQuestion,
+  type RawCitationTarget,
+} from '../components/WikiQuestionPanel';
 import { WikiReviewDrawer } from '../components/WikiReview';
-import type { ExtractionJob, RawProcessingState } from '../api';
+import type { ExtractionJob, Raw, RawListItem, RawProcessingState, Stats } from '../api';
+import {
+  createIngestedRaw,
+  getWikiAutoPolicy,
+  importRawContent,
+  importRawFile,
+  listDeferredWikiMaintenance,
+  listKnowledgeAnswers,
+  listRawPipelineStatuses,
+  listRecentWikiMaintenance,
+  rawIndexStatus,
+  retryRawPipeline,
+  rollbackWikiMaintenance,
+  type AutoWikiPolicy,
+  type RawPipelineStatus,
+  type WikiMaintenanceOutcome,
+} from '../api/wiki';
+import type { KnowledgeAnswerSummary } from '../../services/llm/knowledge-answers';
+import { startVisibilityPolling } from '../hooks/visibilityPolling';
 import '../wiki.css';
 import { useWikiWorkspace } from './wiki/useWikiWorkspace';
 import { WikiOverview } from './wiki/WikiOverview';
-import { WikiRawGenerator } from './wiki/WikiRawGenerator';
 import { WikiDeleteDialog } from './wiki/WikiDeleteDialog';
-import { wikiViews, type WikiCheckEntry } from './wiki/wikiShared';
+import { WikiHub, type WikiHubImport } from './wiki/WikiHub';
+import { WikiMapView } from './wiki/WikiMapView';
+import { WikiManagePanel } from './wiki/WikiManagePanel';
+import { wikiViews, type WikiCheckEntry, type WikiRouteEntry } from './wiki/wikiShared';
+import type { RawPageProps } from './raw/useRawSelection';
 
 export type { WikiCheckEntry } from './wiki/wikiShared';
 
+const EmbeddedRawPage = lazy(() => import('./RawPage').then(({ RawPage }) => ({ default: RawPage })));
+const emptyRaws: RawListItem[] = [];
+
+type WikiSummarySource = {
+  raws: RawListItem[];
+  stats: Stats;
+  loading: boolean;
+  error: string;
+  revision: number;
+};
+
 export function WikiPage({
+  entry,
+  onViewChange,
   onOpenRaw,
   onChanged,
   initialOpenId,
@@ -28,10 +65,15 @@ export function WikiPage({
   navigationGeneration = 0,
   onOpenDraft,
   onOpenWorkflow,
+  onOpenSettings,
   onImport,
+  summary,
+  rawPageProps,
 }: {
+  entry?: WikiRouteEntry;
+  onViewChange?: (entry: WikiRouteEntry) => void;
   onOpenRaw: (id: string, target?: RawCitationTarget) => void;
-  onChanged: () => void;
+  onChanged: () => void | Promise<void>;
   initialOpenId?: string | null;
   initialAudit?: { wikiId: string; auditId: string; revision: number; wikiRevision: number } | null;
   initialCheck?: WikiCheckEntry | null;
@@ -42,9 +84,16 @@ export function WikiPage({
   navigationGeneration?: number;
   onOpenDraft?: (id: string) => void;
   onOpenWorkflow?: (id: string) => void;
+  onOpenSettings?: () => void;
   onImport?: () => void;
+  summary?: WikiSummarySource;
+  rawPageProps?: RawPageProps;
 }) {
   const workspace = useWikiWorkspace({
+    entry,
+    onViewChange,
+    rawSummaries: summary?.raws,
+    summaryRevision: summary?.revision,
     onChanged,
     initialOpenId,
     initialCheck,
@@ -58,7 +107,8 @@ export function WikiPage({
   const {
     activeSubView,
     hasOpenedAsk,
-    hasOpenedInspection,
+    manageView,
+    switchManageView,
     initialInspectionId,
     initialCheckTab,
     schema,
@@ -82,22 +132,261 @@ export function WikiPage({
     setDeleteTarget,
     confirmDelete,
     chooseItem,
+    categoryCounts,
   } = workspace;
   const openedId = activeSubView === 'overview' && workspace.selected?.id === selectedId ? selectedId : null;
   useEffect(() => {
     if (openedId) recordRecentTarget('wiki', openedId);
   }, [openedId]);
+
+  const showHub = activeSubView === 'hub';
+  const showMaintenance = activeSubView === 'manage' && manageView === 'overview';
+  const showSummaries = showHub || showMaintenance;
+  const raws = summary?.raws ?? emptyRaws;
+  const [recent, setRecent] = useState<WikiMaintenanceOutcome[]>([]);
+  const [deferred, setDeferred] = useState<WikiMaintenanceOutcome[]>([]);
+  const [answers, setAnswers] = useState<KnowledgeAnswerSummary[]>([]);
+  const [policy, setPolicy] = useState<AutoWikiPolicy | null>(null);
+  const [metadataLoading, setMetadataLoading] = useState(true);
+  const [metadataErrors, setMetadataErrors] = useState<string[]>([]);
+  const [metadataRevision, setMetadataRevision] = useState(0);
+  const [settledSummaryRevision, setSettledSummaryRevision] = useState<number | null>(null);
+  const [pipeline, setPipeline] = useState<Record<string, RawPipelineStatus>>({});
+  const [pipelineError, setPipelineError] = useState('');
+  const refreshMetadata = () => setMetadataRevision((value) => value + 1);
+  const refreshLocalOverview = () => {
+    refreshMetadata();
+    workspace.retryList();
+  };
+  const refreshOverview = () => {
+    refreshLocalOverview();
+    void onChanged();
+  };
+  const refreshOnConvergence = useRef(refreshLocalOverview);
+  useLayoutEffect(() => {
+    refreshOnConvergence.current = () => {
+      const revision = summary?.revision;
+      if (revision === undefined) {
+        refreshLocalOverview();
+        return;
+      }
+      void Promise.resolve()
+        .then(onChanged)
+        .catch(() => undefined)
+        .then(() => setSettledSummaryRevision(revision));
+    };
+  });
+  useEffect(() => {
+    if (settledSummaryRevision === null) return;
+    setSettledSummaryRevision(null);
+    // The parent can queue its revision update before its promise settles.
+    if (summary?.revision === settledSummaryRevision) refreshLocalOverview();
+  }, [refreshLocalOverview, settledSummaryRevision, summary?.revision]);
+  useEffect(() => {
+    if (!showSummaries) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setMetadataLoading(true);
+    setMetadataErrors([]);
+    void Promise.allSettled([
+      listRecentWikiMaintenance(6, signal),
+      listDeferredWikiMaintenance(signal),
+      showHub ? listKnowledgeAnswers(5, signal) : Promise.resolve(null),
+      showMaintenance ? getWikiAutoPolicy(signal) : Promise.resolve(null),
+    ]).then(([recentResult, deferredResult, answersResult, policyResult]) => {
+      if (signal.aborted) return;
+      const failures: string[] = [];
+      if (recentResult.status === 'fulfilled') setRecent(recentResult.value.items);
+      else failures.push('最近自动维护记录读取失败。');
+      if (deferredResult.status === 'fulfilled') setDeferred(deferredResult.value.items);
+      else failures.push('暂缓记录读取失败。');
+      if (answersResult.status === 'fulfilled') {
+        if (answersResult.value) setAnswers(answersResult.value.items);
+      } else failures.push('最近问答读取失败。');
+      if (policyResult.status === 'fulfilled') {
+        if (policyResult.value) setPolicy(policyResult.value.policy);
+      } else failures.push('自动维护策略读取失败。');
+      setMetadataErrors(failures);
+      setMetadataLoading(false);
+    });
+    return () => controller.abort();
+  }, [showSummaries, showHub, showMaintenance, metadataRevision, summary?.revision]);
+
+  const hasRaws = raws.length > 0;
+  const wasRunningRef = useRef(false);
+  useEffect(() => {
+    if (!showSummaries || !hasRaws) return;
+    const stop = startVisibilityPolling(async (signal) => {
+      try {
+        const { items } = await listRawPipelineStatuses(signal);
+        if (signal.aborted) return;
+        setPipeline(Object.fromEntries(items.map((item) => [item.rawId, item])));
+        setPipelineError('');
+        const running = items.some(pipelineRunning);
+        const finished = wasRunningRef.current && !running;
+        wasRunningRef.current = running;
+        if (!running) stop();
+        if (finished) refreshOnConvergence.current();
+      } catch {
+        if (signal.aborted) return;
+        setPipelineError('资料处理状态读取失败。');
+        stop();
+      }
+    }, 4000);
+    return stop;
+  }, [showSummaries, hasRaws, metadataRevision, summary?.revision]);
+
+  const [maintenanceBusy, setMaintenanceBusy] = useState<string | null>(null);
+  const [maintenanceError, setMaintenanceError] = useState('');
+  const [maintenanceNotice, setMaintenanceNotice] = useState('');
+  const runMaintenanceAction = async (id: string, action: 'retry' | 'rollback') => {
+    if (maintenanceBusy) return;
+    setMaintenanceBusy(id);
+    setMaintenanceError('');
+    setMaintenanceNotice('');
+    try {
+      if (action === 'retry') {
+        const next = await retryRawPipeline(id, 'wiki_maintenance');
+        setPipeline((current) => ({ ...current, [id]: next }));
+        setMaintenanceNotice('已提交 Wiki 维护重试。');
+      } else {
+        const { writeToken } = await getWikiAutoPolicy();
+        await rollbackWikiMaintenance(id, writeToken);
+        setMaintenanceNotice('已撤回本次自动写入。');
+        onChanged();
+      }
+    } catch (error) {
+      setMaintenanceError(error instanceof Error ? error.message : '维护操作失败，请刷新后重试。');
+    } finally {
+      setMaintenanceBusy(null);
+      refreshMetadata();
+    }
+  };
+
+  const signalId = useRef(0);
+  const [externalQuestion, setExternalQuestion] = useState<ExternalWikiQuestion | null>(null);
+  const [externalAnswer, setExternalAnswer] = useState<ExternalWikiAnswer | null>(null);
+  const [submitError, setSubmitError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const saving = useRef(false);
+  const [pendingQuestion, setPendingQuestion] = useState<{ raw: Raw; question: string } | null>(null);
+  const hubVisit = useRef(0);
+  useLayoutEffect(() => {
+    setPendingQuestion(null);
+    setSubmitError('');
+    return () => {
+      hubVisit.current += 1;
+    };
+  }, [showHub, navigationGeneration]);
+  // The question signal is created only after a successful local index read or explicit text submission.
+  const sendQuestion = (question: string, autoSubmit = true) => {
+    if (question.length > 8000) {
+      setSubmitError('问题最多 8000 字符，可以缩短问题或将全文存为资料。');
+      return;
+    }
+    setExternalAnswer(null);
+    setExternalQuestion({ id: ++signalId.current, question, autoSubmit });
+    switchSubView('ask');
+  };
+  const submitMaterial = async (source: WikiHubImport | { body: string }, question?: string) => {
+    if (saving.current || pendingQuestion) return;
+    if (question && question.length > 8000) {
+      setSubmitError('问题最多 8000 字符。');
+      return;
+    }
+    saving.current = true;
+    setSubmitting(true);
+    setSubmitError('');
+    const visit = hubVisit.current;
+    const commitRaw = rawPageProps?.onCommitted;
+    let saved: Raw | undefined;
+    try {
+      if ('file' in source) {
+        const fileName = source.file.name.slice(0, 300);
+        saved = (await importRawFile(source.file, { title: fileName, sourceName: fileName, sourceType: 'other' })).raw;
+      } else if ('url' in source) {
+        saved = (await importRawContent({ metadata: { url: source.url, sourceType: 'article' } })).raw;
+      } else {
+        saved = await createIngestedRaw({
+          title: source.body.trim().split(/\r?\n/, 1)[0].slice(0, 100),
+          sourceName: 'Wiki资料库',
+          sourceType: 'note',
+          body: source.body,
+        });
+      }
+      if (commitRaw) await commitRaw(saved);
+      else onChanged();
+      if (visit !== hubVisit.current) return;
+      if (question) setPendingQuestion({ raw: saved, question });
+      else onOpenRaw(saved.id);
+    } catch (error) {
+      if (visit === hubVisit.current) {
+        const message = error instanceof Error ? error.message : '无法导入资料。';
+        setSubmitError(saved ? '资料已保存，后续操作失败。' + message : message);
+      }
+    } finally {
+      saving.current = false;
+      setSubmitting(false);
+    }
+  };
+  // Keep the polling subscription tied to the saved material, even while other overview data refreshes.
+  const submitIndexedQuestion = useRef(sendQuestion);
+  useLayoutEffect(() => {
+    submitIndexedQuestion.current = sendQuestion;
+  });
+  useEffect(() => {
+    if (!showHub || !pendingQuestion) return;
+    const { raw, question } = pendingQuestion;
+    let attempts = 0;
+    return startVisibilityPolling(async (signal) => {
+      try {
+        const status = await rawIndexStatus(raw.id, signal);
+        if (signal.aborted) return;
+        const sameBody = status.bodySha256 === raw.bodySha256 && status.bodyRevision === (raw.bodyRevision ?? 0);
+        if (sameBody && status.ftsStatus === 'ready') {
+          setPendingQuestion(null);
+          submitIndexedQuestion.current(question);
+        } else if (sameBody && status.ftsStatus === 'empty_body') {
+          throw new Error('资料已保存，但没有可检索正文。可在原始资料中继续处理后再提问。');
+        } else if (sameBody && status.ftsStatus === 'failed') {
+          throw new Error('资料已保存，但本地索引失败。' + (status.error?.message ?? '可在原始资料中重试索引。'));
+        } else if (++attempts >= 60) {
+          throw new Error('资料已保存，仍在等待本地索引。可打开原始资料查看进度。');
+        }
+      } catch (error) {
+        if (signal.aborted) return;
+        setPendingQuestion(null);
+        setSubmitError(error instanceof Error ? error.message : '资料已保存，无法读取本地索引状态。');
+      }
+    }, 1000);
+  }, [showHub, pendingQuestion]);
+  const openImport = () => {
+    if (!rawPageProps) {
+      onImport?.();
+      return;
+    }
+    if (activeSubView !== 'raw') switchSubView('raw');
+    rawPageProps.onOpenImport();
+  };
+  const selectCategory = (id: string) => {
+    workspace.updateQuery('');
+    workspace.updateCategory(id);
+    switchSubView('overview');
+  };
+  const checkEntry = initialCheck ?? entry?.check;
+  const selectedMainTab = activeSubView === 'manage' ? 'hub' : activeSubView;
+
   return (
     <div className="page wiki-page">
       <div className="page-heading wiki-heading">
-        <h1>知识库</h1>
+        <h1>Wiki资料库</h1>
         <div className="wiki-navigation">
           <div
             className="wiki-view-tabs"
             role="tablist"
-            aria-label="知识库视图"
+            aria-label="Wiki资料库视图"
             onKeyDown={(event) => {
-              const index = wikiViews.findIndex((view) => view.key === activeSubView);
+              const index = wikiViews.findIndex((view) => view.key === selectedMainTab);
               const last = wikiViews.length - 1;
               const next =
                 event.key === 'ArrowRight'
@@ -120,11 +409,10 @@ export function WikiPage({
                 type="button"
                 role="tab"
                 key={key}
-                id={`wiki-tab-${key}`}
-                ref={initialCheck?.view === key ? initialCheckTab : undefined}
+                id={'wiki-tab-' + key}
                 aria-selected={activeSubView === key}
-                aria-controls={`wiki-view-${key}`}
-                tabIndex={activeSubView === key ? 0 : -1}
+                aria-controls={'wiki-view-' + key}
+                tabIndex={selectedMainTab === key ? 0 : -1}
                 onClick={() => switchSubView(key)}
               >
                 {activeSubView === key && <SlidingIndicator layoutId="wiki-view" />}
@@ -133,21 +421,102 @@ export function WikiPage({
             ))}
           </div>
           <div className="wiki-create-action">
-            {schema?.freshnessEnabled && (
-              <button
-                type="button"
-                className="secondary-button"
-                aria-haspopup="dialog"
-                onClick={() => setReviewOpen(true)}
-              >
-                复核工作台
-              </button>
-            )}
-            <button className="secondary-button" onClick={startCreate} disabled={!schema}>
+            <button
+              type="button"
+              className="secondary-button"
+              aria-pressed={activeSubView === 'manage'}
+              onClick={() => switchSubView('manage')}
+            >
+              管理
+            </button>
+            <button type="button" className="secondary-button" onClick={openImport}>
+              <span aria-hidden="true">＋</span> 导入资料
+            </button>
+            <button className="secondary-button" onClick={startCreate}>
               <span aria-hidden="true">＋</span> 手动创建 Wiki
             </button>
           </div>
         </div>
+      </div>
+
+      <div role="tabpanel" id="wiki-view-hub" aria-labelledby="wiki-tab-hub" hidden={!showHub}>
+        {showHub && (
+          <WikiHub
+            recentImports={[...raws]
+              .sort((a, b) => b.importedAt.localeCompare(a.importedAt))
+              .slice(0, 6)
+              .map((raw) => ({ raw, pipeline: pipeline[raw.id] }))}
+            recentUpdates={[
+              ...new Map(
+                [
+                  ...items.map(({ id, title, updated }) => ({ id, title, updatedAt: updated })),
+                  ...recent.flatMap((outcome) =>
+                    outcome.status === 'rolled_back'
+                      ? []
+                      : outcome.targetPages.map(({ id, title }) => ({
+                          id,
+                          title,
+                          updatedAt: outcome.completedAt ?? outcome.createdAt,
+                        })),
+                  ),
+                ]
+                  .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
+                  .map((item) => [item.id, item]),
+              ).values(),
+            ]
+              .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+              .slice(0, 6)}
+            recentMaintenance={recent}
+            topics={Object.entries(categoryCounts).map(([id, count]) => ({
+              id,
+              count,
+              label: schema?.categories.find((category) => category.id === id)?.label ?? id,
+            }))}
+            recentAnswers={answers}
+            stats={
+              summary && !summary.loading
+                ? {
+                    rawCount: summary.stats.rawCount,
+                    wikiCount:
+                      !workspace.loading && !workspace.listError
+                        ? Object.values(categoryCounts).reduce((sum, count) => sum + count, 0)
+                        : summary.stats.wikiCount,
+                    processingCount: new Set([
+                      ...Object.values(pipeline)
+                        .filter(pipelineRunning)
+                        .map((item) => item.rawId),
+                      ...Object.values(processing)
+                        .filter((item) => item.status === 'processing')
+                        .map((item) => item.rawId),
+                    ]).size,
+                    deferredCount: deferred.length,
+                  }
+                : null
+            }
+            loading={workspace.loading || metadataLoading || !!summary?.loading}
+            errors={[
+              ...new Set([summary?.error ?? '', workspace.listError, pipelineError, ...metadataErrors].filter(Boolean)),
+            ]}
+            submitting={submitting || !!pendingQuestion}
+            submitError={submitError}
+            submitNotice={submitting ? '正在保存资料…' : pendingQuestion ? '资料已保存，正在等待本地检索索引…' : ''}
+            onRetry={refreshOverview}
+            onAsk={sendQuestion}
+            onImport={submitMaterial}
+            onImportAndAsk={submitMaterial}
+            onSaveMaterial={(body) => submitMaterial({ body })}
+            onOpenImport={openImport}
+            onOpenRaw={onOpenRaw}
+            onOpenWiki={openWiki}
+            onSelectCategory={selectCategory}
+            onOpenMap={() => switchSubView('map')}
+            onOpenAnswer={(answerId) => {
+              setExternalQuestion(null);
+              setExternalAnswer({ id: ++signalId.current, answerId });
+              switchSubView('ask');
+            }}
+          />
+        )}
       </div>
       <div role="tabpanel" id="wiki-view-ask" aria-labelledby="wiki-tab-ask" hidden={activeSubView !== 'ask'}>
         {hasOpenedAsk && (
@@ -158,35 +527,12 @@ export function WikiPage({
             onOpenDraft={(id) => onOpenDraft?.(id)}
             reviewChange={reviewChange}
             onReviewed={applyReview}
+            externalQuestion={externalQuestion}
+            externalAnswer={externalAnswer}
+            onExternalQuestionHandled={(id) => setExternalQuestion((current) => (current?.id === id ? null : current))}
+            onExternalAnswerHandled={(id) => setExternalAnswer((current) => (current?.id === id ? null : current))}
           />
         )}
-      </div>
-      <div
-        role="tabpanel"
-        id="wiki-view-active-check"
-        aria-labelledby="wiki-tab-active-check"
-        hidden={activeSubView !== 'active-check'}
-      >
-        {hasOpenedInspection && (
-          <WikiInspectionPanel
-            items={items}
-            currentWikiId={selectedId}
-            initialInspectionId={initialInspectionId}
-            onOpenWiki={openWiki}
-            onOpenRaw={onOpenRaw}
-            onOpenDraft={(id) => onOpenDraft?.(id)}
-          />
-        )}
-      </div>
-      <div role="tabpanel" id="wiki-view-lint" aria-labelledby="wiki-tab-lint" hidden={activeSubView !== 'lint'}>
-        <WikiLintPanel
-          result={lintResult}
-          busy={lintBusy}
-          error={lintError}
-          editingDisabled={busy}
-          onRun={() => void runLint()}
-          onEdit={openLintEditor}
-        />
       </div>
       <div
         role="tabpanel"
@@ -194,23 +540,93 @@ export function WikiPage({
         aria-labelledby="wiki-tab-overview"
         hidden={activeSubView !== 'overview'}
       >
-        <WikiOverview
-          workspace={workspace}
-          onOpenWorkflow={onOpenWorkflow}
-          onOpenDraft={onOpenDraft}
+        {activeSubView === 'overview' && (
+          <WikiOverview
+            workspace={workspace}
+            onOpenRaw={onOpenRaw}
+            onChanged={onChanged}
+            initialAudit={initialAudit}
+            onOpenDraft={onOpenDraft}
+            onOpenWorkflow={onOpenWorkflow}
+          />
+        )}
+      </div>
+      <div role="tabpanel" id="wiki-view-raw" aria-labelledby="wiki-tab-raw" hidden={activeSubView !== 'raw'}>
+        {activeSubView === 'raw' && rawPageProps && (
+          <Suspense fallback={<p role="status">正在读取原始资料…</p>}>
+            <EmbeddedRawPage
+              {...rawPageProps}
+              embedded
+              onBackToWiki={entry?.returnToWiki ? () => window.history.back() : undefined}
+              onOpenAsk={(raw) => sendQuestion('请基于《' + raw.title + '》这份资料，', false)}
+            />
+          </Suspense>
+        )}
+      </div>
+      <div role="tabpanel" id="wiki-view-map" aria-labelledby="wiki-tab-map" hidden={activeSubView !== 'map'}>
+        {activeSubView === 'map' && (
+          <>
+            {(workspace.listError || workspace.error) && <p role="alert">{workspace.listError || workspace.error}</p>}
+            <WikiMapView
+              schema={schema}
+              items={items}
+              categoryCounts={categoryCounts}
+              onOpenWiki={openWiki}
+              onSelectCategory={selectCategory}
+            />
+          </>
+        )}
+      </div>
+      {activeSubView === 'manage' && (
+        <WikiManagePanel
+          view={manageView}
+          onViewChange={switchManageView}
+          focusedView={checkEntry?.view}
+          focusRef={initialCheckTab}
+          policy={policy}
+          recent={recent}
+          deferred={deferred}
+          pipeline={pipeline}
+          additionalRetries={raws.filter(
+            (raw) =>
+              pipeline[raw.id]?.availableActions.includes('retry_wiki_maintenance') &&
+              !recent.some(({ rawId }) => rawId === raw.id) &&
+              !deferred.some(({ rawId }) => rawId === raw.id),
+          )}
+          loading={metadataLoading}
+          errors={[...metadataErrors, maintenanceError, pipelineError, workspace.extractError].filter(Boolean)}
+          notice={maintenanceNotice}
+          busyId={maintenanceBusy}
+          onReload={refreshMetadata}
+          onOpenSettings={onOpenSettings}
           onOpenRaw={onOpenRaw}
-          onChanged={onChanged}
-          initialAudit={initialAudit}
+          onOpenWiki={openWiki}
+          onRetryMaintenance={(id) => void runMaintenanceAction(id, 'retry')}
+          onRollback={(id) => void runMaintenanceAction(id, 'rollback')}
+          onOpenReview={schema?.freshnessEnabled ? () => setReviewOpen(true) : undefined}
+          lint={{
+            result: lintResult,
+            busy: lintBusy,
+            error: lintError,
+            editingDisabled: busy,
+            onRun: () => void runLint(),
+            onEdit: openLintEditor,
+          }}
+          inspection={{
+            items,
+            currentWikiId: selectedId,
+            initialInspectionId,
+            onOpenWiki: openWiki,
+            onOpenRaw,
+            onOpenDraft: (id) => onOpenDraft?.(id),
+          }}
+          generator={{ workspace, onImport: openImport }}
+          pendingDrafts={workspace.pendingDrafts}
+          pendingWorkflows={workspace.pendingWorkflows}
+          onOpenDraft={onOpenDraft}
+          onOpenWorkflow={onOpenWorkflow}
         />
-      </div>
-      <div
-        role="tabpanel"
-        id="wiki-view-raw-to-wiki"
-        aria-labelledby="wiki-tab-raw-to-wiki"
-        hidden={activeSubView !== 'raw-to-wiki'}
-      >
-        <WikiRawGenerator workspace={workspace} onImport={onImport} />
-      </div>
+      )}
       {schema?.freshnessEnabled && reviewOpen && (
         <WikiReviewDrawer onClose={() => setReviewOpen(false)} onOpenWiki={openWiki} onReviewed={applyReview} />
       )}
@@ -228,5 +644,15 @@ export function WikiPage({
         />
       )}
     </div>
+  );
+}
+
+function pipelineRunning(item: RawPipelineStatus) {
+  return (
+    item.indexStatus.ftsStatus === 'pending' ||
+    item.noteStatus === 'queued' ||
+    item.noteStatus === 'running' ||
+    item.wikiMaintenanceStatus === 'queued' ||
+    item.wikiMaintenanceStatus === 'running'
   );
 }

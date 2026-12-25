@@ -16,6 +16,8 @@ import { ApiError, api, knowledgeWorkflows, sourceLabels, extractionJob, startEx
 import { listRawPipelineStatuses, type RawPipelineStatus } from '../../api/wiki';
 
 export type RawPageProps = {
+  embedded?: boolean;
+  onBackToWiki?: () => void;
   initialOriginal?: boolean;
   initialCitation?: RawCitationTarget | null;
   items: RawListItem[];
@@ -35,7 +37,7 @@ export type RawPageProps = {
   onOpenDraft: (draftId: string) => void;
   onOpenWorkflow?: (id: string) => void;
   onOpenWiki?: (wikiId: string) => void;
-  onOpenAsk?: () => void;
+  onOpenAsk?: (raw: Raw) => void;
   onRefresh: () => Promise<void>;
 };
 export function useRawSelection({

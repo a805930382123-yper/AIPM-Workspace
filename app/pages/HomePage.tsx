@@ -179,6 +179,7 @@ export function HomePage({
   onOpenWiki,
   onOpenPrompt,
   onImport,
+  onAskWiki,
   onCreateWiki,
   onCreatePrompt,
   onGeneratePrompt,
@@ -211,6 +212,7 @@ export function HomePage({
   onOpenWiki: (id?: string) => void;
   onOpenPrompt: (id?: string) => void;
   onImport: () => void;
+  onAskWiki?: () => void;
   onCreateWiki: () => void;
   onCreatePrompt: () => void;
   onGeneratePrompt: () => void;
@@ -678,10 +680,15 @@ export function HomePage({
     <div className="page home-page">
       <div className="page-heading">
         <div>
-          <h1>工作台</h1>
+          <h1>今日工作</h1>
           <p className="subheading">从一件待处理的事开始。</p>
         </div>
         <div className="home-heading-actions">
+          {onAskWiki && (
+            <button type="button" className="secondary-button" onClick={onAskWiki}>
+              向 Wiki资料库提问
+            </button>
+          )}
           {onQuickCapture && (
             <button type="button" className="primary-button" onClick={onQuickCapture}>
               快速记一条

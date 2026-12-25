@@ -350,21 +350,21 @@ test('U1-01 & U1-02: 侧栏图标去重、自动化打开草稿返回自动化�
     });
     await waitFor(() => !!container.querySelector('.home-action-row button'), '首页加载完成');
 
-    // U1-02: 侧栏 8 个主导航项图标互不重复（含设置共 9 个不同图标）
+    // U1-02: 侧栏 7 个主导航项图标互不重复（含设置共 8 个不同图标）
     const navIcons = [...container.querySelectorAll('.sidebar nav[aria-label="主导航"] svg')].map(
       (svg) => svg.innerHTML,
     );
-    assert.equal(navIcons.length, 8);
-    assert.equal(new Set(navIcons).size, 8, '主导航 8 个图标不得重复');
+    assert.equal(navIcons.length, 7);
+    assert.equal(new Set(navIcons).size, 7, '主导航 7 个图标不得重复');
     const allSidebarIcons = [...container.querySelectorAll('.sidebar svg.nav-icon')].map((svg) => svg.innerHTML);
-    assert.equal(new Set(allSidebarIcons).size, 9, '侧边栏全部 9 个图标必须互异');
+    assert.equal(new Set(allSidebarIcons).size, 8, '侧边栏全部 8 个图标必须互异');
     const navLabels = [...container.querySelectorAll('.sidebar nav[aria-label="主导航"] button')].map((button) =>
       button.textContent?.trim(),
     );
     assert.equal(navLabels[navLabels.indexOf('工作事项') + 1], '产品构想');
 
     // 主导航页的面包屑前缀为纯文本“工作空间”
-    assert.equal(container.querySelector('.breadcrumb')?.textContent, '工作空间 / 首页');
+    assert.equal(container.querySelector('.breadcrumb')?.textContent, '工作空间 / 今日工作');
     assert.equal(container.querySelector('.breadcrumb-back'), null);
 
     // U1-01: workflowId 面包屑显示“更新与综合审阅”，点击“工作空间”可返回
@@ -374,8 +374,8 @@ test('U1-01 & U1-02: 侧栏图标去重、自动化打开草稿返回自动化�
     const wfBreadcrumbBack = container.querySelector('button.breadcrumb-back') as HTMLButtonElement | null;
     assert.ok(wfBreadcrumbBack, 'workflow 覆盖视图下“工作空间”应为可点击返回按钮');
     await click(wfBreadcrumbBack);
-    await waitFor(() => container.querySelector('.home-page h1')?.textContent === '工作台', '点击面包屑返回工作台');
-    assert.equal(container.querySelector('.breadcrumb')?.textContent, '工作空间 / 首页');
+    await waitFor(() => container.querySelector('.home-page h1')?.textContent === '今日工作', '点击面包屑返回工作台');
+    assert.equal(container.querySelector('.breadcrumb')?.textContent, '工作空间 / 今日工作');
 
     // U1-01: 首页打开草稿 -> 返回按钮文案为“返回工作台” -> 点击返回回到首页
     await click(findButton(container, '查看草稿'));
@@ -385,34 +385,38 @@ test('U1-01 & U1-02: 侧栏图标去重、自动化打开草稿返回自动化�
     );
     await click(findButton(container, '返回工作台'));
     await waitFor(
-      () => container.querySelector('.home-page h1')?.textContent === '工作台',
+      () => container.querySelector('.home-page h1')?.textContent === '今日工作',
       '首页草稿点击“返回工作台”回到首页',
     );
 
-    // U1-01: Raw 打开草稿 -> 返回按钮文案为“返回 Raw” -> 点击返回回到 Raw
-    await click(findButton(container.querySelector('.sidebar')!, 'Raw 原始资料'));
+    // U1-01: 原始资料打开草稿，点击“返回知识库”回到原始资料
+    await click(findButton(container.querySelector('.sidebar')!, 'Wiki资料库'));
+    await waitFor(() => !!container.querySelector('#wiki-tab-raw'), 'Wiki资料库原始资料入口');
+    await click(container.querySelector<HTMLButtonElement>('#wiki-tab-raw')!);
     await waitFor(() => !!maybeButton(container, '继续审核'), 'Raw 继续审核按钮就绪');
     await click(findButton(container, '继续审核'));
     await waitFor(
       () => container.querySelector('h1')?.textContent?.includes('审核「自动化草稿夹具」') === true,
       'Raw 打开草稿审核',
     );
-    await click(findButton(container, '返回 Raw'));
+    await click(findButton(container, '返回知识库'));
     await waitFor(
-      () => container.querySelector('h1')?.textContent === 'Raw 原始资料',
-      'Raw 草稿点击“返回 Raw”回到 Raw 页',
+      () =>
+        container.querySelector('h1')?.textContent === 'Wiki资料库' &&
+        container.querySelector('#wiki-tab-raw')?.getAttribute('aria-selected') === 'true',
+      '原始资料打开的草稿点击“返回知识库”后回到原始资料',
     );
 
     // 回到首页后再进入每日资讯，验证面包屑返回和“返回工作台”按钮
-    await click(findButton(container.querySelector('.sidebar')!, '首页'));
-    await waitFor(() => container.querySelector('.home-page h1')?.textContent === '工作台', '侧栏回到首页');
+    await click(findButton(container.querySelector('.sidebar')!, '今日工作'));
+    await waitFor(() => container.querySelector('.home-page h1')?.textContent === '今日工作', '侧栏回到首页');
     await click(findButton(container, '阅读资讯'));
     await waitFor(() => container.querySelector('h1')?.textContent === '每日资讯', '进入每日资讯');
     assert.equal(container.querySelector('.breadcrumb')?.textContent, '工作空间 / 每日资讯');
     assert.ok(container.querySelector('button.breadcrumb-back'), '每日资讯页应提供可点击面包屑返回');
     await click(findButton(container, '返回工作台'));
     await waitFor(
-      () => container.querySelector('.home-page h1')?.textContent === '工作台',
+      () => container.querySelector('.home-page h1')?.textContent === '今日工作',
       '每日资讯点击返回工作台回到首页',
     );
 
@@ -1100,7 +1104,7 @@ test('U1-03: WikiPage 与 PromptLibraryPage 删除弹窗支持 Escape 关闭、�
   let root = createRoot(container);
   try {
     await act(async () => {
-      root.render(createElement(WikiPage, { onOpenRaw: () => {}, onChanged: () => {} }));
+      root.render(createElement(WikiPage, { entry: { view: 'overview' }, onOpenRaw: () => {}, onChanged: () => {} }));
       await tick();
     });
     await waitFor(() => !!container.querySelector('.wiki-detail button.danger-quiet'), 'Wiki 详情加载完成');

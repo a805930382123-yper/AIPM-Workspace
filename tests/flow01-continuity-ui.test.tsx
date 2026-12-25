@@ -206,7 +206,7 @@ test('Prompt stays on dirty tab and cancels browser back with the full latest en
   assert.equal(variable.value, '示例');
   assert.equal(document.activeElement, variable);
   await click(button('生成', '.prompt-tabs button'));
-  await nav('首页');
+  await nav('今日工作');
   assert.equal(confirm.mock.callCount(), 2);
   assert.equal(element<HTMLInputElement>('.prompt-fields input').value, '示例');
   assert.equal(window.dispatchEvent(new window.Event('beforeunload', { cancelable: true })), false);
@@ -231,7 +231,7 @@ test('Prompt stays on dirty tab and cancels browser back with the full latest en
   await click('复制最终正文');
   assert.deepEqual(copied, ['合成 示例']);
   assert.equal(window.dispatchEvent(new window.Event('beforeunload', { cancelable: true })), true);
-  await nav('首页');
+  await nav('今日工作');
   assert.equal(confirm.mock.callCount(), 3);
   assert.deepEqual(
     writes.filter((url) => !url.startsWith('/api/news/')),
@@ -330,13 +330,13 @@ test('Maintenance verifies evidence without disabling the editor and guards over
   await click(button('关闭', '.source-inspector button'));
   assert.equal(document.activeElement, editor);
   assert.deepEqual([editor.selectionStart, editor.selectionEnd], [1, 4]);
-  await nav('首页');
+  await nav('今日工作');
   await click(element('.breadcrumb-back'));
   await click('返回工作台');
   assert.equal(confirm.mock.callCount(), 3);
   assert.equal(editor.value, '未提交的候选正文');
   await click('取消编辑');
-  await nav('首页');
+  await nav('今日工作');
   assert.equal(confirm.mock.callCount(), 3);
   assert.deepEqual(writes, []);
 });
@@ -677,9 +677,14 @@ test('Wiki returns to the tracked question twice, polls through first-write 404 
   assert.equal(posts, 1);
   assert.equal(window.sessionStorage.getItem(wikiQuestionTrackedKey), tracked);
   assert.equal(gets, 0, 'local ask does not poll before leaving the page');
-  await nav('首页');
-  await nav('知识库');
-  await until(isAsk, 'returned directly into ask');
+  await nav('今日工作');
+  await nav('Wiki资料库');
+  await until(
+    () => document.querySelector('#wiki-tab-hub')?.getAttribute('aria-selected') === 'true',
+    'library opens overview',
+  );
+  await click(element('#wiki-tab-ask'));
+  assert(isAsk());
   await until(() => text().includes('正在依据已读资料生成回答'), 'polled through first-write 404');
   assert.equal(currentReads, 1);
   assert.equal(button('提问').disabled, true);
@@ -691,9 +696,14 @@ test('Wiki returns to the tracked question twice, polls through first-write 404 
   assert.equal(questionField().value, '另一条手动输入的问题');
   await click('回到当前进行中的问答');
   assert.equal(questionField().value, '另一条手动输入的问题');
-  await nav('首页');
+  await nav('今日工作');
   phase = 'completed';
-  await nav('知识库');
+  await nav('Wiki资料库');
+  await until(
+    () => document.querySelector('#wiki-tab-hub')?.getAttribute('aria-selected') === 'true',
+    'library opens overview again',
+  );
+  await click(element('#wiki-tab-ask'));
   await until(() => isAsk() && text().includes('原请求完成的答案'), 'terminal answer from second return');
   assert.equal(posts, 1);
   assert.equal(window.sessionStorage.getItem(wikiQuestionResumeKey), null);

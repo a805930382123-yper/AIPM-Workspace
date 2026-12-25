@@ -23,7 +23,10 @@ import {
   wikiQuestionResumeKey,
   wikiQuestionTrackedKey,
 } from '../api/wiki';
-import { useLlmDisabled } from '../hooks/llmAvailability';
+import { useLlmAvailabilityState } from '../hooks/llmAvailability';
+export type ExternalWikiQuestion = { id: number; question: string; autoSubmit?: boolean };
+export type ExternalWikiAnswer = { id: number; answerId: string };
+
 export type RawCitationTarget = {
   rawId: string;
   start: number;
@@ -64,6 +67,10 @@ export function WikiQuestionPanel({
   active = true,
   reviewChange = 0,
   onReviewed,
+  externalQuestion,
+  externalAnswer,
+  onExternalQuestionHandled,
+  onExternalAnswerHandled,
 }: {
   onOpenWiki: (id: string, citation?: AnswerCitation) => void;
   onOpenRaw: (id: string, target?: RawCitationTarget) => void;
@@ -71,8 +78,12 @@ export function WikiQuestionPanel({
   active?: boolean;
   reviewChange?: number;
   onReviewed?: (wiki: Wiki) => void;
+  externalQuestion?: ExternalWikiQuestion | null;
+  externalAnswer?: ExternalWikiAnswer | null;
+  onExternalQuestionHandled?: (id: number) => void;
+  onExternalAnswerHandled?: (id: number) => void;
 }) {
-  const modelDisabled = useLlmDisabled();
+  const { loading: availabilityLoading, disabled: modelDisabled } = useLlmAvailabilityState();
   const [question, setQuestion] = useState(''),
     [attempt, setAttempt] = useState<KnowledgeAnswer | null>(null),
     [busy, setBusy] = useState<'ask' | 'save' | ''>(''),
@@ -103,6 +114,9 @@ export function WikiQuestionPanel({
   const typed = useRef(false);
   const denied = useRef(new Set<string>());
   const localOperation = useRef('');
+  const prefilledQuestion = useRef<number | undefined>(undefined);
+  const consumedQuestion = useRef<number | undefined>(undefined);
+  const consumedAnswer = useRef<number | undefined>(undefined);
   const missingTracked = useRef(false);
   const connection = useRef<AbortController | null>(null);
   const inFlight = busy !== '' || waiting || answering(attempt);
@@ -146,6 +160,7 @@ export function WikiQuestionPanel({
     }
   }, [active, attempt, progressError, inFlight, selectedHistoryId, trackedRequestId]);
   useEffect(() => {
+    if (!active) return;
     const controller = new AbortController();
     const load = async (recheck: boolean) => {
       let identity: string | null = null;
@@ -171,18 +186,22 @@ export function WikiQuestionPanel({
     return () => controller.abort();
   }, [active, listRevision, reviewChange]);
   useEffect(() => {
+    if (!active) return;
     const turn = ++pollGeneration.current;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = (id: string) => {
+      if (document.visibilityState !== 'hidden') timer = setTimeout(() => void load(id), 400);
+    };
     const live = () => turn === pollGeneration.current && !controller.signal.aborted;
     let misses = 0;
     let readFailures = 0;
     const load = async (id: string) => {
       // Opening the stream does not confirm persistence. Use its sections until the POST settles.
-      if (localOperation.current === 'ask') return;
+      if (localOperation.current === 'ask' || document.visibilityState === 'hidden') return;
       try {
         const result = id ? await knowledgeAnswer(id, controller.signal) : await currentKnowledgeAnswer();
-        if (!live()) return;
+        if (!live() || localOperation.current === 'ask') return;
         readFailures = 0;
         if (!result) {
           setAttempt(null);
@@ -205,9 +224,9 @@ export function WikiQuestionPanel({
           missingTracked.current = false;
           setProgressError('');
           if (!id) remember(result.id);
-          else timer = setTimeout(() => void load(id), 400);
+          else schedule(id);
         } else if (localOperation.current) {
-          timer = setTimeout(() => void load(id), 400);
+          schedule(id);
         } else {
           if (id) refreshList((value) => value + 1);
           if (result.status === 'failed')
@@ -222,7 +241,7 @@ export function WikiQuestionPanel({
         if (!live()) return;
         if (id && problem instanceof ApiError && problem.status === 404) {
           if (misses++ < 2 || localOperation.current) {
-            timer = setTimeout(() => void load(id), 400);
+            schedule(id);
             return;
           }
           missingTracked.current = true;
@@ -245,7 +264,7 @@ export function WikiQuestionPanel({
           !(problem instanceof ApiError && problem.status === 404) &&
           readFailures++ < 2
         ) {
-          timer = setTimeout(() => void load(id), 400);
+          schedule(id);
           return;
         }
         setAttempt((previous) => (answering(previous) ? null : previous));
@@ -259,8 +278,14 @@ export function WikiQuestionPanel({
         );
       }
     };
-    void load(trackedRequestId);
+    const visible = () => {
+      clearTimeout(timer);
+      if (document.visibilityState !== 'hidden') void load(trackedRequestId);
+    };
+    document.addEventListener('visibilitychange', visible);
+    visible();
     return () => {
+      document.removeEventListener('visibilitychange', visible);
       controller.abort();
       clearTimeout(timer);
     };
@@ -297,9 +322,9 @@ export function WikiQuestionPanel({
     setError('');
     selectHistory(id);
   };
-  const ask = async (retry = false) => {
-    const text = question.trim();
-    if (!text || localOperation.current || inFlight) return;
+  const ask = async (retry = false, input = question) => {
+    const text = input.trim();
+    if (!text || modelDisabled || localOperation.current || inFlight) return;
     const id = retry && attempt ? attempt.id : crypto.randomUUID();
     const turn = ++generation.current;
     denied.current.delete(id);
@@ -340,6 +365,44 @@ export function WikiQuestionPanel({
       }
     }
   };
+  const finishExternalQuestion = (id: number) => {
+    consumedQuestion.current = id;
+    onExternalQuestionHandled?.(id);
+  };
+  useEffect(() => {
+    if (!externalQuestion || consumedQuestion.current === externalQuestion.id) return;
+    const { id, question: incomingQuestion, autoSubmit } = externalQuestion;
+    if (!active) {
+      if (prefilledQuestion.current === id) finishExternalQuestion(id);
+      return;
+    }
+    let current = true;
+    queueMicrotask(() => {
+      if (!current || consumedQuestion.current === id) return;
+      if (prefilledQuestion.current !== id) {
+        prefilledQuestion.current = id;
+        typed.current = true;
+        setQuestion(incomingQuestion);
+      }
+      if (autoSubmit) {
+        if (availabilityLoading) return;
+        if (!modelDisabled) {
+          if (inFlight || localOperation.current) return;
+          void ask(false, incomingQuestion);
+        }
+      }
+      finishExternalQuestion(id);
+    });
+    return () => {
+      current = false;
+    };
+  }, [active, ask, availabilityLoading, externalQuestion, finishExternalQuestion, inFlight, modelDisabled]);
+  useEffect(() => {
+    if (!active || !externalAnswer || consumedAnswer.current === externalAnswer.id) return;
+    consumedAnswer.current = externalAnswer.id;
+    showHistory(externalAnswer.answerId);
+    onExternalAnswerHandled?.(externalAnswer.id);
+  }, [active, externalAnswer, onExternalAnswerHandled]);
   const openPreview = (whole: boolean) => {
     if (!answer || readOnly || inFlight) return;
     setError('');
@@ -555,6 +618,9 @@ export function WikiQuestionPanel({
             maxLength={8000}
             value={question}
             onChange={(e) => {
+              if (externalQuestion?.autoSubmit && consumedQuestion.current !== externalQuestion.id) {
+                finishExternalQuestion(externalQuestion.id);
+              }
               typed.current = true;
               setQuestion(e.target.value);
             }}
@@ -581,6 +647,7 @@ export function WikiQuestionPanel({
         {modelDisabled && (
           <p className="field-help" role="status">
             原文已建立本地检索索引，可进行关键词查找；配置问答模型后可生成综合回答。{modelDisabled}
+            {!availabilityLoading && '模型恢复可用后，可以手动提交上方问题。'}
           </p>
         )}
         {!inFlight && !answer && !error && !progressError && summaries.length === 0 && (

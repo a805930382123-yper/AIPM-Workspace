@@ -35,9 +35,9 @@ test('routes pure helpers handle query stripping, hash building, and parseLocati
   assert.equal(routes.isAppPage('unknown'), false);
   assert.equal(routes.isAppPage(null), false);
 
-  assert.equal(routes.getPageTitle('home'), '首页');
+  assert.equal(routes.getPageTitle('home'), '今日工作');
   assert.equal(routes.getPageTitle('meeting'), '会议档案');
-  assert.equal(routes.getPageTitle('wiki'), '知识库');
+  assert.equal(routes.getPageTitle('wiki'), 'Wiki资料库');
 
   assert.deepEqual(routes.getForeignQueryKeys('meeting'), ['blueprint', 'blueprintTab', 'blueprintSection', 'week']);
   assert.deepEqual(routes.getForeignQueryKeys('wiki'), [
@@ -177,7 +177,7 @@ test('useAppRoute strips meeting query params on exit, preserves hash/other para
       current.navigate('wiki');
     });
     assert.equal(current.page, 'wiki');
-    assert.equal(current.pageTitle, '知识库');
+    assert.equal(current.pageTitle, 'Wiki资料库');
     assert.equal(current.navigationGeneration, 2);
     assert.equal(current.getNavigationGeneration(), 2);
     const readSearch = () => window.location.search;

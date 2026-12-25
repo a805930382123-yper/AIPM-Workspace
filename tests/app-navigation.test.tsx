@@ -280,6 +280,11 @@ async function click(element: HTMLElement) {
     await tick();
   });
 }
+async function openRawView(container: ParentNode) {
+  await click(button(container.querySelector('.sidebar')!, 'Wiki资料库'));
+  await waitFor(() => !!container.querySelector('#wiki-tab-raw'), 'Wiki资料库原始资料入口');
+  await click(container.querySelector<HTMLButtonElement>('#wiki-tab-raw')!);
+}
 async function mountApp() {
   const actionReads = installFetch();
   const container = window.document.getElementById('root') as HTMLElement;
@@ -300,7 +305,7 @@ async function mountApp() {
 test('App侧栏导航：草稿→Raw清除审核覆盖，工作流→首页/Raw退出工作流且Raw选择保留', async () => {
   const fromDraft = await mountApp();
   try {
-    await click(button(fromDraft.container, 'Raw 原始资料'));
+    await openRawView(fromDraft.container);
     await waitFor(
       () =>
         !![...fromDraft.container.querySelectorAll('button')].find((item) => item.textContent?.includes('继续审核')),
@@ -311,9 +316,14 @@ test('App侧栏导航：草稿→Raw清除审核覆盖，工作流→首页/Raw�
       () => fromDraft.container.querySelector('h1')?.textContent?.includes('审核「导航测试草稿」') === true,
       '打开实际草稿组件',
     );
-    await click(button(fromDraft.container, 'Raw 原始资料'));
-    await waitFor(() => fromDraft.container.querySelector('h1')?.textContent === 'Raw 原始资料', '侧栏返回Raw');
-    assert.equal(fromDraft.container.querySelector('h1')?.textContent, 'Raw 原始资料', '导航必须退出草稿审核覆盖');
+    await openRawView(fromDraft.container);
+    await waitFor(
+      () =>
+        fromDraft.container.querySelector('h1')?.textContent === 'Wiki资料库' &&
+        fromDraft.container.querySelector('#wiki-tab-raw')?.getAttribute('aria-selected') === 'true',
+      '侧栏返回Raw',
+    );
+    assert.equal(fromDraft.container.querySelector('h1')?.textContent, 'Wiki资料库', '导航必须退出草稿审核覆盖');
     assert.match(fromDraft.container.textContent ?? '', /导航测试 Raw/, 'Raw页应恢复并保留原选择');
     assert.match(
       fromDraft.container.querySelector('.raw-list-panel button.raw-list-item.selected')?.textContent ?? '',
@@ -327,6 +337,7 @@ test('App侧栏导航：草稿→Raw清除审核覆盖，工作流→首页/Raw�
 
   const workflowToHome = await mountApp();
   try {
+    await click(button(workflowToHome.container.querySelector('.sidebar')!, '今日工作'));
     await waitFor(() => !!workflowToHome.container.querySelector('.home-action-row button'), '首页待审核工作流');
     const action = workflowToHome.container.querySelector('.home-action-row')!;
     assert.match(action.textContent ?? '', /导航测试更新工作流/);
@@ -338,19 +349,19 @@ test('App侧栏导航：草稿→Raw清除审核覆盖，工作流→首页/Raw�
     assert.deepEqual(workflowToHome.actionReads, [
       `/api/home/actions/workflow/${workflowId}?versionToken=${workflowAction.versionToken}`,
     ]);
-    await click(button(workflowToHome.container.querySelector('.sidebar')!, '首页'));
+    await click(button(workflowToHome.container.querySelector('.sidebar')!, '今日工作'));
     await waitFor(
-      () => workflowToHome.container.querySelector('.home-page h1')?.textContent === '工作台',
+      () => workflowToHome.container.querySelector('.home-page h1')?.textContent === '今日工作',
       '侧栏返回首页',
     );
-    assert.equal(workflowToHome.container.querySelector('h1')?.textContent, '工作台', '导航必须退出工作流审核覆盖');
+    assert.equal(workflowToHome.container.querySelector('h1')?.textContent, '今日工作', '导航必须退出工作流审核覆盖');
   } finally {
     await workflowToHome.unmount();
   }
 
   const workflowToRaw = await mountApp();
   try {
-    await click(button(workflowToRaw.container, 'Raw 原始资料'));
+    await openRawView(workflowToRaw.container);
     await waitFor(
       () => !!workflowToRaw.container.querySelector('.pending-knowledge-workflows button'),
       'Raw待审核工作流',
@@ -360,9 +371,11 @@ test('App侧栏导航：草稿→Raw清除审核覆盖，工作流→首页/Raw�
       () => workflowToRaw.container.querySelector('h1')?.textContent === '审阅更新建议',
       'Raw中打开实际工作流组件',
     );
-    await click(button(workflowToRaw.container, 'Raw 原始资料'));
+    await openRawView(workflowToRaw.container);
     await waitFor(
-      () => workflowToRaw.container.querySelector('h1')?.textContent === 'Raw 原始资料',
+      () =>
+        workflowToRaw.container.querySelector('h1')?.textContent === 'Wiki资料库' &&
+        workflowToRaw.container.querySelector('#wiki-tab-raw')?.getAttribute('aria-selected') === 'true',
       '工作流侧栏返回Raw',
     );
     assert.match(workflowToRaw.container.textContent ?? '', /导航测试 Raw/, 'Raw列表与原始选择应恢复');

@@ -2,7 +2,7 @@ import { WorkspaceMotionProvider, ToastProvider, FloatingToastViewport, BlurSwap
 import { InspectorDrawer, openWorkspaceSearch } from './components/InspectorDrawer';
 import './inspector.css';
 import type { RawCitationTarget } from './components/WikiQuestionPanel';
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { HomeAction } from '../services/home/actions';
 import type {
   CandidateFilter,
@@ -19,7 +19,8 @@ import { parseLocation, type AppPage } from './router/routes';
 import { useAppRoute, type AppRouteTarget } from './router/useAppRoute';
 import { defaultHomeFilters, HomePage } from './pages/HomePage';
 import type { WorkspaceTab } from './pages/product-blueprint/BlueprintWorkspace';
-import type { WikiCheckEntry } from './pages/WikiPage';
+import type { WikiCheckEntry, WikiRouteEntry } from './pages/wiki/wikiShared';
+import { startVisibilityPolling } from './hooks/visibilityPolling';
 import type { AutomationTab } from './components/automation/automationMeta';
 import { Icon } from './components/Icon';
 import { Brand } from './components/Brand';
@@ -28,8 +29,6 @@ import { QuickCaptureDialog } from './components/QuickCaptureDialog';
 
 const loadNewsPage = () => import('./pages/NewsPage').then((module) => ({ default: module.NewsPage }));
 const NewsPage = lazy(loadNewsPage);
-const loadRawPage = () => import('./pages/RawPage').then((module) => ({ default: module.RawPage }));
-const RawPage = lazy(loadRawPage);
 const loadWikiPage = () => import('./pages/WikiPage').then((module) => ({ default: module.WikiPage }));
 const WikiPage = lazy(loadWikiPage);
 const loadSettingsPage = () => import('./pages/SettingsPage').then((module) => ({ default: module.SettingsPage }));
@@ -81,9 +80,15 @@ export function App() {
   );
 }
 function Workspace() {
-  const { page, pageTitle, navigationGeneration, getNavigationGeneration, navigate: navigateRoute } = useAppRoute();
-  const [rawCitation, setRawCitation] = useState<RawCitationTarget | null>(null);
-  const [rawOriginal, setRawOriginal] = useState(false);
+  const {
+    page: routePage,
+    pageTitle,
+    navigationGeneration,
+    getNavigationGeneration,
+    navigate: navigateRoute,
+  } = useAppRoute();
+  const page = routePage === 'raw' ? 'wiki' : routePage;
+  const [rawAnchorCleared, setRawAnchorCleared] = useState(false);
   const formDirty = useRef(false);
   const studioDirty = useRef(false);
   const blueprintBusy = useRef(false);
@@ -127,13 +132,19 @@ function Workspace() {
     revision: number;
     wikiRevision: number;
   } | null>(null);
-  const [pendingWikiId, setPendingWikiId] = useState<string | null>(null);
-  const [wikiCheckEntry, setWikiCheckEntry] = useState<WikiCheckEntry | null>(null);
   const [openImport, setOpenImport] = useState(false);
   const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
   const [meetingCreate, setMeetingCreate] = useState(false);
   const [reviewDraftId, setReviewDraftId] = useState<string | null>(null);
   const [workflowId, setWorkflowId] = useState<string | null>(null);
+  const wikiEntry = useMemo(() => {
+    const entry = window.history.state?.wikiEntry as WikiRouteEntry | undefined;
+    return routePage === 'raw'
+      ? { ...entry, view: 'raw' as const, rawId: entry?.rawId ?? (window.history.state?.rawId as string | undefined) }
+      : routePage === 'wiki'
+        ? entry
+        : undefined;
+  }, [routePage, navigationGeneration, reviewDraftId, workflowId]);
   const [job, setJob] = useState<ExtractionJob | null>(null);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [jobPollGeneration, setJobPollGeneration] = useState(0);
@@ -148,10 +159,11 @@ function Workspace() {
   const [automationRunEntry, setAutomationRunEntry] = useState<string>();
   const [automationTabEntry, setAutomationTabEntry] = useState<AutomationTab>();
   const [initialLoading, setInitialLoading] = useState(true);
+  const [summaryRevision, setSummaryRevision] = useState(0);
   const [rawSelectionGeneration, setRawSelectionGeneration] = useState(0);
   const rawSelectionGenerationRef = useRef(0);
   const rawSelectionRef = useRef<string | null>(null);
-  const explicitRawTarget = useRef<string | null>(null);
+  const explicitRawTarget = useRef<string | null>(wikiEntry?.rawId ?? null);
   const extractIntent = useRef<{
     jobId: string;
     rawId: string;
@@ -183,6 +195,14 @@ function Workspace() {
     [bumpRawSelectionGeneration, commitRawSelection],
   );
 
+  useLayoutEffect(() => {
+    setRawAnchorCleared(false);
+    if (wikiEntry?.rawId) {
+      explicitRawTarget.current = wikiEntry.rawId;
+      commitRawSelection(wikiEntry.rawId);
+    }
+  }, [wikiEntry, navigationGeneration, commitRawSelection]);
+
   const refresh = useCallback(
     async (preferredRawId?: string, preserveMissingTarget = false, reportFailure = false) => {
       const selectionGeneration = rawSelectionGenerationRef.current;
@@ -202,6 +222,7 @@ function Workspace() {
           setRaws(raw.items);
           setStats(totals);
           setProcessing(states);
+          setSummaryRevision((value) => value + 1);
           if (selectionGeneration === rawSelectionGenerationRef.current) {
             if (targetRawId && raw.items.some((item) => item.id === targetRawId)) commitRawSelection(targetRawId);
             else if (preserveMissing) commitRawSelection(targetRawId ?? null);
@@ -252,14 +273,15 @@ function Workspace() {
     null;
   useEffect(() => {
     if (!observedJobId) return;
-    let active = true;
-    const timer = setInterval(async () => {
+    let settled = false;
+    return startVisibilityPolling(async (signal) => {
+      if (settled) return;
       try {
         const next = await extractionJob(observedJobId);
-        if (!active) return;
+        if (signal.aborted) return;
         setJob(next);
         if (next.execution ? next.execution === 'settled' : next.status !== 'running') {
-          clearInterval(timer);
+          settled = true;
           setActiveJobId(null);
           setHomeActionsRevision((value) => value + 1);
           await refresh();
@@ -272,8 +294,10 @@ function Workspace() {
             intent.pageGeneration === getNavigationGeneration() &&
             (intent.selectionGeneration === undefined ||
               intent.selectionGeneration === rawSelectionGenerationRef.current) &&
-            ['raw', 'wiki'].includes(page) &&
-            (page !== 'raw' || rawSelectionRef.current === next.rawId)
+            page === 'wiki' &&
+            (intent.selectionGeneration === undefined ||
+              ((window.history.state?.wikiEntry?.view === 'raw' || window.history.state?.appPage === 'raw') &&
+                rawSelectionRef.current === next.rawId))
           ) {
             setReviewDraftId(next.draftId);
             extractIntent.current = null;
@@ -283,10 +307,6 @@ function Workspace() {
         /* a transient read error must not stop the UI */
       }
     }, 1500);
-    return () => {
-      active = false;
-      clearInterval(timer);
-    };
   }, [observedJobId, page, jobPollGeneration, refresh, getNavigationGeneration]);
 
   useEffect(() => {
@@ -316,6 +336,10 @@ function Workspace() {
       setDirty(false);
       setReviewDraftId(null);
       setWorkflowId(null);
+      setPendingAudit(null);
+      setOpenImport(false);
+      explicitRawTarget.current = null;
+      bumpRawSelectionGeneration();
       remember();
     };
     window.addEventListener('popstate', guard, true);
@@ -325,30 +349,39 @@ function Workspace() {
       history.pushState = push;
       history.replaceState = replace;
     };
-  }, [confirmLeave, setDirty, warnUnload]);
+  }, [bumpRawSelectionGeneration, confirmLeave, setDirty, warnUnload]);
   const routeAction = useRef<CustomEvent | null>(null);
   const nav = (
     destination: AppPage,
     preferredRawId?: string,
     target?: AppRouteTarget,
     guardStudio = false,
+    requestedWikiEntry?: WikiRouteEntry,
   ): boolean => {
     const overlay = Boolean(reviewDraftId || workflowId);
     if (!target && page === destination && !overlay && (page === 'blueprint' || page === 'prompt')) return true;
     if (!confirmLeave(!guardStudio && page === 'blueprint' && destination === 'blueprint')) return false;
     setDirty(false);
     routeAction.current = null;
-    navigateRoute(destination, target);
+    const entry: WikiRouteEntry | undefined =
+      destination === 'raw'
+        ? { view: 'raw', rawId: preferredRawId, ...requestedWikiEntry }
+        : destination === 'wiki'
+          ? (requestedWikiEntry ?? { view: 'hub' })
+          : undefined;
+    if (entry) {
+      navigateRoute('wiki', {});
+      window.history.replaceState({ ...window.history.state, wikiEntry: entry }, '');
+    } else {
+      navigateRoute(destination, target);
+    }
     setPipelineEntry(undefined);
-    setRawCitation(null);
-    setRawOriginal(false);
     setWorkItemTarget(null);
     setFocusReminders(false);
     setWeeklyReviewWeekKey(undefined);
     setAutomationRunEntry(undefined);
     setAutomationTabEntry(undefined);
     setPendingAudit(null);
-    setWikiCheckEntry(null);
     setOpenImport(false);
     setMeetingCreate(false);
     setReviewDraftId(null);
@@ -360,18 +393,24 @@ function Workspace() {
       void refresh(preferredRawId, preferredRawId !== undefined);
     return true;
   };
-  const openWikiCheck = (entry: WikiCheckEntry) => {
-    if (!nav('wiki')) return;
-    setPendingWikiId(null);
-    setWikiCheckEntry(entry);
-  };
+  const openWikiCheck = (entry: WikiCheckEntry) =>
+    nav('wiki', undefined, undefined, false, { view: 'manage', check: entry });
   const openWikiLint = () => openWikiCheck({ view: 'lint' });
   const openWikiInspection = (inspectionId?: string) => openWikiCheck({ view: 'active-check', inspectionId });
-  const openRaw = (id: string) => nav('raw', id);
-  const openWiki = (id?: string) => {
-    if (!nav('wiki')) return false;
-    setPendingWikiId(id ?? null);
-    return true;
+  const openRaw = (id: string, rawCitation?: RawCitationTarget) =>
+    nav('raw', id, undefined, false, {
+      view: 'raw',
+      rawCitation,
+      rawOriginal: !!rawCitation,
+      returnToWiki: page === 'wiki' && !reviewDraftId && !workflowId,
+    });
+  const openRawOriginal = (id: string) => nav('raw', id, undefined, false, { view: 'raw', rawOriginal: true });
+  const openWiki = (id?: string) =>
+    nav('wiki', undefined, undefined, false, id ? { view: 'overview', wikiId: id } : undefined);
+  const openWikiTool = (view: 'ask' | 'manage') =>
+    nav('wiki', undefined, undefined, false, { view, manageView: view === 'manage' ? 'raw-to-wiki' : undefined });
+  const openRawImport = () => {
+    if (nav('raw')) setOpenImport(true);
   };
   const openWorkItem = (id: string, focusMaterials = false) => {
     if (!nav('work')) return false;
@@ -434,10 +473,8 @@ function Workspace() {
   const openPrompt = (id?: string) => nav('prompt', undefined, id ? { promptId: id } : undefined);
   const openReviewReference = (target: WeeklyReviewTarget) => {
     const { kind, id } = target;
-    if (kind === 'wiki') {
-      if (!nav('wiki')) return;
-      setPendingWikiId(id);
-    } else if (kind === 'work') openWorkItem(id);
+    if (kind === 'wiki') openWiki(id);
+    else if (kind === 'work') openWorkItem(id);
     else if (kind === 'weekly-plan') openWeeklyPlan(target.weekKey);
     else if (kind === 'raw') nav('raw', id);
     else if (kind === 'inspection') openWikiInspection(id);
@@ -482,8 +519,7 @@ function Workspace() {
       if (!nav('home')) return;
       setWorkflowId(target.workflowId);
     } else if (item.kind === 'audit' && target.wikiId && target.auditId && target.revision && target.wikiRevision) {
-      if (!nav('wiki')) return;
-      setPendingWikiId(target.wikiId);
+      if (!openWiki(target.wikiId)) return;
       setPendingAudit({
         wikiId: target.wikiId,
         auditId: target.auditId,
@@ -492,7 +528,22 @@ function Workspace() {
       });
     }
   };
-  const clearPendingWikiId = useCallback(() => setPendingWikiId(null), []);
+  const persistWikiView = useCallback(
+    (next: WikiRouteEntry) => {
+      const previous = window.history.state?.wikiEntry as WikiRouteEntry | undefined;
+      if (previous?.view === next.view && next.view === 'raw') return;
+      bumpRawSelectionGeneration();
+      if (next.view === 'raw') {
+        const id = raws.find((raw) => raw.id === rawSelectionRef.current)?.id ?? raws[0]?.id ?? null;
+        explicitRawTarget.current = null;
+        setRawAnchorCleared(true);
+        commitRawSelection(id);
+        next = { ...next, rawId: id ?? undefined };
+      }
+      window.history.replaceState({ ...window.history.state, appPage: 'wiki', wikiEntry: next }, '');
+    },
+    [bumpRawSelectionGeneration, commitRawSelection, raws],
+  );
   const currentBreadcrumb = workflowId ? '更新与综合审阅' : reviewDraftId ? 'AI 知识整理预览' : pageTitle;
   const canBreadcrumbBack = Boolean(workflowId || reviewDraftId || page === 'news');
   const handleBreadcrumbBack = () => {
@@ -513,7 +564,7 @@ function Workspace() {
       <InspectorDrawer
         onNavigate={({ kind, id }) =>
           ({
-            raw: openRaw,
+            raw: (rawId: string) => openRaw(rawId),
             wiki: openWiki,
             work: openWorkItem,
             blueprint: openBlueprint,
@@ -530,7 +581,7 @@ function Workspace() {
           <button className={`nav-item ${page === 'home' ? 'active' : ''}`} onClick={() => nav('home')}>
             {page === 'home' && <SlidingIndicator layoutId="workspace-sidebar-pill" className="nav-item-pill" />}
             <Icon name="home" />
-            <span className="nav-label">首页</span>
+            <span className="nav-label">今日工作</span>
           </button>
           <button
             onMouseEnter={() => void loadWorkItemsPage().catch(() => {})}
@@ -566,16 +617,7 @@ function Workspace() {
           >
             {page === 'wiki' && <SlidingIndicator layoutId="workspace-sidebar-pill" className="nav-item-pill" />}
             <Icon name="book" />
-            <span className="nav-label">知识库</span>
-          </button>
-          <button
-            onMouseEnter={() => void loadRawPage().catch(() => {})}
-            className={`nav-item ${page === 'raw' ? 'active' : ''}`}
-            onClick={() => nav('raw')}
-          >
-            {page === 'raw' && <SlidingIndicator layoutId="workspace-sidebar-pill" className="nav-item-pill" />}
-            <Icon name="file" />
-            <span className="nav-label">Raw 原始资料</span>
+            <span className="nav-label">Wiki资料库</span>
           </button>
           <button
             onMouseEnter={() => void loadMeetingPage().catch(() => {})}
@@ -683,14 +725,8 @@ function Workspace() {
                 onOpenWorkflow={(id) => {
                   if (confirmLeave()) setWorkflowId(id);
                 }}
-                onOpenWiki={(id) => {
-                  if (!nav('wiki')) return;
-                  setPendingWikiId(id);
-                }}
-                onOpenRaw={(id, target) => {
-                  if (!nav('raw', id)) return;
-                  setRawCitation(target ?? null);
-                }}
+                onOpenWiki={openWiki}
+                onOpenRaw={openRaw}
               />
             ) : (
               <>
@@ -724,15 +760,10 @@ function Workspace() {
                     stats={stats}
                     items={raws}
                     onOpenRaw={(id) => nav('raw', id)}
-                    onOpenWiki={(id) => {
-                      if (!nav('wiki')) return;
-                      setPendingWikiId(id ?? null);
-                    }}
+                    onOpenWiki={openWiki}
                     onOpenPrompt={openPrompt}
-                    onImport={() => {
-                      if (!nav('raw')) return;
-                      setOpenImport(true);
-                    }}
+                    onAskWiki={() => openWikiTool('ask')}
+                    onImport={openRawImport}
                     onCreateWiki={() => {
                       if (!nav('wiki')) return;
                       routeAction.current = new CustomEvent('wiki:new');
@@ -748,10 +779,7 @@ function Workspace() {
                     onLint={openWikiLint}
                     onOpenInspection={openWikiInspection}
                     onOpenWorkflow={setWorkflowId}
-                    onGenerateFromRaw={() => {
-                      if (!nav('wiki')) return;
-                      routeAction.current = new CustomEvent('wiki:generate');
-                    }}
+                    onGenerateFromRaw={() => openWikiTool('manage')}
                   />
                 )}
                 {page === 'automation' && (
@@ -779,10 +807,7 @@ function Workspace() {
                     onRawChanged={refresh}
                     onOpenDraft={setReviewDraftId}
                     onOpenWiki={(id) => openReviewReference({ kind: 'wiki', id })}
-                    onOpenRaw={(id) => {
-                      if (!nav('raw', id)) return;
-                      setRawOriginal(true);
-                    }}
+                    onOpenRaw={openRawOriginal}
                   />
                 )}
                 {page === 'work' && (
@@ -791,10 +816,7 @@ function Workspace() {
                     initialId={workItemTarget?.id ?? null}
                     initialFocusMaterials={workItemTarget?.focusMaterials}
                     raws={raws}
-                    onOpenRaw={(id) => {
-                      if (!nav('raw', id)) return;
-                      setRawOriginal(true);
-                    }}
+                    onOpenRaw={openRawOriginal}
                     onChanged={() => setWorkItemsRevision((value) => value + 1)}
                   />
                 )}
@@ -806,71 +828,63 @@ function Workspace() {
                     onDirtyChange={setDirty}
                     onStudioDirtyChange={setStudioDirty}
                     onBusyChange={setBlueprintBusy}
-                    onOpenRaw={(id) => {
-                      if (!nav('raw', id)) return;
-                      setRawOriginal(true);
-                    }}
-                  />
-                )}
-                {page === 'raw' && (
-                  <RawPage
-                    initialOriginal={rawOriginal}
-                    initialCitation={rawCitation}
-                    items={raws}
-                    selectedId={selectedRawId}
-                    onSelected={(id) => {
-                      setRawCitation(null);
-                      setRawOriginal(false);
-                      selectRaw(id);
-                    }}
-                    onOpenImport={() => setOpenImport(true)}
-                    onCommitted={onRawCaptured}
-                    onBodySaved={(raw) => {
-                      setRaws((previous) => previous.map((item) => (item.id === raw.id ? raw : item)));
-                      void refresh();
-                    }}
-                    openImport={openImport}
-                    onCloseImport={() => setOpenImport(false)}
-                    onDeleted={async (id) => {
-                      setRaws((previous) => previous.filter((item) => item.id !== id));
-                      if (selectedRawId === id) selectRaw(null);
-                      await refresh();
-                    }}
-                    processing={processingById}
-                    job={job}
-                    onJobStarted={handleJobStarted}
-                    navigationGeneration={navigationGeneration}
-                    selectionGeneration={rawSelectionGeneration}
-                    onOpenDraft={setReviewDraftId}
-                    onOpenWorkflow={setWorkflowId}
-                    onOpenWiki={(id) => openReviewReference({ kind: 'wiki', id })}
-                    onOpenAsk={() => {
-                      if (!nav('wiki')) return;
-                      routeAction.current = new CustomEvent('wiki:ask');
-                    }}
-                    onRefresh={refresh}
+                    onOpenRaw={openRawOriginal}
                   />
                 )}
                 {page === 'wiki' && (
                   <WikiPage
+                    entry={wikiEntry}
+                    onViewChange={persistWikiView}
                     onInitialAuditHandled={() => setPendingAudit(null)}
                     initialAudit={pendingAudit}
-                    initialCheck={wikiCheckEntry}
-                    onOpenRaw={(id, target) => {
-                      if (!nav('raw', id)) return;
-                      setRawCitation(target ?? null);
-                    }}
+                    onOpenRaw={openRaw}
                     onChanged={refresh}
-                    initialOpenId={pendingWikiId}
-                    onInitialOpenHandled={clearPendingWikiId}
+                    summary={{ raws, stats, loading: initialLoading, error: loadError, revision: summaryRevision }}
                     processing={processingById}
                     onJobStarted={handleJobStarted}
                     navigationGeneration={navigationGeneration}
                     onOpenDraft={setReviewDraftId}
                     onOpenWorkflow={setWorkflowId}
-                    onImport={() => {
-                      if (!nav('raw')) return;
-                      setOpenImport(true);
+                    onOpenSettings={() => nav('settings')}
+                    rawPageProps={{
+                      initialOriginal: !rawAnchorCleared && wikiEntry?.rawOriginal,
+                      initialCitation: rawAnchorCleared ? null : wikiEntry?.rawCitation,
+                      items: raws,
+                      selectedId: selectedRawId,
+                      onSelected: (id) => {
+                        setRawAnchorCleared(true);
+                        selectRaw(id);
+                        window.history.replaceState(
+                          {
+                            ...window.history.state,
+                            appPage: 'wiki',
+                            wikiEntry: { view: 'raw', rawId: id, returnToWiki: wikiEntry?.returnToWiki },
+                          },
+                          '',
+                        );
+                      },
+                      onOpenImport: () => setOpenImport(true),
+                      onCommitted: onRawCaptured,
+                      onBodySaved: (raw) => {
+                        setRaws((previous) => previous.map((item) => (item.id === raw.id ? raw : item)));
+                        void refresh();
+                      },
+                      openImport,
+                      onCloseImport: () => setOpenImport(false),
+                      onDeleted: async (id) => {
+                        setRaws((previous) => previous.filter((item) => item.id !== id));
+                        if (rawSelectionRef.current === id) selectRaw(null);
+                        await refresh();
+                      },
+                      processing: processingById,
+                      job,
+                      onJobStarted: handleJobStarted,
+                      navigationGeneration,
+                      selectionGeneration: rawSelectionGeneration,
+                      onOpenDraft: setReviewDraftId,
+                      onOpenWorkflow: setWorkflowId,
+                      onOpenWiki: openWiki,
+                      onRefresh: refresh,
                     }}
                   />
                 )}

@@ -333,7 +333,11 @@ test('Ctrl+Enter 原样保存速记，保存期间锁定弹窗，刷新后可继
     await type(note, body);
     await key(note, 'Enter', { ctrlKey: true });
     assert.deepEqual(requests, [
-      ['/api/raw', 'POST', { title: '合成 速记', sourceType: 'note', sourceName: '个人速记', tags: [], body }],
+      [
+        '/api/raw',
+        'POST',
+        { title: '合成 速记', sourceType: 'note', sourceName: '个人速记', tags: [], body, localOnly: false },
+      ],
     ]);
     const modal = query('[role="dialog"]');
     assert.equal(modal.getAttribute('aria-busy'), 'true');
@@ -352,7 +356,7 @@ test('Ctrl+Enter 原样保存速记，保存期间锁定弹窗，刷新后可继
     assert.deepEqual(requests.at(-1), [
       '/api/raw',
       'POST',
-      { title: '  手填标题  ', sourceType: 'note', sourceName: '个人速记', tags: [], body: '第二条' },
+      { title: '  手填标题  ', sourceType: 'note', sourceName: '个人速记', tags: [], body: '第二条', localOnly: false },
     ]);
     await click(button('打开这条 Raw'));
     assert.deepEqual(opened, ['captured']);
@@ -410,6 +414,7 @@ test('网页链接提示预填 URL，首次默认不翻译，失败保留所有�
           tags: ['渠道', '动销', '反馈', '报告', '定价'],
         },
         translateToChinese: false,
+        localOnly: false,
       },
     ]);
     assert.equal(query('[role="alert"]').textContent, '合成请求失败');
@@ -430,6 +435,7 @@ test('网页链接提示预填 URL，首次默认不翻译，失败保留所有�
           tags: ['渠道', '动销', '反馈', '报告', '定价'],
         },
         translateToChinese: true,
+        localOnly: false,
       },
     ]);
     assert.match(query('[role="dialog"]').textContent!, /已保存到 Raw/);
@@ -516,7 +522,7 @@ test('全局及首页入口、Alt+N 门禁、焦点还原和保存后首页刷�
     await key(importDialog, 'n', { altKey: true });
     assert.equal(container.querySelector('.quick-capture-dialog'), null);
     await click(query<HTMLButtonElement>('button[aria-label="关闭"]', importDialog));
-    await click(button('首页', query('.sidebar')));
+    await click(button('今日工作', query('.sidebar')));
     const homeHeading = query('.home-heading-actions');
     const homeTrigger = button('快速记一条', homeHeading);
     await click(homeTrigger);

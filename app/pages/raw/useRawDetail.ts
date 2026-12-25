@@ -1,7 +1,7 @@
 import type { RawCitationTarget } from '../../components/WikiQuestionPanel';
 import { useEffect, useRef, useState } from 'react';
 import { useLlmDisabled } from '../../hooks/llmAvailability';
-import type { ExtractionJob, Raw, RawTranslation, RawProcessingState, Wiki } from '../../api';
+import type { ExtractionJob, Raw, RawTranslation, RawProcessingState, RawReference, Wiki } from '../../api';
 import {
   api,
   ApiError,
@@ -9,6 +9,7 @@ import {
   jobStageLabels,
   rawStatusLabels,
   rawTranslation,
+  rawReferences,
   extractionJob,
   draftView,
   reconcileExtractionStorage,
@@ -66,7 +67,7 @@ export type RawDetailProps = {
   onOpenDraft: (draftId: string) => void;
   onOpenWiki?: (wikiId: string) => void;
   onBodySaved: (raw: Raw) => void;
-  onOpenAsk?: () => void;
+  onOpenAsk?: (raw: Raw) => void;
   onPipelineStatusChange?: (rawId: string, status: RawPipelineStatus) => void;
 };
 export function useRawDetail({
@@ -89,9 +90,6 @@ export function useRawDetail({
     !!citation &&
     item.bodySha256 === citation.bodySha256 &&
     item.body.slice(citation.start, citation.end) === citation.quote;
-  useEffect(() => {
-    if (citationMatches) citationMark.current?.scrollIntoView({ block: 'center' });
-  }, [citationMatches, citation?.start, citation?.end, item.id]);
   const [translation, setTranslation] = useState<RawTranslation | null>(initialTranslation);
   const [translationError, setTranslationError] = useState('');
   const [translationActionError, setTranslationActionError] = useState('');
@@ -140,6 +138,7 @@ export function useRawDetail({
   const [topicSummary, setTopicSummary] = useState<{
       draft: string[];
       written: string[];
+      generatedWikis: RawReference[];
       draftId?: string;
       history?: string;
       deferred?: boolean;
@@ -201,6 +200,7 @@ export function useRawDetail({
                     )
                 : (proposed?.pages.filter((p) => p.selected).map((p) => p.title) ?? []),
           written: formal.filter((p) => p.type !== 'source').map((p) => p.title),
+          generatedWikis: formal.map(({ id, title, type }) => ({ id, title, type })),
           draftId: proposed?.id,
           history,
           deferred: proposed?.status === 'pending_confirmation' && !!proposed.deferredAt,
@@ -255,10 +255,14 @@ export function useRawDetail({
     };
   }, [storedJobId]);
   const meetingOnly = item.origin !== undefined;
-  const [detailTab, setDetailTab] = useState<'source' | 'note'>('source');
+  const [detailTab, setDetailTab] = useState<'source' | 'note' | 'wiki'>('source');
   useEffect(() => {
     setDetailTab('source');
-  }, [item.id]);
+  }, [item.id, initialOriginal, citation]);
+  useEffect(() => {
+    if (detailTab === 'source' && citationMatches) citationMark.current?.scrollIntoView({ block: 'center' });
+  }, [detailTab, citationMatches, citation]);
+
   const [indexStatus, setIndexStatus] = useState<RawIndexStatus | null>(null);
   const [indexError, setIndexError] = useState('');
   const [indexLoading, setIndexLoading] = useState(false);
@@ -626,6 +630,37 @@ export function useRawDetail({
       ((status === 'processing' || status === 'failed') && (!!storedJobId || !!activeJob || !!state?.lastError)));
   const pdfPrimary = pdf && !legacyPdfTask;
 
+  const [linkedWikis, setLinkedWikis] = useState<RawReference[]>([]);
+  const [linkedWikisStatus, setLinkedWikisStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const maintenanceOutcome = pipelineStatus?.wikiMaintenanceOutcome;
+  const maintenanceStatus = maintenanceOutcome?.status;
+  useEffect(() => {
+    if (detailTab !== 'wiki' || meetingOnly) return;
+    let active = true;
+    setLinkedWikisStatus('loading');
+    void rawReferences(item.id)
+      .then((items) => {
+        if (!active) return;
+        setLinkedWikis(items);
+        setLinkedWikisStatus('ready');
+      })
+      .catch(() => {
+        if (active) setLinkedWikisStatus('error');
+      });
+    return () => {
+      active = false;
+    };
+  }, [detailTab, item.id, meetingOnly, maintenanceStatus]);
+
+  const relatedWikis = [
+    ...new Map(
+      [
+        ...(maintenanceStatus === 'rolled_back' ? [] : (maintenanceOutcome?.targetPages ?? [])),
+        ...(topicSummary?.generatedWikis ?? []),
+        ...linkedWikis,
+      ].map((page) => [page.id, page]),
+    ).values(),
+  ];
   return {
     modelDisabled,
     editing,
@@ -656,6 +691,8 @@ export function useRawDetail({
     meetingOnly,
     detailTab,
     setDetailTab,
+    relatedWikis,
+    linkedWikisStatus,
     indexStatus,
     indexError,
     indexLoading,

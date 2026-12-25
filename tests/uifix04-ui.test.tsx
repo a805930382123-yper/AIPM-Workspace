@@ -220,7 +220,7 @@ test('U4-01 & U4-02: Wiki 待审核前置、选段无反馈展开聚焦绑定/�
   const root = createRoot(container);
   try {
     await act(async () => {
-      root.render(createElement(WikiPage, { onOpenRaw: () => {}, onChanged: () => {} }));
+      root.render(createElement(WikiPage, { entry: { view: 'overview' }, onOpenRaw: () => {}, onChanged: () => {} }));
       await tick();
     });
 
@@ -796,13 +796,13 @@ test('U4-03 & U4-04: 会议本地纪要默认展开、弹窗焦点与 Escape/遮
     );
     assert.ok(window.location.search.includes(`meeting=${mHasId}`), '切入会议档案页时应保留会议查询参数');
 
-    await click(findButton(appContainer.querySelector('.sidebar')!, '知识库'));
+    await click(findButton(appContainer.querySelector('.sidebar')!, 'Wiki资料库'));
     assert.equal(window.location.search, '?keep=yes', '切出会议档案页应精准移除 8 个会议查询参数并保留其他参数');
     assert.equal(window.location.hash, '#sec', '切出会议档案页应保留 URL 哈希');
 
     // 无其他参数时彻底清空 search
     window.history.replaceState({}, '', '/?meeting=m2&mq=only');
-    await click(findButton(appContainer.querySelector('.sidebar')!, '首页'));
+    await click(findButton(appContainer.querySelector('.sidebar')!, '今日工作'));
     assert.equal(window.location.search, '');
   } finally {
     await act(async () => {

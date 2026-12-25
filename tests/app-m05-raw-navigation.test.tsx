@@ -133,6 +133,12 @@ async function settle() {
     await tick();
   });
 }
+async function openRawView() {
+  await click(button('Wiki资料库')!);
+  await settle();
+  await click(window.document.querySelector<HTMLButtonElement>('#wiki-tab-raw')!);
+  await settle();
+}
 const summaries = () =>
   rawList.map(({ id, title, sourceType, sourceName, tags, status, importedAt, body }) => ({
     id,
@@ -256,8 +262,7 @@ test('missing explicit target survives a transport failure and reconnect, then o
     assert.equal(window.document.querySelector('.global-error'), null);
     assert.match(window.document.querySelector('.raw-detail-panel')?.textContent ?? '', /所选 Raw 不存在或已删除/);
     assert.equal(window.document.querySelector('.raw-detail'), null);
-    await click(button('Raw 原始资料')!);
-    await settle();
+    await openRawView();
     assert.match(window.document.querySelector('.raw-detail')?.textContent ?? '', /AC04_BODY_MUST_NOT_BE_SHOWN/);
   } finally {
     await act(async () => root.unmount());
@@ -364,8 +369,7 @@ test('a settled background job refresh follows the current Raw selection, not th
   try {
     await settle();
     assert.ok(poll, 'running job should install its background poll');
-    await click(button('Raw 原始资料')!);
-    await settle();
+    await openRawView();
     await click(button('旧资料')!);
     assert.match(window.document.querySelector('.raw-detail')?.textContent ?? '', /OLDER_RAW_BODY/);
     await act(async () => {
@@ -399,8 +403,7 @@ test('late detail response cannot replace the newly selected Raw', async () => {
   const root = await mountApp();
   try {
     assert.equal(release, undefined);
-    await click(button('Raw 原始资料')!);
-    await settle();
+    await openRawView();
     assert.ok(release);
     await click(button('旧资料')!);
     await settle();

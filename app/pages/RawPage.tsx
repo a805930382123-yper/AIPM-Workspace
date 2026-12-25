@@ -11,6 +11,8 @@ import { ImportDialog } from './raw/ImportDialog';
 import { DeleteDialog } from './raw/DeleteDialog';
 import { noteStatusMeta } from './raw/ImportResultPanels';
 export function RawPage({
+  embedded = false,
+  onBackToWiki,
   initialOriginal,
   initialCitation,
   items,
@@ -91,12 +93,19 @@ export function RawPage({
     if (openedId) recordRecentTarget('raw', openedId);
   }, [openedId]);
   return (
-    <div className="page raw-page">
+    <div className={embedded ? 'raw-page' : 'page raw-page'}>
       <div className="page-heading raw-heading">
-        <div>
-          <h1>Raw 原始资料</h1>
-          <p className="subheading">保存文章、报告与业务记录的原文。保存后不会被 AI 改写。</p>
-        </div>
+        {!embedded && (
+          <div>
+            <h1>Raw 原始资料</h1>
+            <p className="subheading">保存文章、报告与业务记录的原文。保存后不会被 AI 改写。</p>
+          </div>
+        )}
+        {onBackToWiki && (
+          <button className="text-button" onClick={onBackToWiki}>
+            返回 Wiki资料库上一视图
+          </button>
+        )}
         <div className="action-group">
           <button
             className="secondary-button"
@@ -226,7 +235,7 @@ export function RawPage({
                         {state && state.status !== 'unprocessed'
                           ? ` · ${state.status === 'processing' ? '上次保存状态：' : ''}${rawStatusLabels[state.status]}`
                           : ''}
-                        {pipeline?.indexStatus.ftsStatus === 'ready' ? ' · 已可问答' : ''}
+                        {pipeline?.indexStatus?.ftsStatus === 'ready' ? ' · 已可问答' : ''}
                         {pipelineBadge && pipeline?.noteStatus !== 'idle' ? ` · 笔记${pipelineBadge.label}` : ''}
                         {pipeline?.wikiMaintenanceStatus === 'queued' || pipeline?.wikiMaintenanceStatus === 'running'
                           ? ' · Wiki维护中'
