@@ -1,5 +1,5 @@
 import { KnowledgeInspectionService } from '../services/llm/knowledge-inspections.ts';
-import { KnowledgeAnswerService, type KnowledgeAnswer } from '../services/llm/knowledge-answers.ts';
+import { KnowledgeAnswerService, type ScopedKnowledgeAnswer } from '../services/llm/knowledge-answers.ts';
 import type express from 'express';
 import type { RawStore } from '../services/raw/store.ts';
 import type { DraftStore } from '../services/wiki/drafts.ts';
@@ -16,6 +16,7 @@ import { wikiFreshnessEnabled } from '../services/wiki/freshness.ts';
 import { readWikiFreshness } from '../services/wiki/review-service.ts';
 import { questionHash, type AnswerCitation } from '../services/wiki/question-input.ts';
 import { assertWikiSourcesAllowed } from '../services/wiki/source-lineage.ts';
+import type { WebSearchOptions } from '../services/llm/web-search.ts';
 
 export function registerKnowledgeRoutes(
   app: express.Express,
@@ -27,6 +28,7 @@ export function registerKnowledgeRoutes(
     provider: () => LlmProvider | undefined;
     inspections?: KnowledgeInspectionService;
     assertSafeEmbeddingQuery?: (query: string) => Promise<void>;
+    webSearch?: WebSearchOptions;
   },
 ) {
   const workflows = new KnowledgeWorkflowStore(deps.root, deps.wiki, deps.raws);
@@ -37,6 +39,7 @@ export function registerKnowledgeRoutes(
     drafts: deps.drafts,
     provider: deps.provider,
     authorizeQuery: deps.assertSafeEmbeddingQuery,
+    webSearch: deps.webSearch,
   });
   const inspections =
     deps.inspections ??
@@ -70,7 +73,7 @@ export function registerKnowledgeRoutes(
       return status && page ? { ...citation, freshness: status, reviewRevision: page.revision } : citation;
     });
   };
-  const displayAnswer = async (answer: KnowledgeAnswer) => {
+  const displayAnswer = async (answer: ScopedKnowledgeAnswer) => {
     await answers.read(answer.id);
     if (!wikiFreshnessEnabled()) return answer;
     const eligible = await answers.reviewableWikiCitations(answer);
@@ -79,6 +82,54 @@ export function registerKnowledgeRoutes(
     await answers.read(answer.id);
     return { ...answer, citations: answer.citations.map((citation) => byId.get(citation.id) ?? citation) };
   };
+  const conversationRoutes = '/api/knowledge/conversations';
+  const conversationRoute = conversationRoutes + '/:id';
+  const route =
+    (handler: (req: express.Request, res: express.Response) => Promise<unknown>): express.RequestHandler =>
+    async (req, res, next) => {
+      try {
+        await ready;
+        res.set('Cache-Control', 'no-store');
+        await handler(req, res);
+      } catch (error) {
+        next(error);
+      }
+    };
+  app.get(
+    conversationRoutes,
+    route(async (_req, res) => res.json({ items: await answers.conversations.list() })),
+  );
+  app.post(
+    conversationRoutes,
+    route(async (req, res) => res.status(201).json(await answers.conversations.create(req.body))),
+  );
+  app.get(
+    conversationRoute,
+    route(async (req, res) => res.json(await answers.conversationDetail(String(req.params.id)))),
+  );
+  app.patch(
+    conversationRoute,
+    route(async (req, res) => {
+      const {
+        turns,
+        version: _version,
+        ...summary
+      } = await answers.conversations.patch(String(req.params.id), req.body);
+      res.json({ ...summary, turnCount: turns.length });
+    }),
+  );
+  app.delete(
+    conversationRoute,
+    route(async (req, res) => res.json(await answers.conversations.delete(String(req.params.id)))),
+  );
+  for (const phase of ['preview', 'confirm'] as const) {
+    app.post(
+      '/api/knowledge/answers/:id/save-knowledge/' + phase,
+      route(async (req, res) =>
+        res.json(await answers.saveKnowledge(String(req.params.id), req.body, phase === 'confirm')),
+      ),
+    );
+  }
   app.post('/api/knowledge/inspections', async (req, res, next) => {
     try {
       await ready;

@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto';
 import type { WikiRecord } from './store.ts';
 import { validMediaEvidenceSource, type MediaEvidenceSource } from '../raw/media-context.ts';
-export type AnswerSection = {
+export type AnswerSectionKind = 'fact' | 'inference' | 'advice' | 'insufficient' | 'conflict' | 'model_supplement';
+export type AnswerSection<Kind extends AnswerSectionKind = Exclude<AnswerSectionKind, 'model_supplement'>> = {
   id: string;
-  kind: 'fact' | 'inference' | 'advice' | 'insufficient' | 'conflict';
+  kind: Kind;
   text: string;
   citationIds: string[];
+  externalCitationIds?: string[];
 };
 export type AnswerCitation = {
   id: string;
@@ -42,7 +44,7 @@ export type QuestionDraftInput = {
   wikiSnapshots: WikiRecord[];
   rawSnapshots: Array<{ id: string; bodySha256: string }>;
   citations: AnswerCitation[];
-  sections: AnswerSection[];
+  sections: AnswerSection<AnswerSectionKind>[];
 };
 export type AnswerDerivation = {
   answerId: string;
@@ -108,9 +110,10 @@ export function validQuestionInput(v: unknown): v is QuestionDraftInput {
       (s: unknown) =>
         obj(s) &&
         typeof s.id === 'string' &&
-        ['fact', 'inference', 'advice', 'insufficient', 'conflict'].includes(s.kind) &&
+        ['fact', 'inference', 'advice', 'insufficient', 'conflict', 'model_supplement'].includes(s.kind) &&
         typeof s.text === 'string' &&
-        strings(s.citationIds),
+        strings(s.citationIds) &&
+        (s.externalCitationIds === undefined || strings(s.externalCitationIds)),
     )
   );
 }

@@ -1,5 +1,4 @@
-import { answerText, answerSelection } from '../wiki/question-display.ts';
-export { answerText } from '../wiki/question-display.ts';
+import { answerText as legacyAnswerText, answerSelection } from '../wiki/question-display.ts';
 import path from 'node:path';
 import { mkdir } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
@@ -10,6 +9,7 @@ import {
   questionHash,
   validQuestionInput,
   type AnswerSection,
+  type AnswerSectionKind,
   type AnswerCitation,
   type QuestionDraftInput,
   type QuestionPreview,
@@ -34,12 +34,52 @@ import {
 } from '../search/fts-retriever.ts';
 import { chunkWikiPage } from '../search/chunking.ts';
 import { chunkRaw, type RawChunk } from '../search/raw-chunking.ts';
-import { answerWikiRoots, retrieveAnswerEvidence } from '../search/knowledge-retrieval.ts';
+import {
+  answerWikiRoots,
+  retrieveAnswerEvidence,
+  inspectAnswerScope,
+  hasAnswerScope,
+  validAnswerScope,
+  canonicalAnswerScope,
+  defaultAnswerScope,
+  hasNamedAnswerEntity,
+  type KnowledgeScopeFilter,
+} from '../search/knowledge-retrieval.ts';
+import {
+  KnowledgeConversationStore,
+  validKnowledgeAnswerMode,
+  type KnowledgeAnswerMode,
+  type KnowledgeConversation,
+  type KnowledgeConversationDetail,
+  type KnowledgeHistorySummary,
+} from './knowledge-conversations.ts';
+import { isRawId, isRecord } from '../raw/notes.ts';
+import {
+  searchPublicWeb,
+  type ExternalCitation,
+  type ExternalSearchTrace,
+  type WebSearchOptions,
+} from './web-search.ts';
+import {
+  applyKnowledgeSave,
+  planKnowledgeSave,
+  validateKnowledgeSave,
+  type KnowledgeSaveRecord,
+} from '../wiki/save-answer.ts';
 import type { UnifiedRetrievalHit } from '../search/raw-index.ts';
 import { assertNoKnownSecret, LlmError, sanitizeProviderText, type LlmProvider } from './provider.ts';
 import { validateSchema, type JsonSchemaNode } from './schema-validator.ts';
 import { kb02StructuredOutput, decodeKb02StructuredOutput } from './openai-structured.ts';
 import { validMaintenance, type KnowledgeMaintenance } from '../wiki/maintenance.ts';
+
+export const answerText = (sections: AnswerSection<AnswerSectionKind>[]) =>
+  sections
+    .map((section) =>
+      section.kind === 'model_supplement'
+        ? '【模型补充】' + section.text
+        : legacyAnswerText([{ ...section, kind: section.kind }]),
+    )
+    .join('\n\n');
 
 export type AnswerReadRaw = {
   rawId: string;
@@ -78,7 +118,7 @@ type SaveAttempt = {
   wikiIds?: string[];
   error?: string;
 };
-export type KnowledgeAnswer = {
+export type KnowledgeAnswer<Kind extends AnswerSectionKind = Exclude<AnswerSectionKind, 'model_supplement'>> = {
   stage?: 'retrieving' | 'answering' | 'reading_raw' | 'saving_draft' | 'completed' | 'failed' | 'insufficient';
   version: 1;
   id: string;
@@ -95,7 +135,7 @@ export type KnowledgeAnswer = {
   retrievalHits?: UnifiedRetrievalHit[];
   readRaw: AnswerReadRaw[];
   rawSnapshots: Array<{ id: string; bodySha256: string }>;
-  sections: AnswerSection[];
+  sections: AnswerSection<Kind>[];
   citations: AnswerCitation[];
   usedWikiIds: string[];
   usedRawIds: string[];
@@ -106,14 +146,37 @@ export type KnowledgeAnswer = {
   error?: { code: string; message: string };
   saves: SaveAttempt[];
   draftId?: string;
+  conversationId?: string;
+  turnId?: string;
+  mode?: KnowledgeAnswerMode;
+  scope?: KnowledgeScopeFilter;
+  kbZeroHit?: boolean;
+  externalCitations?: ExternalCitation[];
+  externalSearchTrace?: ExternalSearchTrace;
+  historyContextSummary?: KnowledgeHistorySummary;
+  knowledgeSaves?: KnowledgeSaveRecord[];
 };
+export type ScopedKnowledgeAnswer = KnowledgeAnswer<AnswerSectionKind>;
+export type KnowledgeAskInput = {
+  requestId: string;
+  question: string;
+  retry?: boolean;
+  conversationId?: string;
+  mode?: KnowledgeAnswerMode;
+  scope?: KnowledgeScopeFilter;
+};
+type ScopeAccess = Awaited<ReturnType<typeof inspectAnswerScope>>;
+type AnswerStream = { section: (text: string) => void; signal: AbortSignal };
+type LegacyAskInput = KnowledgeAskInput & { mode?: never; scope?: never; conversationId?: never };
+const legacySections = (sections: ScopedKnowledgeAnswer['sections']) =>
+  sections.filter((section): section is AnswerSection => section.kind !== 'model_supplement');
 export type KnowledgeAnswerSummary = Pick<
-  KnowledgeAnswer,
+  ScopedKnowledgeAnswer,
   'id' | 'question' | 'status' | 'stage' | 'createdAt' | 'updatedAt'
 >;
 const object = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v),
   uuid = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9-]{36}$/i.test(v);
-function validAnswer(v: unknown): v is KnowledgeAnswer {
+function validAnswer(v: unknown): v is ScopedKnowledgeAnswer {
   return (
     object(v) &&
     v.version === 1 &&
@@ -121,6 +184,9 @@ function validAnswer(v: unknown): v is KnowledgeAnswer {
     Number.isSafeInteger(v.revision) &&
     v.revision > 0 &&
     typeof v.question === 'string' &&
+    (v.mode === undefined || validKnowledgeAnswerMode(v.mode)) &&
+    (v.scope === undefined || validAnswerScope(v.scope)) &&
+    (v.conversationId === undefined || (isRawId(v.conversationId) && isRawId(v.turnId))) &&
     ['running', 'completed', 'partial', 'insufficient', 'failed'].includes(v.status) &&
     Array.isArray(v.readWiki) &&
     v.readWiki.length <= 8 &&
@@ -202,6 +268,24 @@ const answerSchema: JsonSchemaNode = {
     },
   },
 };
+const sectionItems = answerSchema.properties!.sections.items!;
+const researchAnswerSchema: JsonSchemaNode = {
+  ...answerSchema,
+  properties: {
+    ...answerSchema.properties,
+    sections: {
+      ...answerSchema.properties!.sections,
+      items: {
+        ...sectionItems,
+        properties: {
+          ...sectionItems.properties,
+          kind: { type: 'string', enum: [...sectionItems.properties!.kind.enum!, 'model_supplement'] },
+          externalCitationIds: ids,
+        },
+      },
+    },
+  },
+};
 const saveSchema: JsonSchemaNode = {
   type: 'object',
   additionalProperties: false,
@@ -249,7 +333,7 @@ const saveSchema: JsonSchemaNode = {
     questions: { type: 'array', maxItems: 32, items: text },
   },
 };
-const answerDigest = (r: KnowledgeAnswer) =>
+const answerDigest = (r: ScopedKnowledgeAnswer) =>
   questionHash({
     question: r.question,
     sections: r.sections,
@@ -275,7 +359,7 @@ export async function verifyQuestionInput(
   appliedTargets: WikiRecord[] = [],
   allowReviewMetadataChanges = false,
 ): Promise<void> {
-  const answer = await readJsonRecord<KnowledgeAnswer>(
+  const answer = await readJsonRecord<ScopedKnowledgeAnswer>(
     wiki.root,
     path.join(wiki.root, 'state', 'knowledge-answers', input.resultId + '.json'),
     validAnswer,
@@ -291,7 +375,7 @@ export async function verifyQuestionInput(
 }
 
 async function verifyQuestionEvidence(
-  input: QuestionDraftInput,
+  input: Pick<QuestionDraftInput, 'wikiSnapshots' | 'rawSnapshots' | 'citations'>,
   wiki: WikiStore,
   raws: RawStore,
   appliedTargets: WikiRecord[] = [],
@@ -371,6 +455,7 @@ async function runAnswerOperation<T>(file: string, operation: () => Promise<T>):
   }
 }
 export class KnowledgeAnswerService {
+  readonly conversations: KnowledgeConversationStore;
   constructor(
     private deps: {
       root: string;
@@ -379,8 +464,11 @@ export class KnowledgeAnswerService {
       drafts: DraftStore;
       provider: () => LlmProvider | undefined;
       authorizeQuery?: (query: string) => Promise<void>;
+      webSearch?: WebSearchOptions;
     },
-  ) {}
+  ) {
+    this.conversations = new KnowledgeConversationStore(deps.root);
+  }
   private dir() {
     return path.join(this.deps.root, 'state', 'knowledge-answers');
   }
@@ -388,8 +476,9 @@ export class KnowledgeAnswerService {
     return path.join(this.dir(), id + '.json');
   }
   async initialize() {
-    await mkdir(this.dir(), { recursive: true });
-    for (const { value } of (await scanJsonRecords<KnowledgeAnswer>(this.dir(), validAnswer, this.deps.root)).records) {
+    await Promise.all([mkdir(this.dir(), { recursive: true }), this.conversations.initialize()]);
+    for (const { value } of (await scanJsonRecords<ScopedKnowledgeAnswer>(this.dir(), validAnswer, this.deps.root))
+      .records) {
       const save = value.saves.at(-1);
       const saveInterrupted = value.stage === 'saving_draft' || save?.status === 'planning';
       if (save && saveInterrupted) {
@@ -408,12 +497,12 @@ export class KnowledgeAnswerService {
       }
     }
   }
-  async get(id: string): Promise<KnowledgeAnswer | undefined> {
+  async get(id: string): Promise<ScopedKnowledgeAnswer | undefined> {
     if (!uuid(id)) return;
     return readJsonRecord(this.deps.root, this.file(id), validAnswer);
   }
-  async current(): Promise<KnowledgeAnswer | undefined> {
-    const records = (await scanJsonRecords<KnowledgeAnswer>(this.dir(), validAnswer, this.deps.root)).records
+  async current(): Promise<ScopedKnowledgeAnswer | undefined> {
+    const records = (await scanJsonRecords<ScopedKnowledgeAnswer>(this.dir(), validAnswer, this.deps.root)).records
       .map((r) => r.value)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     return records[0] ? this.read(records[0].id) : undefined;
@@ -449,15 +538,18 @@ export class KnowledgeAnswerService {
     }
     return { items, latestSuccessfulId };
   }
-  async read(id: string): Promise<KnowledgeAnswer | undefined> {
+  async read(id: string): Promise<ScopedKnowledgeAnswer | undefined> {
     const r = await this.get(id);
     if (!r) return;
-    for (const p of r.readWiki) {
-      const current = await this.deps.wiki.get(p.id);
+    for (const wikiId of new Set([
+      ...r.readWiki.map(({ id }) => id),
+      ...r.citations.filter(({ kind }) => kind === 'wiki').map(({ recordId }) => recordId),
+    ])) {
+      const current = await this.deps.wiki.get(wikiId);
       if (!current) throw new KnowledgeAnswerError('KNOWLEDGE_SOURCE_MISSING', '依据页不存在，旧缓存不可重新读取。');
       await assertWikiSourcesAllowed(this.deps.wiki, this.deps.raws, current);
-      await assertWikiSourcesAllowed(this.deps.wiki, this.deps.raws, p);
     }
+    for (const page of r.readWiki) await assertWikiSourcesAllowed(this.deps.wiki, this.deps.raws, page);
     const ids = new Set([
       ...r.rawSnapshots.map(({ id }) => id),
       ...r.readRaw.map(({ rawId }) => rawId),
@@ -467,9 +559,183 @@ export class KnowledgeAnswerService {
       ]),
     ]);
     for (const rawId of ids) assertRawNotMeeting(await this.deps.raws.get(rawId));
+    if (r.scope && hasAnswerScope(r.scope)) {
+      this.assertScope(r, await inspectAnswerScope(this.deps.wiki, this.deps.raws, r.scope));
+    }
     return r;
   }
-  private async put(r: KnowledgeAnswer) {
+  private assertScope(answer: ScopedKnowledgeAnswer, access: ScopeAccess) {
+    const rawRoots = [
+      ...answer.rawSnapshots.map(({ id }) => id),
+      ...answer.readRaw.map(({ rawId }) => rawId),
+      ...answer.citations.flatMap(({ rawIds }) => rawIds),
+    ];
+    const wikiIds = [
+      ...answer.readWiki.map(({ id }) => id),
+      ...answer.citations.filter(({ kind }) => kind === 'wiki').map(({ recordId }) => recordId),
+    ];
+    if (
+      rawRoots.some((id) => !access.allowsRawRoot(id)) ||
+      wikiIds.some((id) => !access.wikiAllowed.has(id)) ||
+      answer.readWiki.some(({ body }) => access.hasExcludedEntity(body)) ||
+      answer.readRaw.some(
+        ({ title, reason, quote, images }) =>
+          access.hasExcludedEntity([title, reason, quote, ...(images ?? []).map((image) => image.quote)].join('\n')) ||
+          access.hasExcludedPassage(reason),
+      ) ||
+      answer.sections.some(({ text }) => access.hasExcludedEntity(text) || access.hasExcludedPassage(text))
+    )
+      throw new KnowledgeAnswerError('ANSWER_OUTSIDE_SCOPE', '回答依据超出所选知识范围，请重新提问。');
+  }
+
+  async conversationDetail(id: string): Promise<KnowledgeConversationDetail> {
+    const conversation = await this.conversations.read(id);
+    const answers: KnowledgeConversationDetail['answers'] = {};
+    const unavailableTurns: Record<string, string> = {};
+    for (const [index, turn] of conversation.turns.entries()) {
+      try {
+        const answer = await this.read(turn.answerId);
+        if (answer?.conversationId !== id || answer?.turnId !== turn.turnId || answer.question !== turn.question)
+          throw new KnowledgeAnswerError('ANSWER_MISSING', '找不到该轮回答。', 404);
+        answers[answer.id] = answer;
+        // Only expose text from the currently verified answer, never a detached cached summary.
+        conversation.turns[index] = this.conversationTurn(answer, turn.scopeSnapshot, turn.mode);
+      } catch (error) {
+        unavailableTurns[turn.turnId] = String((error as { code?: string }).code ?? 'ANSWER_UNAVAILABLE');
+        const { externalSearchTrace: _trace, ...safeTurn } = turn;
+        conversation.turns[index] = {
+          ...safeTurn,
+          question: '',
+          answerPreview: '',
+          citationRefs: [],
+          scopeSnapshot: defaultAnswerScope,
+        };
+      }
+    }
+    return { conversation, answers, unavailableTurns };
+  }
+
+  private conversationTurn(answer: ScopedKnowledgeAnswer, scope: KnowledgeScopeFilter, mode: KnowledgeAnswerMode) {
+    return {
+      turnId: answer.turnId!,
+      requestId: answer.id,
+      mode,
+      scopeSnapshot: scope,
+      permissionVerifiedAt: new Date().toISOString(),
+      question: answer.question,
+      answerId: answer.id,
+      status: answer.status,
+      answerPreview: answer.sections
+        .map((section) => section.text)
+        .join(' ')
+        .slice(0, 280),
+      citationRefs: [
+        ...answer.citations.map(({ id, kind, recordId, title, rawIds }) => ({
+          id,
+          kind,
+          recordId,
+          title,
+          rootRawIds: rawIds,
+        })),
+        ...(answer.externalCitations ?? []).map(({ id, url, title }) => ({
+          id,
+          kind: 'external' as const,
+          url,
+          title,
+        })),
+      ],
+      ...(answer.externalSearchTrace ? { externalSearchTrace: answer.externalSearchTrace } : {}),
+      createdAt: answer.createdAt,
+      updatedAt: answer.updatedAt,
+    };
+  }
+
+  private async history(
+    conversation: KnowledgeConversation | undefined,
+    scope: KnowledgeScopeFilter,
+    mode: KnowledgeAnswerMode,
+    access?: ScopeAccess,
+  ) {
+    const turns = conversation?.turns ?? [];
+    const summary: KnowledgeHistorySummary = {
+      totalPriorTurns: turns.length,
+      includedTurnIds: [],
+      filteredTurnIds: [],
+      filterReasons: {},
+    };
+    const context: Array<{
+      turnId: string;
+      question: string;
+      sections: Array<Pick<AnswerSection<AnswerSectionKind>, 'kind' | 'text'>>;
+    }> = [];
+    for (const [index, turn] of turns.entries()) {
+      let reason: string | undefined;
+      try {
+        if (index < turns.length - 6) reason = 'history_budget';
+        else {
+          const prior = await this.read(turn.answerId);
+          if (
+            !prior ||
+            prior.conversationId !== conversation?.conversationId ||
+            prior.turnId !== turn.turnId ||
+            !['completed', 'partial', 'insufficient'].includes(prior.status)
+          )
+            reason = 'answer_unavailable';
+          else {
+            if (access) this.assertScope(prior, access);
+            // Verify the original evidence snapshots before reusing either the question or the prose.
+            await this.verifyAnswerContext(prior, false);
+            if (
+              access &&
+              [prior.question, ...prior.sections.map(({ text }) => text)].some(
+                (value) => access.hasExcludedEntity(value) || access.hasExcludedPassage(value),
+              )
+            )
+              reason = 'excluded_entity';
+            else if (
+              access &&
+              JSON.stringify(turn.scopeSnapshot) !== JSON.stringify(scope) &&
+              (!prior.citations.length || !access.isGroundedHistoryQuestion(prior.question))
+            )
+              reason = 'unverified_scope';
+            else if (
+              mode === 'strict_kb' &&
+              (!prior.citations.length ||
+                prior.sections.some(
+                  ({ kind, citationIds, externalCitationIds }) =>
+                    kind === 'model_supplement' ||
+                    externalCitationIds?.length ||
+                    (kind !== 'insufficient' && !citationIds.length),
+                ))
+            )
+              reason = 'mode_boundary';
+            else if (
+              mode !== 'enhanced_research' &&
+              prior.sections.some(({ externalCitationIds }) => externalCitationIds?.length)
+            )
+              reason = 'external_history';
+            else {
+              summary.includedTurnIds.push(turn.turnId);
+              context.push({
+                turnId: turn.turnId,
+                question: prior.question.slice(0, 800),
+                sections: prior.sections.slice(0, 5).map(({ kind, text }) => ({ kind, text: text.slice(0, 320) })),
+              });
+            }
+          }
+        }
+      } catch (error) {
+        reason =
+          (error as { code?: string }).code === 'ANSWER_OUTSIDE_SCOPE' ? 'outside_current_scope' : 'source_unavailable';
+      }
+      if (reason) {
+        summary.filteredTurnIds.push(turn.turnId);
+        summary.filterReasons[turn.turnId] = reason;
+      }
+    }
+    return { summary, context };
+  }
+  private async put(r: ScopedKnowledgeAnswer) {
     r.updatedAt = new Date().toISOString();
     await writeJsonAtomic(this.file(r.id), r);
     return r;
@@ -484,7 +750,7 @@ export class KnowledgeAnswerService {
     await assertWikiSourcesAllowed(this.deps.wiki, this.deps.raws, current);
     return current;
   }
-  private async verifyAnswerContext(r: KnowledgeAnswer, indexed: boolean) {
+  private async verifyAnswerContext(r: ScopedKnowledgeAnswer, indexed: boolean) {
     for (const page of r.readWiki) {
       await this.readCurrentWiki(page, indexed);
       const lineage = await answerWikiRoots(this.deps.wiki, this.deps.raws, page);
@@ -620,23 +886,57 @@ export class KnowledgeAnswerService {
     if (validateSchema(v, schema).length) throw new LlmError('LLM_SCHEMA_INVALID', '问答响应未通过结构校验。');
     return v as any;
   }
-  async ask(
-    input: { requestId: string; question: string; retry?: boolean },
-    stream?: { section: (text: string) => void; signal: AbortSignal },
-  ): Promise<KnowledgeAnswer> {
+  async ask(input: LegacyAskInput, stream?: AnswerStream): Promise<KnowledgeAnswer>;
+  async ask(input: KnowledgeAskInput, stream?: AnswerStream): Promise<ScopedKnowledgeAnswer>;
+  async ask(input: KnowledgeAskInput, stream?: AnswerStream): Promise<ScopedKnowledgeAnswer> {
     if (
+      !isRecord(input) ||
       !uuid(input.requestId) ||
       typeof input.question !== 'string' ||
       !input.question.trim() ||
       input.question.length > 8000
     )
       throw new KnowledgeAnswerError('INVALID_QUESTION', '请输入不超过8000字的问题。', 400);
+    if (
+      (input.conversationId !== undefined && (!isRawId(input.conversationId) || !isRawId(input.requestId))) ||
+      (input.mode !== undefined && !validKnowledgeAnswerMode(input.mode)) ||
+      (input.scope !== undefined && !validAnswerScope(input.scope))
+    )
+      throw new KnowledgeAnswerError('INVALID_ANSWER_OPTIONS', '对话标识、问答模式或资料范围无效。', 400);
+    if (!input.conversationId) return this.answerTurn(input, stream);
+    return this.conversations.run(input.conversationId, async (conversation) => {
+      const prior = conversation.turns.find(({ requestId }) => requestId === input.requestId);
+      if (!prior && conversation.turns.length >= 64)
+        throw new KnowledgeAnswerError('CONVERSATION_TURN_LIMIT', '该对话已达 64 轮，请新建对话。', 409);
+      const answer = await this.answerTurn(input, stream, conversation);
+      if (!prior) {
+        const currentMode = answer.mode ?? conversation.currentMode;
+        const currentScope = answer.scope ?? conversation.currentScope;
+        conversation.currentMode = currentMode;
+        conversation.currentScope = currentScope;
+        conversation.turns.push(this.conversationTurn(answer, currentScope, currentMode));
+        await this.conversations.put(conversation);
+      }
+      return answer;
+    });
+  }
+
+  private async answerTurn(input: KnowledgeAskInput, stream?: AnswerStream, conversation?: KnowledgeConversation) {
+    const modern = !!conversation || input.mode !== undefined || input.scope !== undefined;
+    const mode = input.mode ?? conversation?.currentMode ?? 'kb_first';
+    const scope = canonicalAnswerScope(input.scope ?? conversation?.currentScope ?? defaultAnswerScope);
+    const narrowed = hasAnswerScope(scope);
     return runAnswerOperation(this.file(input.requestId), async () => {
       let r = await this.get(input.requestId);
       if (r) {
-        if (r.question !== input.question.trim())
-          throw new KnowledgeAnswerError('ANSWER_KEY_MISMATCH', '同一请求标识不能用于另一问题。');
-        if (!input.retry || r.status !== 'failed') return (await this.read(r.id))!;
+        if (
+          r.question !== input.question.trim() ||
+          r.conversationId !== conversation?.conversationId ||
+          (r.mode ?? 'kb_first') !== mode ||
+          JSON.stringify(r.scope ?? defaultAnswerScope) !== JSON.stringify(scope)
+        )
+          throw new KnowledgeAnswerError('ANSWER_KEY_MISMATCH', '同一请求标识不能用于不同的问题、对话、模式或范围。');
+        if (conversation || !input.retry || r.status !== 'failed') return (await this.read(r.id))!;
       }
       const provider = this.deps.provider();
       if (!provider)
@@ -665,20 +965,132 @@ export class KnowledgeAnswerService {
           independentRawIds: [],
           manualWikiIds: [],
           saves: [],
+          mode,
+          scope,
+          ...(conversation ? { conversationId: conversation.conversationId, turnId: input.requestId } : {}),
         };
         await this.put(r);
       }
       try {
-        const evidence = await retrieveAnswerEvidence(
-          this.deps.wiki,
-          this.deps.raws,
-          r.question,
-          async () => {
-            assertNoKnownSecret(r!.question, provider.secrets);
-            await this.deps.authorizeQuery?.(r!.question);
-          },
-          stream?.signal,
-        );
+        const access = narrowed
+          ? await inspectAnswerScope(this.deps.wiki, this.deps.raws, scope)
+          : mode === 'enhanced_research'
+            ? await inspectAnswerScope(this.deps.wiki, this.deps.raws, scope).catch(() => undefined)
+            : undefined;
+        const scoped = narrowed ? access : undefined;
+        const history = await this.history(conversation, scope, mode, scoped);
+        if (conversation) r.historyContextSummary = history.summary;
+        const noAuthorizedTargets =
+          scoped &&
+          (scope.rawIds !== undefined || scope.wikiIds !== undefined) &&
+          !scoped.rawDirect.size &&
+          !scoped.wikiAllowed.size;
+        if (noAuthorizedTargets || scoped?.hasExcludedEntity(r.question) || scoped?.hasExcludedPassage(r.question)) {
+          r.kbZeroHit = true;
+          r.status = r.stage = 'insufficient';
+          r.sections = [
+            {
+              id: 'section-0',
+              kind: 'insufficient',
+              text: noAuthorizedTargets
+                ? '当前所选资料没有可用于问答的来源，请调整资料范围。'
+                : '问题提到所选范围之外的主体，请调整问题或资料范围。',
+              citationIds: [],
+            },
+          ];
+          if (mode === 'enhanced_research') {
+            r.externalCitations = [];
+            r.externalSearchTrace = {
+              query: '',
+              sanitizedQuery: '',
+              status: 'skipped',
+              retrievedAt: new Date().toISOString(),
+              sources: [],
+              disclosure: '所选资料或主体不符合当前范围，已跳过公开搜索。',
+            };
+          }
+          r.revision++;
+          return this.put(r);
+        }
+        const research =
+          mode === 'enhanced_research' && access
+            ? searchPublicWeb(
+                r.question,
+                access.entities,
+                provider.secrets ?? [],
+                this.deps.webSearch,
+                this.deps.authorizeQuery,
+              )
+            : undefined;
+        const retrieve = (query: string, currentScope?: ScopeAccess) =>
+          retrieveAnswerEvidence(
+            this.deps.wiki,
+            this.deps.raws,
+            query,
+            async () => {
+              assertNoKnownSecret(query, provider.secrets);
+              await this.deps.authorizeQuery?.(query);
+            },
+            stream?.signal,
+            currentScope,
+          );
+        let evidence = await retrieve(r.question, scoped);
+        if (modern && !scoped && !evidence.hits.length && !evidence.wiki.records.length && !evidence.rawUnavailable) {
+          // Verified notes can supply search terms absent from the original prose.
+          // The scoped scorer still returns the matching Raw quote as evidence.
+          evidence = await retrieve(
+            r.question,
+            access ?? (await inspectAnswerScope(this.deps.wiki, this.deps.raws, scope)),
+          );
+        }
+        const anchor = [...history.context]
+          .reverse()
+          .find(({ sections }) => sections.some(({ kind }) => kind === 'fact'));
+        if (
+          anchor &&
+          !evidence.hits.length &&
+          !evidence.wiki.records.length &&
+          /^(?:那|它|这些|上面|上述|接下来|还有|哪些|怎么|如何|有何|有什么|有没有|有哪些)/u.test(r.question)
+        ) {
+          evidence = await retrieve(
+            anchor.question,
+            scoped ?? access ?? (await inspectAnswerScope(this.deps.wiki, this.deps.raws, scope)),
+          );
+        }
+        const web = await research;
+        if (web) {
+          const excludedUrls = new Set(
+            web.citations
+              .filter(
+                ({ title, snippet, url }) =>
+                  scoped?.hasExcludedEntity([title, snippet, url].join('\n')) || scoped?.hasExcludedPassage(snippet),
+              )
+              .map(({ url }) => url),
+          );
+          r.externalCitations = web.citations.filter(({ url }) => !excludedUrls.has(url));
+          r.externalSearchTrace = excludedUrls.size
+            ? {
+                ...web.trace,
+                status: r.externalCitations.length ? 'partial' : 'failed',
+                sources: web.trace.sources.map((source) =>
+                  excludedUrls.has(source.url)
+                    ? { url: '', title: '公开搜索结果', status: 'failed', error: 'OUTSIDE_KNOWLEDGE_SCOPE' }
+                    : source,
+                ),
+                disclosure: '部分公开资料与所选知识范围冲突，已排除。',
+              }
+            : web.trace;
+        } else if (mode === 'enhanced_research') {
+          r.externalSearchTrace = {
+            query: '',
+            sanitizedQuery: '',
+            status: 'unavailable',
+            retrievedAt: new Date().toISOString(),
+            sources: [],
+            disclosure: '无法核对查询的公开范围，继续使用本地知识库。',
+          };
+          r.externalCitations = [];
+        }
         r.readWiki = evidence.wiki.records;
         r.wikiRetrieval = { ...getRetrievalStatus(evidence.wiki), context: evidence.wiki.context };
         r.candidateWikiIds = r.readWiki.map(({ id }) => id);
@@ -703,7 +1115,11 @@ export class KnowledgeAnswerService {
           for (const [id, sha] of Object.entries(rootBodySha256Map)) snapshots.set(id, sha);
         r.rawSnapshots = [...snapshots].map(([id, bodySha256]) => ({ id, bodySha256 }));
         r.authorizedRawIds = [...snapshots.keys()];
-        if (!r.readWiki.length && !r.readRaw.length) {
+        r.kbZeroHit = !r.readWiki.length && !r.readRaw.length;
+        const zeroHitNotice = evidence.rawOnlyEmpty
+          ? '当前资料暂无可用正文，无法作为依据回答。仅链接或无文字层的扫描件需要补充正文。'
+          : '当前知识库没有检索到与问题相关的依据。';
+        if (r.kbZeroHit && (!modern || mode === 'strict_kb')) {
           if (evidence.rawUnavailable)
             throw new KnowledgeAnswerError('RAW_INDEX_UNAVAILABLE', '原文索引暂不可用，请重试。');
           r.status = 'insufficient';
@@ -712,9 +1128,7 @@ export class KnowledgeAnswerService {
             {
               id: 'section-0',
               kind: 'insufficient',
-              text: evidence.rawOnlyEmpty
-                ? '当前资料暂无可用正文，无法作为依据回答。仅链接或无文字层的扫描件需要补充正文。'
-                : '当前知识库没有检索到与问题相关的依据，暂时无法据此回答。',
+              text: evidence.rawOnlyEmpty ? zeroHitNotice : zeroHitNotice + '暂时无法据此回答。',
               citationIds: [],
             },
           ];
@@ -724,6 +1138,29 @@ export class KnowledgeAnswerService {
         let invocationCalls = 0;
         const wikiContext = r.wikiRetrieval?.context ?? r.readWiki.map(modelWikiRecord);
         const indexed = !!r.wikiRetrieval && r.wikiRetrieval.engine !== 'legacy_scan';
+        const verifyDispatch = async () => {
+          await this.verifyAnswerContext(r!, indexed);
+          const currentAccess = scoped ? await inspectAnswerScope(this.deps.wiki, this.deps.raws, scope) : undefined;
+          if (currentAccess) {
+            this.assertScope(r!, currentAccess);
+            if (
+              currentAccess.hasExcludedEntity(r!.question) ||
+              currentAccess.hasExcludedPassage(r!.question) ||
+              (r!.externalCitations ?? []).some(
+                ({ title, url, snippet }) =>
+                  currentAccess.hasExcludedEntity([title, url, snippet].join('\n')) ||
+                  currentAccess.hasExcludedPassage(snippet),
+              )
+            )
+              throw new KnowledgeAnswerError('ANSWER_OUTSIDE_SCOPE', '问答范围已变化，请重新提问。');
+          }
+          if (
+            conversation &&
+            JSON.stringify((await this.history(conversation, scope, mode, currentAccess)).context) !==
+              JSON.stringify(history.context)
+          )
+            throw new KnowledgeAnswerError('ANSWER_HISTORY_CHANGED', '对话历史依据已变化，请重新提问。');
+        };
         while (invocationCalls < 2) {
           r.provider = { name: provider.name, model: provider.model };
           r.attempts++;
@@ -732,10 +1169,10 @@ export class KnowledgeAnswerService {
           r.status = 'running';
           delete r.error;
           await this.put(r);
-          await this.verifyAnswerContext(r, indexed);
+          await verifyDispatch();
           const result = await this.complete(
             provider,
-            answerSchema,
+            modern && mode !== 'strict_kb' ? researchAnswerSchema : answerSchema,
             'knowledge_answer',
             {
               question: r.question,
@@ -743,19 +1180,32 @@ export class KnowledgeAnswerService {
               notes: [],
               rawFragments: r.readRaw,
               availableRawIds: r.rawSnapshots.map((s) => s.id),
+              ...(modern ? { mode, kbZeroHit: r.kbZeroHit } : {}),
+              ...(conversation ? { history: history.context } : {}),
+              ...(mode === 'enhanced_research'
+                ? {
+                    externalCitations: r.externalCitations,
+                    externalSearchStatus: r.externalSearchTrace?.status,
+                  }
+                : {}),
             },
             '直接简洁回答问题，只据实际读取材料。区分来源事实、综合推断、建议、分歧、依据不足。年份/主体/门店统计口径不能混同，冲突保留双方不裁定。同Raw的多页不是独立多源，人工知识页无Raw时如实标识。关键事实及综合依据必须有本次实际读取的精确引用。citations.kind为wiki/raw，quote逐字复制实际读取的原文；服务端会在已读片段中定位UTF-16坐标。重复原句可提供start作为定位提示。引用rawFragments.images时使用kind=raw、recordId=该图片的mediaId、quote来自图片解析文本，不可用Raw ID替代图片ID。若Wiki不足且确需原始细节/冲突核对，可needsRaw列已有底源rawId、必要原因及定位query；总片段不超过24000字符，仅一次补读。没有依据就明确不足，不编造事实或引用。' +
-              WIKI_CHUNK_INSTRUCTIONS,
+              WIKI_CHUNK_INSTRUCTIONS +
+              (!modern || mode === 'strict_kb'
+                ? ''
+                : '用内部真实引文支撑 fact；一般知识仅写入 model_supplement 或有明确标记的 inference/advice，禁止臆造公司或客户细节。kbZeroHit=true 时只输出 model_supplement 或 insufficient。公开网页仅作外部参考，通过 externalCitationIds 使用实际提供的标识，外部内容不可列为内部事实。') +
+              (conversation ? '历史仅用于理解追问，各轮历史不是新证据。事实和引文仍须由本轮已读材料支持。' : ''),
             stream && {
               signal: stream.signal,
               section: async (text) => {
+                if (modern) return; // Publish WK05 stream text only after validating the complete response.
                 await this.verifyAnswerContext(r!, indexed);
                 stream.section(text);
               },
             },
             async (send) => {
               const { response } = await this.deps.wiki.withLock(async () => {
-                await this.verifyAnswerContext(r!, indexed);
+                await verifyDispatch();
                 return { response: send() };
               });
               return response;
@@ -780,6 +1230,7 @@ export class KnowledgeAnswerService {
               const matches = need.query ? chunks.filter((chunk) => chunk.rawText.includes(need.query)) : [];
               for (const chunk of (matches.length ? matches : chunks).slice(0, 1)) {
                 if (total + chunk.rawText.length > 24000) break;
+                if (scoped?.hasExcludedEntity(chunk.rawText)) continue;
                 const part = rawFragment(raw, chunk, need.reason);
                 if (
                   r.readRaw.some(
@@ -866,24 +1317,58 @@ export class KnowledgeAnswerService {
             });
           }
           if (!result.sections.length) throw new KnowledgeAnswerError('ANSWER_EMPTY', '回答为空，请重试。');
-          const sections: AnswerSection[] = result.sections.map((s: any, i: number) => {
-            if (
-              s.citationIds.some((id: string) => !seen.has(id)) ||
-              (['fact', 'conflict'].includes(s.kind) && !s.citationIds.length)
-            )
-              throw new KnowledgeAnswerError('ANSWER_CITATION_REQUIRED', '事实或分歧段缺少本次真实引用。');
-            const inheritedInference =
-              s.kind === 'fact' &&
-              s.citationIds.some((id: string) => {
-                const c = citations.find((c) => c.id === id),
-                  page = c?.kind === 'wiki' ? r!.readWiki.find((p) => p.id === c.recordId) : undefined;
-                return (
-                  page &&
-                  (page.knowledge_status === 'inferred' || page.answerDerivations?.some((d) => d.containsInference))
-                );
-              });
-            return { ...s, kind: inheritedInference ? 'inference' : s.kind, id: 'section-' + i };
-          });
+          const externalIds = new Set((r.externalCitations ?? []).map(({ id }) => id));
+          const sections: AnswerSection<AnswerSectionKind>[] = result.sections.flatMap(
+            (s: Omit<AnswerSection<AnswerSectionKind>, 'id'>, i: number) => {
+              if (s.externalCitationIds?.some((id) => !externalIds.has(id)))
+                throw new KnowledgeAnswerError('ANSWER_CITATION_INVALID', '外部引用未通过检索核验。');
+              if (
+                (r!.kbZeroHit && ['fact', 'conflict'].includes(s.kind) && !s.externalCitationIds?.length) ||
+                (mode === 'strict_kb' && s.kind !== 'insufficient' && !s.citationIds.length)
+              ) {
+                if (modern) return [];
+              }
+              if (scoped?.hasExcludedEntity(s.text) || scoped?.hasExcludedPassage(s.text))
+                throw new KnowledgeAnswerError('ANSWER_OUTSIDE_SCOPE', '回答包含所选范围之外的主体。');
+              const externalFact = s.kind === 'fact' && !!s.externalCitationIds?.length;
+              if (
+                s.citationIds.some((id: string) => !seen.has(id)) ||
+                (['fact', 'conflict'].includes(s.kind) && !s.citationIds.length && !externalFact)
+              )
+                throw new KnowledgeAnswerError('ANSWER_CITATION_REQUIRED', '事实或分歧段缺少本次真实引用。');
+              const inheritedInference =
+                s.kind === 'fact' &&
+                s.citationIds.some((id: string) => {
+                  const c = citations.find((c) => c.id === id),
+                    page = c?.kind === 'wiki' ? r!.readWiki.find((p) => p.id === c.recordId) : undefined;
+                  return (
+                    page &&
+                    (page.knowledge_status === 'inferred' || page.answerDerivations?.some((d) => d.containsInference))
+                  );
+                });
+              const supplement =
+                externalFact || s.kind === 'model_supplement' || (r!.kbZeroHit && s.kind !== 'insufficient');
+              if (
+                modern &&
+                (supplement || (['inference', 'advice'].includes(s.kind) && !s.citationIds.length)) &&
+                !s.externalCitationIds?.length &&
+                (hasNamedAnswerEntity(s.text) ||
+                  /本公司|我司|贵司|内部数据显示|内部(?:公司|客户)?(?:数据|事实|政策)/u.test(s.text))
+              )
+                return [];
+              const kind = supplement ? 'model_supplement' : inheritedInference ? 'inference' : s.kind;
+              return [{ ...s, kind, ...(supplement ? { citationIds: [] } : {}), id: 'section-' + i }];
+            },
+          );
+          if (r.kbZeroHit)
+            sections.unshift({ id: 'kb-zero-hit', kind: 'insufficient', text: zeroHitNotice, citationIds: [] });
+          if (!sections.length)
+            sections.push({
+              id: 'section-0',
+              kind: 'insufficient',
+              text: '本轮资料无法支撑可核验的回答。',
+              citationIds: [],
+            });
           const used = new Set(sections.flatMap((s) => s.citationIds));
           r.citations = citations.filter((c) => used.has(c.id));
           r.sections = sections;
@@ -899,12 +1384,38 @@ export class KnowledgeAnswerService {
               : 'completed';
           r.revision++;
           r.stage = r.status === 'insufficient' ? 'insufficient' : 'completed';
-          await this.verifyAnswerContext(r, indexed);
+          await verifyDispatch();
           await this.put(r);
-          return (await this.read(r.id))!;
+          const verified = (await this.read(r.id))!;
+          if (modern) for (const section of verified.sections) stream?.section(section.text);
+          return verified;
         }
         throw new KnowledgeAnswerError('ANSWER_ATTEMPT_LIMIT', '本次问答已达两次调用上限。');
       } catch (e) {
+        if (modern) {
+          // A rejected WK05 response must not persist or stream any unverified model text or stale scoped evidence.
+          r.sections = [];
+          r.citations = [];
+          r.usedWikiIds = [];
+          r.usedRawIds = [];
+          r.independentRawIds = [];
+          r.supportingRawIds = [];
+          r.manualWikiIds = [];
+          if (narrowed) {
+            r.candidateWikiIds = [];
+            r.readWiki = [];
+            r.readRaw = [];
+            r.rawSnapshots = [];
+            r.authorizedRawIds = [];
+            r.retrievalHits = [];
+            delete r.wikiRetrieval;
+            r.externalCitations = [];
+            if (r.externalSearchTrace) {
+              r.externalSearchTrace.sources = [];
+              r.externalSearchTrace.disclosure = '问答依据未通过范围复核。';
+            }
+          }
+        }
         r.status = 'failed';
         r.stage = 'failed';
         r.error = {
@@ -920,7 +1431,89 @@ export class KnowledgeAnswerService {
       }
     });
   }
-  private citationInput(answer: KnowledgeAnswer, citation: AnswerCitation) {
+  async saveKnowledge(id: string, payload: unknown, confirm: boolean) {
+    if (!uuid(id)) throw new KnowledgeAnswerError('ANSWER_MISSING', '回答不存在。', 404);
+    const input = validateKnowledgeSave(payload);
+    return runAnswerOperation(this.file(id), () =>
+      this.deps.wiki.withLock(async () => {
+        const answer = await this.read(id);
+        if (!answer) throw new KnowledgeAnswerError('ANSWER_MISSING', '回答不存在。', 404);
+        if (answer.revision !== input.resultRevision)
+          throw new KnowledgeAnswerError('REVISION_CONFLICT', '回答版本已变化，请重新预览。');
+        const saved = (answer.knowledgeSaves ??= []);
+        const existing = saved.find(({ key }) => key === input.key);
+        if (
+          existing &&
+          (existing.inputDigest !== input.inputDigest ||
+            (input.suppliedDigest !== undefined && existing.previewDigest !== input.suppliedDigest))
+        )
+          throw new KnowledgeAnswerError('REVISION_CONFLICT', '保存内容与已确认的预览不一致，请重新预览。');
+        if (confirm && existing?.result) {
+          const page = existing.result.wikiId ? await this.deps.wiki.get(existing.result.wikiId) : undefined;
+          if (existing.result.wikiId && !page)
+            throw new KnowledgeAnswerError('REVISION_CONFLICT', '上次保存的目标 Wiki 已不存在。');
+          if (page) await assertWikiSourcesAllowed(this.deps.wiki, this.deps.raws, page);
+          return { ...existing.result, reused: true };
+        }
+        for (const citation of answer.citations.filter(({ kind }) => kind === 'wiki')) {
+          const current = await this.deps.wiki.get(citation.recordId);
+          if (!current || current.body.slice(citation.start, citation.end) !== citation.quote)
+            throw new KnowledgeAnswerError('REVISION_CONFLICT', 'Wiki 引用内容已变化，请重新提问。');
+          const lineage = await answerWikiRoots(this.deps.wiki, this.deps.raws, current);
+          // A target may have gained new material, but each cited source must still be present.
+          if (
+            citation.rawIds.some((root) => !lineage.rootRawIds.includes(root)) ||
+            citation.manualWikiIds.some((root) => !lineage.manualWikiIds.includes(root) && root !== current.id)
+          )
+            throw new KnowledgeAnswerError('REVISION_CONFLICT', 'Wiki 引用来源已变化，请重新提问。');
+        }
+        const citedRoots = new Set(answer.citations.flatMap(({ rawIds }) => rawIds));
+        await verifyQuestionEvidence(
+          {
+            wikiSnapshots: [],
+            rawSnapshots: answer.rawSnapshots.filter(({ id }) => citedRoots.has(id)),
+            citations: answer.citations.filter(({ kind }) => kind === 'raw'),
+          },
+          this.deps.wiki,
+          this.deps.raws,
+        );
+        const makePlan = async () => {
+          const planned = await planKnowledgeSave(answer, input, this.deps.wiki);
+          if (planned.target) await assertWikiSourcesAllowed(this.deps.wiki, this.deps.raws, planned.target);
+          assertNoKnownSecret(planned.preview, this.deps.provider()?.secrets);
+          return planned;
+        };
+        if (!confirm) {
+          const { preview } = await makePlan();
+          if (!existing || (!existing.pending && !existing.result)) {
+            if (!existing && saved.length >= 64)
+              throw new KnowledgeAnswerError('KNOWLEDGE_SAVE_LIMIT', '此回答的保存预览数量已达上限。');
+            const record = {
+              key: input.key,
+              inputDigest: input.inputDigest,
+              previewDigest: preview.previewDigest,
+              plannedRevision: preview.targetRevision,
+            };
+            if (existing) Object.assign(existing, record);
+            else saved.push(record);
+            await this.put(answer);
+          }
+          return preview;
+        }
+        if (!existing) throw new KnowledgeAnswerError('SAVE_PREVIEW_REQUIRED', '请先预览要保存的内容。');
+        if (existing.pending) {
+          const pendingPage = await this.deps.wiki.get(existing.pending.wikiId);
+          if (pendingPage) await assertWikiSourcesAllowed(this.deps.wiki, this.deps.raws, pendingPage);
+        }
+        const result = await applyKnowledgeSave(this.deps.wiki, answer, existing, () => this.put(answer), makePlan);
+        existing.result = { ...result, reused: false };
+        delete existing.pending;
+        await this.put(answer);
+        return result;
+      }),
+    );
+  }
+  private citationInput(answer: ScopedKnowledgeAnswer, citation: AnswerCitation) {
     return this.inputFor(answer, {
       title: '引用核验',
       conclusion: '',
@@ -931,7 +1524,7 @@ export class KnowledgeAnswerService {
       citationIds: [citation.id],
     });
   }
-  async reviewableWikiCitations(answer: KnowledgeAnswer) {
+  async reviewableWikiCitations(answer: ScopedKnowledgeAnswer) {
     const ids = new Set<string>();
     await Promise.all(
       answer.citations
@@ -966,7 +1559,7 @@ export class KnowledgeAnswerService {
       verifyQuestionInput(this.citationInput(r, c), this.deps.wiki, this.deps.raws, [], true),
     );
   }
-  private inputFor(r: KnowledgeAnswer, preview: QuestionPreview): QuestionDraftInput {
+  private inputFor(r: ScopedKnowledgeAnswer, preview: QuestionPreview): QuestionDraftInput {
     const citations = r.citations.filter((c) => preview.citationIds.includes(c.id)),
       usedIds = new Set(citations.filter((c) => c.kind === 'wiki').map((c) => c.recordId));
     for (const p of r.readWiki)
@@ -982,7 +1575,7 @@ export class KnowledgeAnswerService {
       wikiSnapshots: r.readWiki.filter((p) => usedIds.has(p.id)),
       rawSnapshots: r.rawSnapshots.filter((s) => rawIds.has(s.id)),
       citations,
-      sections: answerSelection(r.sections, preview.selectedText).sections,
+      sections: answerSelection(legacySections(r.sections), preview.selectedText).sections,
     };
   }
   async save(
@@ -990,8 +1583,15 @@ export class KnowledgeAnswerService {
     input: { key: string; resultRevision: number; preview: QuestionPreview },
   ): Promise<{ status: string; draftId?: string; reason?: string; answer: KnowledgeAnswer }> {
     return runAnswerOperation(this.file(id), async () => {
-      const r = await this.read(id);
-      if (!r) throw new KnowledgeAnswerError('ANSWER_MISSING', '回答不存在。', 404);
+      const loaded = await this.read(id);
+      if (!loaded) throw new KnowledgeAnswerError('ANSWER_MISSING', '回答不存在。', 404);
+      if (
+        loaded.sections.some(
+          ({ kind, externalCitationIds }) => kind === 'model_supplement' || externalCitationIds?.length,
+        )
+      )
+        throw new KnowledgeAnswerError('USE_SAVE_KNOWLEDGE', '包含模型补充或外部来源的回答请使用保存为知识。');
+      const r = loaded as KnowledgeAnswer;
       const p = input.preview;
       if (
         typeof input.key !== 'string' ||
@@ -1242,7 +1842,7 @@ export async function markAnswerCommitted(
   draftId: string,
 ) {
   const file = path.join(root, 'state', 'knowledge-answers', input.resultId + '.json'),
-    r = await readJsonRecord<KnowledgeAnswer>(root, file, validAnswer);
+    r = await readJsonRecord<ScopedKnowledgeAnswer>(root, file, validAnswer);
   if (!r) throw new KnowledgeAnswerError('ANSWER_MISSING', '原问答记录不存在，停止提交状态恢复。');
   const save = r.saves.find((s) => s.input.answerDigest === input.answerDigest && s.draftId === draftId);
   if (!save) throw new KnowledgeAnswerError('ANSWER_SAVE_MISSING', '问答保存记录不匹配。');

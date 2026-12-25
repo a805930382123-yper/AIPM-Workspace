@@ -8,6 +8,7 @@ import { rawNoteDirectory } from '../services/raw/notes.ts';
 import { autoPolicyDirectory } from '../services/wiki/auto-maintenance-policy.ts';
 import { autoBlockDirectory } from '../services/wiki/auto-blocks.ts';
 import { autoCommitDirectory, isAutoCommit } from '../services/wiki/auto-commit.ts';
+import { knowledgeConversationDirectory } from '../services/llm/knowledge-conversations.ts';
 import { newsCandidateDirectory, pauseRestoredNewsDay } from '../services/automation/pipeline/service.ts';
 
 const FORMAT = 'fmcg-workspace-backup';
@@ -41,10 +42,16 @@ const localSearchState =
   /^state\/(?:(?:raw-)?search-index\.sqlite(?:\.rebuilding)?(?:-wal|-shm|-journal)?$|raw-vector-permissions(?:\/|$))/iu;
 const excludedState = (file: string) =>
   localSearchState.test(file) ||
+  (file.startsWith('state/.wiki-taxonomy.json.') && file.endsWith('.tmp')) ||
   (file.endsWith('.tmp') &&
-    [rawPipelineDirectory, rawNoteDirectory, autoPolicyDirectory, autoBlockDirectory, autoCommitDirectory].some((dir) =>
-      file.startsWith(dir + '/'),
-    ));
+    [
+      rawPipelineDirectory,
+      rawNoteDirectory,
+      autoPolicyDirectory,
+      autoBlockDirectory,
+      autoCommitDirectory,
+      knowledgeConversationDirectory,
+    ].some((dir) => file.startsWith(dir + '/')));
 
 async function walk(root: string): Promise<string[]> {
   const found: string[] = [];

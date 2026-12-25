@@ -527,6 +527,10 @@ export function WikiPage({
             onOpenDraft={(id) => onOpenDraft?.(id)}
             reviewChange={reviewChange}
             onReviewed={applyReview}
+            onChanged={refreshOverview}
+            availableRaws={raws.filter((raw) => raw.origin === undefined)}
+            availableWikis={items}
+            availableCategories={schema?.categories}
             externalQuestion={externalQuestion}
             externalAnswer={externalAnswer}
             onExternalQuestionHandled={(id) => setExternalQuestion((current) => (current?.id === id ? null : current))}
@@ -573,6 +577,8 @@ export function WikiPage({
               categoryCounts={categoryCounts}
               onOpenWiki={openWiki}
               onSelectCategory={selectCategory}
+              onOpenRaw={onOpenRaw}
+              onMapChanged={refreshOverview}
             />
           </>
         )}

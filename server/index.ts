@@ -22,6 +22,7 @@ import { PdfPageService } from '../services/raw/pdf-pages.ts';
 import { MAX_PDF_PAGES_PER_REQUEST, RawIngestPipeline } from '../services/raw/ingest-pipeline.ts';
 import { registerRawPipelineRoutes, validateIngestOptions } from './raw-pipeline-api.ts';
 import { registerWikiAutoRoutes } from './wiki-auto-api.ts';
+import { registerWikiMapRoutes } from './wiki-map-api.ts';
 import { WikiAutoMaintenanceService } from '../services/wiki/auto-maintenance.ts';
 import { registerRawTranslationRoutes } from './raw-translations.ts';
 import { RawTranslationService } from '../services/raw/translations.ts';
@@ -841,6 +842,7 @@ app.post('/api/wiki', async (req, res, next) => {
     next(error);
   }
 });
+registerWikiMapRoutes(app, { root, wiki: wikiStore, raws: store });
 app.get('/api/wiki/:id/export', async (req, res, next) => {
   try {
     const result = await wikiStore.exportMarkdown(req.params.id);
