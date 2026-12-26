@@ -6,7 +6,8 @@
 
 ## 功能概览
 
-- 首页查看每日资讯、知识与事项概览，打开只读周期回顾，并从快捷入口继续处理。
+- 首页查看今日安排、每日资讯、知识与事项概览。在工作日历里写一句话排期，手动调整今日重点。
+- 在工作日历点「企微导入」粘贴日程或待办，核对后只写本机。点首页「周报预览」检查本周或上周实际完成的工作，补充说明、复制或导出 Markdown。原「周期回顾」保留。[演示文本、使用说明及限制](docs/reports/P1c-20261226-delivery.md)
 - Raw 保存文件、网页或粘贴资料及来源信息，可关联到 Wiki 和事项。网页配图支持本机 OCR 和按需精读；图片结果与原文分开保存。[历史配图迁移说明](docs/raw-media-migration.md)
 - 知识 Wiki 按主题组织页面，支持搜索、来源回跳、Audit、Lint 与显式审核写入。
 - 客户工作事项记录沟通、技术回复、复测及关闭/重开；产品事项支持多轮 AI 分析和阶段成果。
@@ -179,7 +180,9 @@ node --import tsx scripts/backup_workspace.ts export --data-root .\workspace --o
 node --import tsx scripts/backup_workspace.ts restore --input .\workspace-backup.json --data-root D:\AIPM-Restored
 ```
 
-备份覆盖 `knowledge`、`prompts`、`drafts`、`state`、`meetings`、`work-items` 六个数据目录（Raw 位于 knowledge，反馈位于 prompts）。单文件最多 64 MiB、原始文件合计最多 256 MiB、最多 20,000 个文件；恢复时会验证文件长度和 SHA-256。默认数据目录是项目下的 `workspace/`；恢复后可设置 `FMCG_DATA_DIR` 指向恢复目录再启动：
+**首次确认导入企微事项前建议备份。** 成功写入后，`state/planner/calendar.json` 升至 v2。P1b 无法读写 v2 日历。需要回退时保留新数据，用导入前的备份恢复到另一空目录，旧版只连接恢复目录。个人周报补充随 `state/personal-weekly/` 一起备份。
+
+备份覆盖 `knowledge`、`prompts`、`drafts`、`state`、`meetings`、`work-items`、`product-blueprints`、`weekly-plans` 八个数据目录（Raw 位于 knowledge，反馈位于 prompts）。单文件最多 64 MiB、原始文件合计最多 256 MiB、最多 20,000 个文件。恢复时会验证文件长度和 SHA-256。默认数据目录是项目下的 `workspace/`。恢复后可设置 `FMCG_DATA_DIR` 指向恢复目录再启动。
 
 ```powershell
 $env:FMCG_DATA_DIR = 'D:\AIPM-Restored'

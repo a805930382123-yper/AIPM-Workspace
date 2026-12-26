@@ -1,6 +1,7 @@
 import { addAbortListener } from 'node:events';
 import { assertNoKnownSecret, LlmError, type LlmProvider } from '../../llm/provider.ts';
 import { decodeKb02StructuredOutput, kb02StructuredOutput } from '../../llm/openai-structured.ts';
+import type { PersonalWeeklyStore } from '../../planner/personal-weekly.ts';
 import { getAutomationContext } from '../context.ts';
 import { AutomationCheckError, type TaskContext, type TaskDefinition } from '../scheduler.ts';
 import {
@@ -95,15 +96,18 @@ export async function generateWeeklyReviewDraft(
   return output;
 }
 
-export function createWeeklyReview(store: WeeklyReviewStore, sources: WeeklyReviewSources, clock = Date.now) {
-  const execute = async (context: TaskContext, request?: WeeklyReviewRegeneration) => {
+export function createWeeklyReview(
+  store: WeeklyReviewStore,
+  sources: WeeklyReviewSources & { personal?: Pick<PersonalWeeklyStore, 'prepare'> },
+  clock = Date.now,
+) {
+  const executeReview = async (
+    context: TaskContext,
+    period: WeeklyReviewPeriod,
+    now: number,
+    request?: WeeklyReviewRegeneration,
+  ) => {
     const { signal, step } = context;
-    const now = clock();
-    const period = weeklyReviewPeriod(
-      now,
-      request?.weekKey,
-      context.scheduledAt ? Date.parse(context.scheduledAt) : now,
-    );
     const preparation = await store.prepare(period.weekKey, request);
     if (!preparation) {
       await step('保留人工周报', async () => {
@@ -155,6 +159,19 @@ export function createWeeklyReview(store: WeeklyReviewStore, sources: WeeklyRevi
       });
       return accepted ? '周报草稿已通过结构和引用校验，待人工审阅。' : '周报已有较新的人工版本，保留人工内容。';
     });
+  };
+  const execute = async (context: TaskContext, request?: WeeklyReviewRegeneration) => {
+    const now = clock();
+    const period = weeklyReviewPeriod(
+      now,
+      request?.weekKey,
+      context.scheduledAt ? Date.parse(context.scheduledAt) : now,
+    );
+    await executeReview(context, period, now, request);
+    const { personal } = sources;
+    if (personal && !request && !period.partialWeek) {
+      await context.step('准备个人周报完成依据', () => personal.prepare(period, context.signal));
+    }
   };
   const task: TaskDefinition = {
     type: weeklyReviewType,

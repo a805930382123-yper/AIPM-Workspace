@@ -3,7 +3,9 @@
 <!-- ENG03 inserted:start -->
 ## 当前状态摘要
 
-- **P1b 个人排期与每日手排（2026-12-26）**　首页支持一句话新增、手排、改期、完成恢复和周任务排日。独立复验、整仓 1598/1598、三组回放与备份往返通过。未切换常驻实例。下一批 P1c 企微导入与个人周报待授权。[任务卡](handoffs/P1b-20261226-task.md) · [使用与交接](reports/P1b-20261226-delivery.md) · [验收](reports/P1b-20261226-review.md) · [路线图](reference/workspace-v2/03-transition.md)
+- **P1c 企微文本导入与个人周报（2026-12-26）**　模拟样例、备份往返、1626/1626 和三组回放通过。真实格式待核对，常驻实例未切换。首次确认导入前建议备份。P2 待授权。[任务卡](handoffs/P1c-20261226-task.md) · [使用与回退](reports/P1c-20261226-delivery.md) · [验收](reports/P1c-20261226-review.md) · [路线图](reference/workspace-v2/03-transition.md)
+
+- **P1b 个人排期与每日手排（2026-12-26）**　个人日历和周任务排日通过验收，1598/1598。[任务卡](handoffs/P1b-20261226-task.md) · [交接](reports/P1b-20261226-delivery.md) · [验收](reports/P1b-20261226-review.md)
 
 - **WKFIX01 知识库合流回归修复（2026-12-26）**　原 5 个静态错误与 19 个失败清零。整仓 1575/1575、三组回放通过。[任务卡](handoffs/WKFIX01-20261226-task.md) · [交接](reports/WKFIX01-20261226-delivery.md) · [验收](reports/WKFIX01-20261226-review.md)
 

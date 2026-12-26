@@ -181,6 +181,11 @@
   line-height: 1;
 }
 
+.home-focus-controls .home-wecom-entry {
+  color: var(--focus-accent);
+  font-weight: 600;
+}
+
 .home-focus-modes {
   display: inline-flex;
   gap: 2px;
@@ -724,6 +729,271 @@
   grid-row: 1 / span 2;
   padding-inline: 4px;
   color: var(--focus-accent);
+}
+
+.home-planner-dialog {
+  position: fixed;
+  box-sizing: border-box;
+  width: min(680px, calc(100% - 24px));
+  max-height: min(88vh, 800px);
+  max-height: min(88dvh, 800px);
+  margin: auto;
+  padding: clamp(15px, 3vw, 25px);
+  border: 1px solid var(--focus-edge);
+  border-radius: 16px;
+  box-shadow: 0 18px 60px #173f3933;
+  background: #fff;
+  color: var(--focus-ink);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+
+.home-planner-dialog[open],
+.home-planner-dialog-body,
+.home-planner-dialog-form,
+.home-wecom-preview {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+}
+
+.home-planner-dialog.has-footer {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  overflow: hidden;
+}
+
+.home-planner-dialog.has-footer .home-planner-dialog-body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.home-planner-dialog-footer {
+  padding-top: 9px;
+  border-top: 1px solid var(--focus-edge);
+}
+
+.home-planner-dialog::backdrop {
+  background: #19342e68;
+}
+
+.home-planner-dialog-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--focus-edge);
+}
+
+.home-planner-dialog-heading h2 {
+  font-size: clamp(18px, 4vw, 22px);
+}
+
+.home-planner-dialog-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px 9px;
+  min-width: 0;
+}
+
+.home-planner-dialog-actions .home-focus-modes button {
+  padding-inline: 10px;
+  border-radius: 5px;
+}
+
+.home-planner-dialog .home-focus-empty {
+  font-size: 13px;
+}
+
+.home-planner-dialog-label {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 600;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.home-planner-dialog-label textarea,
+.home-planner-dialog-label input {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--focus-edge);
+  border-radius: 7px;
+  background: #fff;
+  color: var(--focus-ink);
+  font: inherit;
+  font-weight: 400;
+}
+
+.home-planner-dialog-label textarea {
+  resize: vertical;
+  min-height: 78px;
+}
+
+.home-planner-dialog textarea:focus-visible,
+.home-planner-dialog summary:focus-visible,
+.home-planner-dialog h3:focus-visible {
+  outline: 2px solid var(--focus-accent);
+  outline-offset: 2px;
+}
+
+.home-personal-summary,
+.home-planner-dialog-warning {
+  padding: 10px 13px;
+  border-radius: 9px;
+  background: var(--focus-tint);
+}
+
+.home-planner-dialog-warning {
+  background: #fff6e7;
+  color: #705027;
+  font-size: 13px;
+}
+
+.home-personal-summary ul,
+.home-planner-dialog-warning ul,
+.home-personal-facts ul {
+  padding-inline-start: 20px;
+  margin: 2px 0;
+}
+
+.home-personal-summary li + li,
+.home-personal-facts li + li {
+  margin-top: 5px;
+}
+
+.home-personal-facts summary {
+  color: var(--focus-accent);
+  cursor: pointer;
+  width: fit-content;
+}
+
+.home-personal-facts[open] > :not(summary) {
+  margin-top: 6px;
+}
+
+.home-personal-facts small,
+.home-pending-title small {
+  display: block;
+  color: var(--focus-muted);
+}
+
+.home-planner-dialog-warning .home-personal-note {
+  white-space: pre-wrap;
+  margin: 6px 0;
+}
+
+.home-wecom-preview-heading,
+.home-planner-dialog-footer .home-planner-dialog-actions {
+  justify-content: space-between;
+}
+
+.home-wecom-rows {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  border: 1px solid var(--focus-edge);
+  border-radius: 9px;
+}
+
+.home-wecom-rows li + li {
+  border-top: 1px solid var(--focus-edge);
+}
+
+.home-wecom-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  padding: 8px 10px;
+}
+
+.home-wecom-row > input {
+  width: 17px;
+  height: 17px;
+  margin: 3px 0 0;
+  accent-color: var(--focus-accent);
+}
+
+.home-wecom-row-copy {
+  display: grid;
+  gap: 3px;
+}
+
+.home-wecom-row-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 7px;
+}
+
+.home-wecom-status {
+  border-radius: 4px;
+  padding: 0 5px;
+  color: var(--focus-accent);
+  background: var(--focus-tint);
+  font-size: 12px;
+}
+
+.home-wecom-status:is(
+  [data-status='changed'],
+  [data-status='cancelled'],
+  [data-status='review'],
+  [data-status='conflict'],
+  [data-status='invalid']
+) {
+  background: #fff2dc;
+  color: #795216;
+}
+
+.home-wecom-previous {
+  color: #705027;
+  font-size: 13px;
+}
+
+.home-pending-imports > p,
+.home-pending-imports .home-pending-list {
+  margin-top: 8px;
+}
+
+.home-pending-imports .home-pending-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 7px 0;
+  border-top: 1px solid var(--focus-edge);
+  overflow-wrap: anywhere;
+}
+
+.home-pending-title {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.home-pending-list .home-planner-dialog-actions {
+  align-items: end;
+}
+
+.home-focus-calendar .home-pending-list .home-planner-dialog-actions button {
+  width: auto;
+  min-height: 34px;
+  padding: 4px 9px;
+  border: 1px solid var(--focus-edge);
+  border-radius: 6px;
+}
+
+.home-focus-calendar .home-pending-list .home-planner-dialog-actions .primary-button {
+  border-color: var(--focus-accent);
+  background: var(--focus-accent);
+  color: white;
 }
 
 @media (max-width: 760px) {

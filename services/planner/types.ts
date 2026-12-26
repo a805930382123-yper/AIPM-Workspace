@@ -8,9 +8,12 @@ export type PlannerItem = {
   done: boolean;
   completedAt: string | null;
   scheduledWeek?: string;
+  imported?: boolean;
 };
 
 export type PlannerWeekly = { id: string; title: string; scheduledWeek: string };
+
+export type PlannerPending = Pick<PlannerItem, 'id' | 'title' | 'time' | 'kind'>;
 
 export type PlannerView = {
   from: string;
@@ -22,6 +25,7 @@ export type PlannerView = {
   items: PlannerItem[];
   overdue: PlannerItem[];
   unscheduled: PlannerWeekly[];
+  pending?: PlannerPending[];
   stats: { todayOpen: number; todayMeetings: number; weekDone: number };
 };
 

@@ -26,6 +26,8 @@ import {
   type PlannerEntry,
   type PlannerRecord,
 } from './validation.ts';
+import { wecomConfirm, wecomInput, wecomPlan } from './wecom.ts';
+import type { WecomInput, WecomPreview, WecomResult } from './wecom-types.ts';
 import { plannerWeekCommand, weeklyCompletedAt } from './weekly.ts';
 
 const weeklyUnavailable = '周计划暂时不可用，已显示个人安排；统计可能不完整。';
@@ -50,7 +52,23 @@ function dateWeek(date: string): string {
 
 function projectItems(entries: PlannerEntry[], tasks: Map<string, WeeklyTask>): PlannerItem[] {
   return entries.flatMap((entry): PlannerItem[] => {
-    if (entry.title !== undefined) return [{ ...entry, source: 'local', done: entry.completedAt !== null }];
+    if (entry.date === null) return [];
+    if (entry.title !== undefined) {
+      const { id, date, title, time, kind, completedAt, wecom } = entry;
+      return [
+        {
+          id,
+          date,
+          title,
+          time,
+          kind,
+          completedAt,
+          source: 'local',
+          done: completedAt !== null,
+          ...(wecom ? { imported: true } : {}),
+        },
+      ];
+    }
     const task = tasks.get(entry.id);
     if (!task || task.status === 'split' || task.status === 'abandoned' || dateWeek(entry.date) !== task.scheduledWeek)
       return [];
@@ -106,9 +124,7 @@ export class PlannerStore {
       });
     });
     // A case variant can be the actual write target on a case-insensitive disk.
-    const alias = names.find((name) => name !== plannerFilename && name.toLowerCase() === plannerFilename);
-    if (alias) {
-      reportStorageIssue(this.root, path.join(this.directory, alias), 'shape');
+    if (names.some((name) => name !== plannerFilename && name.toLowerCase() === plannerFilename)) {
       throw new StorageError('STORAGE_CORRUPT', '个人排期文件名大小写异常，原文件已保留。', 500, {
         category: 'recovery',
         nextAction: 'inspect_or_restore',
@@ -132,6 +148,98 @@ export class PlannerStore {
     return this.weeklyPlans.plannerSnapshot().catch(() => null);
   }
 
+  async localCompletions(): Promise<
+    Array<{ id: string; title: string; kind: 'task' | 'meeting'; completedAt: string }>
+  > {
+    const { entries } = await this.read();
+    return entries.flatMap((entry) =>
+      entry.title !== undefined && entry.completedAt
+        ? [{ id: entry.id, title: entry.title, kind: entry.kind, completedAt: entry.completedAt }]
+        : [],
+    );
+  }
+
+  private async planWecom(input: WecomInput, state: PlannerRecord, today: string) {
+    const weeklyEntries = state.entries.filter((entry) => entry.title === undefined);
+    const weekly = weeklyEntries.length ? await this.weekly() : null;
+    return wecomPlan(
+      input,
+      today,
+      state.revision,
+      state.entries,
+      projectItems(weeklyEntries, taskIndex(weekly?.tasks)),
+    );
+  }
+
+  async previewWecom(value: unknown, now = new Date()): Promise<WecomPreview> {
+    const input = wecomInput(value);
+    const today = shanghaiDateKey(now);
+    const { token, suggestions } = await this.planWecom(input, await this.read(), today);
+    return { revision: token, today, rows: suggestions.map(({ row }) => row) };
+  }
+
+  async confirmWecom(value: unknown, now?: Date): Promise<WecomResult> {
+    assertFormalWriteAllowed();
+    const request = wecomConfirm(value);
+    const { operationId, revision, selected, ...input } = request;
+    const digest = createHash('sha256')
+      .update(JSON.stringify(['wecom', revision, selected, input]))
+      .digest('hex');
+    return this.queue.run(async () => {
+      const state = await this.read();
+      const receipt = state.operations.find((operation) => operation.operationId === operationId);
+      if (receipt) {
+        if (!receipt.wecom || receipt.digest !== digest) conflict('此操作 ID 已用于不同请求。请刷新后重试。');
+        return { ...receipt.wecom, replayed: true };
+      }
+      const today = shanghaiDateKey(now ?? new Date());
+      if (request.today !== today) conflict('日期已变化，请重新预览导入内容。');
+      const { token, suggestions } = await this.planWecom(input, state, today);
+      if (revision !== token) conflict('导入内容或排期已变化，请重新预览。');
+      const choices = new Set(selected);
+      const chosen = suggestions.filter(({ row }) => choices.has(row.index) && row.action !== null);
+      if (chosen.length !== choices.size) conflict('部分选中的事项已不可导入，请重新预览。');
+      const result = { added: 0, updated: 0, removed: 0, pending: 0, skipped: suggestions.length - chosen.length };
+      for (const { row, id, metadata } of chosen) {
+        const { title, date, time, action } = row;
+        if (action === 'add' || action === 'pending') {
+          state.entries.push({
+            id: randomUUID(),
+            title,
+            date,
+            time,
+            kind: input.kind,
+            completedAt: null,
+            wecom: metadata,
+          });
+          result[action === 'add' ? 'added' : 'pending']++;
+        } else {
+          const index = state.entries.findIndex((entry) => entry.id === id);
+          const entry = state.entries[index];
+          if (entry?.title === undefined) conflict('该本地安排已变化，请重新预览。');
+          if (action === 'remove') {
+            state.entries.splice(index, 1);
+            result.removed++;
+          } else {
+            if (entry.date !== date) {
+              state.entries.splice(index, 1);
+              state.entries.push(entry);
+            }
+            Object.assign(entry, { title, date, time, kind: input.kind });
+            result.updated++;
+          }
+        }
+      }
+      if (chosen.length) {
+        state.schemaVersion = 2;
+        state.revision = randomUUID();
+        state.operations.push({ operationId, digest, wecom: result });
+        await this.save(state);
+      }
+      return { ...result, replayed: false };
+    });
+  }
+
   async get(fromValue: unknown, toValue: unknown, now = new Date()): Promise<PlannerView> {
     const from = plannerDate(fromValue);
     const to = plannerDate(toValue);
@@ -146,6 +254,11 @@ export class PlannerStore {
     const items = projectItems(state.entries, tasks).sort((a, b) => a.date.localeCompare(b.date));
     const scheduled = new Set(items.map(({ id }) => id));
     const openToday = items.filter((item) => !item.done && item.date === today);
+    const pending = state.entries.flatMap((entry) => {
+      if (entry.title === undefined || entry.date !== null) return [];
+      const { id, title, time, kind } = entry;
+      return [{ id, title, time, kind }];
+    });
     const unscheduled = [...tasks].flatMap(([id, task]) => {
       const { title, status, scheduledWeek } = task;
       if ((status !== 'todo' && status !== 'doing') || scheduled.has(id)) return [];
@@ -167,6 +280,7 @@ export class PlannerStore {
       items: items.filter((item) => item.date >= from && item.date <= to),
       overdue: items.filter((item) => !item.done && item.date < today),
       unscheduled,
+      ...(pending.length ? { pending } : {}),
       stats: {
         todayOpen: openToday.length,
         todayMeetings: openToday.filter((entry) => entry.kind === 'meeting').length,
@@ -184,7 +298,7 @@ export class PlannerStore {
       const digest = createHash('sha256').update(JSON.stringify(command)).digest('hex');
       const receipt = state.operations.find((operation) => operation.operationId === operationId);
       if (receipt) {
-        if (receipt.digest !== digest) conflict('此操作 ID 已用于不同请求。请刷新后重试。');
+        if (receipt.wecom || receipt.digest !== digest) conflict('此操作 ID 已用于不同请求。请刷新后重试。');
         return { replayed: true, ...(receipt.id ? { id: receipt.id } : {}) };
       }
       let id = 'id' in command ? command.id : undefined;
@@ -236,7 +350,7 @@ export class PlannerStore {
           );
           return { replayed: result.replayed, id: weeklyId };
         }
-        if (command.type === 'remove' && (!entry || dateWeek(entry.date) !== task.scheduledWeek))
+        if (command.type === 'remove' && (!entry?.date || dateWeek(entry.date) !== task.scheduledWeek))
           conflict('此周任务已没有有效排日。请刷新后重试。');
         if (command.type === 'move') {
           const targetWeek = dateWeek(command.date);
@@ -284,6 +398,13 @@ export class PlannerStore {
         switch (command.type) {
           case 'edit':
           case 'move':
+            if (
+              entry.wecom &&
+              (command.date !== entry.date ||
+                (command.type === 'edit' &&
+                  (command.title !== entry.title || command.time !== entry.time || command.kind !== entry.kind)))
+            )
+              entry.wecom.protected = true;
             if (command.date !== entry.date) {
               state.entries.splice(index, 1);
               state.entries.push(entry);
@@ -299,6 +420,8 @@ export class PlannerStore {
             state.entries.splice(index, 1);
             break;
           case 'complete':
+            if (entry.date === null) conflict('请先为该事项指定日期。');
+            if (command.done && entry.wecom) entry.wecom.protected = true;
             entry.completedAt = command.done ? (entry.completedAt ?? now.toISOString()) : null;
             break;
         }

@@ -20,4 +20,7 @@ export function registerPlannerRoutes(app: Express, store: PlannerStore, canWrit
   app.post('/api/planner/commands', express.json({ limit: '3mb', strict: true }), async (req, res) =>
     res.json(await store.execute(req.body)),
   );
+  const wecomJson = express.json({ limit: '128kb', strict: true });
+  app.post('/api/planner/wecom/preview', wecomJson, async (req, res) => res.json(await store.previewWecom(req.body)));
+  app.post('/api/planner/wecom/confirm', wecomJson, async (req, res) => res.json(await store.confirmWecom(req.body)));
 }

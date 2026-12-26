@@ -104,19 +104,25 @@ export type WeeklyReviewSources = Parameters<typeof periodReview>[0] & {
   lint: Pick<WikiLintSnapshots, 'get'>;
   inspections: Pick<KnowledgeInspectionService, 'get'>;
   reminders?: Pick<RemindersStore, 'read'>;
-  weeklyPlans?: Pick<WeeklyPlanStore, 'automationSnapshot'>;
+  weeklyPlans?: WeeklyReviewPlanSource;
+};
+
+type WeeklyReviewPlanSource = Pick<WeeklyPlanStore, 'automationSnapshot'> & {
+  visibleSnapshot?: WeeklyPlanStore['plannerSnapshot'];
 };
 
 export async function buildWeeklyPlanReviewSection(
-  source: Pick<WeeklyPlanStore, 'automationSnapshot'>,
+  source: WeeklyReviewPlanSource,
   period: WeeklyReviewPeriod,
   now: number,
 ): Promise<ReviewSection> {
   const base = { key: 'weekly-plan', title: '所选周计划与实际（生成时点）', scope: 'current' as const };
   try {
-    const { records } = await source.automationSnapshot();
+    const { records, revision } = await source.automationSnapshot();
+    const visible = await source.visibleSnapshot?.();
+    if (visible && revision !== visible.revision) throw new Error('Weekly plan changed during review.');
     const metadata = records.find((record) => record.weekKey === period.weekKey);
-    const allTasks = records.flatMap((record) => record.tasks);
+    const allTasks = visible?.tasks ?? records.flatMap((record) => record.tasks);
     const tasks = allTasks.filter((task) => task.scheduledWeek === period.weekKey);
     const effective = tasks.filter((task) => task.status !== 'abandoned' && task.status !== 'split');
     const done = effective.filter((task) => task.status === 'done').length;

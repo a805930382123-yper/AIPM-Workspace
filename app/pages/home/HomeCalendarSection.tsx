@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import type { TodayResponse, TodaySource } from '../../../services/home/today-model';
 import type { PlannerCommand, PlannerItem, PlannerWeekly } from '../../../services/planner/types';
 import {
@@ -13,7 +13,14 @@ import {
   type CalendarMode,
 } from './calendarProjection';
 import { plannerBase, useHomePlanner, type PlannerBase } from './useHomePlanner';
+import { PersonalWeeklyPreview } from './PersonalWeeklyPreview';
+import { HomeDialog } from './HomeDialog';
 import './homeCalendar.css';
+
+const WecomImport = lazy(() => import('./WecomImport').then(({ WecomImport }) => ({ default: WecomImport })));
+const PendingImports = lazy(() =>
+  import('./PendingImports').then(({ PendingImports }) => ({ default: PendingImports })),
+);
 
 const modes: Array<[CalendarMode, string]> = [
   ['day', '日'],
@@ -104,11 +111,15 @@ export function HomeCalendarSection({
   const [formError, setFormError] = useState('');
   const [dragged, setDragged] = useState<PlannerItem>();
   const [dropDate, setDropDate] = useState<string>();
+  const [importOpen, setImportOpen] = useState(false);
+  const [pendingVisited, setPendingVisited] = useState(false);
+  if (accessDenied && importOpen) setImportOpen(false);
   const focusAfterRefresh = useRef<string | undefined>(undefined);
   const titleInput = useRef<HTMLInputElement>(null);
   const detailInput = useRef<HTMLInputElement>(null);
   const confirmationButton = useRef<HTMLButtonElement>(null);
   const focusList = useRef<HTMLOListElement>(null);
+  const pendingSummary = useRef<HTMLElement>(null);
   const { anchor, byDate } = projectHomeCalendar(today);
   const todayKey = isDateKey(today?.dateKey) ? anchor.key : (serverToday ?? anchor.key);
   const selected = selection ?? todayKey;
@@ -295,7 +306,7 @@ export function HomeCalendarSection({
           <li key={item.id} className={item.done ? 'is-done' : item.kind === 'meeting' ? 'is-meeting' : undefined}>
             <button
               type="button"
-              aria-label={item.title + (item.done ? '，已完成' : '')}
+              aria-label={item.title + (item.imported ? '，企微导入' : '') + (item.done ? '，已完成' : '')}
               disabled={busy}
               draggable={!busy}
               onDragStart={(event) => startDrag(event, item)}
@@ -307,6 +318,7 @@ export function HomeCalendarSection({
                 {item.time ?? '全天'}
                 {item.kind === 'meeting' && ' · 会议'}
                 {item.source === 'weekly' && ' · 周任务'}
+                {item.imported && ' · 企微导入'}
                 {item.done && ' · 已完成'}
               </small>
             </button>
@@ -396,6 +408,7 @@ export function HomeCalendarSection({
             >
               记一件事
             </button>
+            <PersonalWeeklyPreview todayKey={todayKey} accessDenied={accessDenied} />
             {actions}
           </div>
         </div>
@@ -417,6 +430,15 @@ export function HomeCalendarSection({
             </p>
           </div>
           <div className="home-focus-controls">
+            <button
+              type="button"
+              className="home-wecom-entry"
+              aria-haspopup="dialog"
+              disabled={accessDenied || busy}
+              onClick={() => setImportOpen(true)}
+            >
+              企微导入
+            </button>
             <div className="home-focus-navigation" role="group" aria-label="切换日期">
               <button
                 type="button"
@@ -459,6 +481,17 @@ export function HomeCalendarSection({
             </div>
           </div>
         </div>
+        {importOpen && !accessDenied && (
+          <Suspense
+            fallback={
+              <HomeDialog title="企微文本导入" onClose={() => setImportOpen(false)}>
+                <p role="status">正在打开导入工具…</p>
+              </HomeDialog>
+            }
+          >
+            <WecomImport onClose={() => setImportOpen(false)} onImported={refresh} />
+          </Suspense>
+        )}
 
         <form
           className="home-planner-quick"
@@ -549,6 +582,7 @@ export function HomeCalendarSection({
             }}
           >
             <h3>{draft.source === 'local' ? '编辑安排' : '安排周任务'}</h3>
+            {edited && 'imported' in edited && edited.imported && <p className="home-focus-empty">来源：企微导入</p>}
             {draft.source === 'weekly' && edited && (
               <p className="home-planner-editor-title">
                 {edited.title} <small>{edited.scheduledWeek}</small>
@@ -853,6 +887,33 @@ export function HomeCalendarSection({
             {renderFollowUps(selected)}
           </section>
         )}
+        <details
+          className="home-planner-pool home-pending-imports"
+          onToggle={(event) => {
+            if (event.currentTarget.open) setPendingVisited(true);
+          }}
+        >
+          <summary ref={pendingSummary}>未排期企微事项{view && `（${view.pending?.length ?? 0}）`}</summary>
+          {pendingVisited && (
+            <Suspense
+              fallback={
+                <p className="home-focus-empty" role="status">
+                  正在打开未排期事项…
+                </p>
+              }
+            >
+              <PendingImports
+                view={view}
+                selectedDate={selected}
+                busy={busy}
+                readError={readError}
+                apply={apply}
+                onScheduled={setSelection}
+                onDismiss={() => pendingSummary.current?.focus()}
+              />
+            </Suspense>
+          )}
+        </details>
       </section>
 
       <section className="home-focus-calendar home-planner-focus" aria-labelledby="home-planner-focus-title">
@@ -901,6 +962,7 @@ export function HomeCalendarSection({
                     {item.time ?? '全天'}
                     {item.kind === 'meeting' && ' · 会议'}
                     {item.source === 'weekly' && ' · 周任务'}
+                    {item.imported && ' · 企微导入'}
                     {item.date < todayKey && ' · 已逾期'}
                   </small>
                 </button>
@@ -944,6 +1006,7 @@ export function HomeCalendarSection({
                   <small>
                     {item.date}
                     {item.source === 'weekly' && ' · 周任务'}
+                    {item.imported && ' · 企微导入'}
                   </small>
                 </li>
               ))}

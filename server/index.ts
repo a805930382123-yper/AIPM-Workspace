@@ -85,7 +85,9 @@ import { BlueprintStudioRuns } from '../services/product-blueprints/studio-runs.
 import { WeeklyPlanStore } from '../services/weekly-plans/store.ts';
 import { registerWeeklyPlanRoutes } from './weekly-plans-api.ts';
 import { PlannerStore } from '../services/planner/store.ts';
+import { PersonalWeeklyStore } from '../services/planner/personal-weekly.ts';
 import { registerPlannerRoutes } from './planner-api.ts';
+import { registerPersonalWeeklyRoutes } from './personal-weekly-api.ts';
 import { WorkAnalysisRuns } from '../services/work-items/analysis-runs.ts';
 import { NewsService } from '../services/news/service.ts';
 import { readNewsSources } from '../services/news/sources.ts';
@@ -381,6 +383,8 @@ const learningMap = new LearningMapStore(root, wikiStore, visibility);
 const workInsights = new WorkInsightStore(root, store, workItems, productBlueprints, visibility);
 await workInsights.initialize();
 const weeklyPlans = new WeeklyPlanStore(root, productBlueprints, workItems, metadata, visibility);
+const planner = new PlannerStore(root, weeklyPlans);
+const personalWeekly = new PersonalWeeklyStore(root, { planner, weeklyPlans, workItems, raws: store });
 const blueprintAiRuns = new BlueprintAiRuns(root, (id) => productBlueprints.getForAi(id), store, providerFactory);
 const blueprintStudio = new BlueprintStudioRuns(
   root,
@@ -410,7 +414,11 @@ const weeklyTask = createWeeklyReview(weeklyReviews, {
   lint: lintSnapshots,
   inspections: knowledgeInspections,
   reminders,
-  weeklyPlans,
+  weeklyPlans: {
+    automationSnapshot: () => weeklyPlans.automationSnapshot(),
+    visibleSnapshot: () => weeklyPlans.plannerSnapshot(),
+  },
+  personal: personalWeekly,
   get automation() {
     return automation;
   },
@@ -446,7 +454,8 @@ await automation.initialize();
 registerAutomationRoutes(app, automation, pipeline, wikiHealth, reminders, { store: weeklyReviews, task: weeklyTask });
 registerWorkInsightBoundary(app, (req) => canWriteWeek(req));
 registerLearningMapBoundary(app, (req) => canWriteWeek(req));
-registerPlannerRoutes(app, new PlannerStore(root, weeklyPlans), (req) => canWriteWeek(req));
+registerPlannerRoutes(app, planner, (req) => canWriteWeek(req));
+registerPersonalWeeklyRoutes(app, personalWeekly);
 app.use(express.json({ limit: '3mb', strict: true }));
 // Resolve a provider only for routes that actually start AI work. A broken optional config file
 // must not prevent the manual workspace or unrelated read APIs from starting/responding.

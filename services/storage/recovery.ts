@@ -27,6 +27,7 @@ import { autoCommitDirectory, isAutoCommit } from '../wiki/auto-commit.ts';
 import { isWikiTaxonomy, wikiTaxonomyFile } from '../wiki/category-taxonomy.ts';
 import { isKnowledgeConversation, knowledgeConversationDirectory } from '../llm/knowledge-conversations.ts';
 import { isPlannerRecord, plannerDirectory, plannerFilename } from '../planner/validation.ts';
+import { isPersonalRecord, personalWeeklyDirectory } from '../planner/personal-record.ts';
 export type RecoveryIssue = { id: string; kind: string; reason: 'read' | 'parse' | 'shape' | 'directory' };
 const directories = [
   ['wiki', 'knowledge/wiki'],
@@ -38,6 +39,7 @@ const directories = [
   ['wiki-taxonomy', 'state'],
   ['knowledge-conversations', knowledgeConversationDirectory],
   ['planner', plannerDirectory],
+  ['personal-weekly', personalWeeklyDirectory],
   ['learning-map', 'state/learning-map'],
   ['raw-state', 'state/raw-processing'],
   ['jobs', 'state/extraction-jobs'],
@@ -81,6 +83,7 @@ function validShape(kind: string, v: unknown, id: string) {
   if (kind === 'wiki-taxonomy') return isWikiTaxonomy(v);
   if (kind === 'knowledge-conversations') return isKnowledgeConversation(v, id);
   if (kind === 'planner') return id + '.json' === plannerFilename && isPlannerRecord(v);
+  if (kind === 'personal-weekly') return isPersonalRecord(v, id);
   if (kind === 'commits') return isCommitManifest(x);
   if (kind === 'workflow-commits') return isWorkflowManifest(x);
   if (kind === 'prompt-drafts') return validStoredDraft(v, id);
