@@ -1,3 +1,5 @@
+import type { BusinessMode } from './business.ts';
+
 export type SpaceRef =
   | { kind: 'raw' | 'wiki' | 'meeting' | 'work' | 'blueprint' | 'weekly' | 'local'; id: string }
   | { kind: 'news'; id: string; date: string; section: 'ai' | 'fmcg' };
@@ -13,9 +15,10 @@ export type SpaceSource = {
 export type SpaceSummary = { id: string; title: string; updatedAt: string; blocked?: boolean };
 export type Target = { endpoint: 'primary' | 'backup'; tier: 'light' | 'heavy' };
 export type ModelOption = Target & { label: string; model: string };
-export type Mode = 'discuss' | 'organize' | 'rewrite';
+export type Mode = 'discuss' | 'organize' | 'rewrite' | BusinessMode;
 export type Span = { start: number; end: number };
 export type Ask = { mode: Mode; target: Target; text: string; refs: SpaceRef[]; history: boolean; selection?: Span };
+export const emptyQuestionText = '（本轮未补充问题）';
 export type SpaceReply = {
   facts: string[];
   summary: string;

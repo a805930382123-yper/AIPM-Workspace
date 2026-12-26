@@ -3,6 +3,7 @@ import { validNewsDate } from '../news/service.ts';
 import { explicitCustomerClues } from '../search/knowledge-retrieval.ts';
 import { StorageError } from '../storage/files.ts';
 import { isRecord, isUuid } from '../storage/record-validators.ts';
+import { businessModes, isBusinessMode } from './business.ts';
 import { createSpaceModels, type SpaceModelDependencies } from './model.ts';
 import {
   assertCompatibleCustomers,
@@ -11,7 +12,7 @@ import {
   spaceRefKey,
   type SpaceSourceDependencies,
 } from './sources.ts';
-import type { SpaceContext, SpaceLineage, SpaceRef, SpaceReply } from './types.ts';
+import { emptyQuestionText, type SpaceContext, type SpaceLineage, type SpaceRef, type SpaceReply } from './types.ts';
 
 export type { SpaceContext } from './types.ts';
 export { isSpaceReply } from './model.ts';
@@ -151,15 +152,16 @@ export function createSpaceContext(deps: SpaceModelDependencies & SpaceSourceDep
       if (!ask.refs.every(isSpaceRef) || new Set(ask.refs.map(spaceRefKey)).size !== ask.refs.length) {
         throw new StorageError('SPACE_INVALID_REFERENCE', '本轮参考来源重复或无效。', 400);
       }
-      const { mode, text: question, selection } = ask;
-      if (
-        mode === 'rewrite' &&
-        (!selection || selection.end > view.draft.body.length || selection.start >= selection.end)
-      ) {
+      const { mode, text: question } = ask;
+      const selection = mode === 'rewrite' || mode === 'review' ? ask.selection : undefined;
+      const business = isBusinessMode(mode);
+      if (mode === 'rewrite' && !selection) {
         throw new StorageError('SPACE_INVALID_REQUEST', '请选择需要改写的草稿文字。', 400);
       }
-      const selectedText =
-        mode === 'rewrite' && selection ? view.draft.body.slice(selection.start, selection.end) : undefined;
+      const selectedText = selection && view.draft.body.slice(selection.start, selection.end);
+      if (selection && (selection.end > view.draft.body.length || !selectedText?.trim())) {
+        throw new StorageError('SPACE_INVALID_REQUEST', '请选择有效的草稿选段。', 400);
+      }
       const guards = view.messages.flatMap((turn) => (turn.role === 'assistant' && turn.lineage ? [turn.lineage] : []));
       const attached = new Set(view.sources.map(({ ref }) => spaceRefKey(ref)));
       const prepared = await model.prepare(view, ask, async () => {
@@ -215,14 +217,23 @@ export function createSpaceContext(deps: SpaceModelDependencies & SpaceSourceDep
             const historicCustomers = [...explicitCustomerClues(prior.text), ...replyCustomerClues(answer)];
             if (historicCustomers.some((name) => !customers.has(hash(name)))) continue;
             history.unshift({
-              question: excerptText(prior.text),
+              question: prior.text === emptyQuestionText ? '' : excerptText(prior.text),
               summary: excerptText(answer.summary),
               sourceNumbers: numbers as number[],
             });
           }
         }
+        if (business && !question.trim() && !selectedText && !sources.length && !history.length) {
+          throw new StorageError('SPACE_INVALID_REQUEST', '请补充本轮问题，或选择一项可用于本轮的内容。', 400);
+        }
         return {
-          input: { task: taskNames[mode], question, selectedText, sources, history },
+          input: {
+            task: business ? businessModes[mode].label : taskNames[mode],
+            question,
+            selectedText,
+            sources,
+            history,
+          },
           sourceFingerprint: fingerprint(ask.refs),
           lineage,
         };

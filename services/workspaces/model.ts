@@ -4,6 +4,8 @@ import { ProviderRouter, type LlmAttemptLedger, type resolveRouterConfig } from 
 import { validateSchema, type JsonSchemaNode } from '../llm/schema-validator.ts';
 import { StorageError } from '../storage/files.ts';
 import { isRecord } from '../storage/record-validators.ts';
+import { businessModel, type WorkspaceModelInput } from './business-model.ts';
+import { isBusinessMode } from './business.ts';
 import type { Ask, ModelOption, SpaceLineage, SpaceReply, SpaceView, Target } from './types.ts';
 
 export type SpaceModelDependencies = {
@@ -75,11 +77,13 @@ export function createSpaceModels({ loadRouting, llmAttempts }: SpaceModelDepend
     async prepare(
       view: Pick<SpaceView, 'id' | 'revision'>,
       ask: Ask,
-      readContent: () => Promise<{ input: object; sourceFingerprint?: string; lineage: SpaceLineage }>,
+      readContent: () => Promise<{ input: WorkspaceModelInput; sourceFingerprint?: string; lineage: SpaceLineage }>,
     ) {
       const { endpoint, tier } = ask.target;
       const [current, { input, sourceFingerprint, lineage }] = await Promise.all([routing(), readContent()]);
       const content = JSON.stringify(input, null, 2);
+      const business = isBusinessMode(ask.mode) ? businessModel(ask.mode, input) : undefined;
+      const instruction = business?.system ?? system;
       const configured = current?.[endpoint];
       if (!configured) throw new StorageError('SPACE_MODEL_UNAVAILABLE', '请选择当前可用的模型配置。', 400);
       const model = describe(configured, ask.target);
@@ -95,7 +99,7 @@ export function createSpaceModels({ loadRouting, llmAttempts }: SpaceModelDepend
             view.id,
             view.revision,
             ask,
-            system,
+            instruction,
             model,
             provider.cacheIdentity,
             configured.timeoutMs,
@@ -137,13 +141,13 @@ export function createSpaceModels({ loadRouting, llmAttempts }: SpaceModelDepend
           try {
             completion = await router.complete({
               purpose: 'knowledge',
-              system,
+              system: instruction,
               user: content,
               tier,
               signal,
               singleAttempt: true,
               maxOutputBytes: 96 * 1024,
-              structuredOutput: { name: 'workspace_reply', schema: replySchema },
+              structuredOutput: business?.output ?? { name: 'workspace_reply', schema: replySchema },
             });
           } catch (error) {
             if (signal.aborted || (error instanceof LlmError && error.code === 'LLM_CANCELLED')) throw cancelled();
@@ -161,6 +165,7 @@ export function createSpaceModels({ loadRouting, llmAttempts }: SpaceModelDepend
           } catch {
             throw invalidReply();
           }
+          if (business) answer = business.parse(answer);
           if (!isSpaceReply(answer)) throw invalidReply();
           const verified = await readContent().catch(() => undefined);
           if (signal.aborted) throw cancelled();

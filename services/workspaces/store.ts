@@ -11,15 +11,16 @@ import {
   type Receipt,
   type WorkspaceRecord,
 } from './record.ts';
-import type {
-  Ask,
-  SpaceContext,
-  SpaceLineage,
-  SpaceMessage,
-  SpaceRef,
-  SpaceSource,
-  SpaceSummary,
-  SpaceView,
+import {
+  emptyQuestionText,
+  type Ask,
+  type SpaceContext,
+  type SpaceLineage,
+  type SpaceMessage,
+  type SpaceRef,
+  type SpaceSource,
+  type SpaceSummary,
+  type SpaceView,
 } from './types.ts';
 import {
   askInput,
@@ -337,6 +338,9 @@ export class WorkspaceStore {
           );
           if (!message || !message.answer.suggestion.trim()) invalid('请选择一条可采纳的草稿建议。');
           if (message.adopted) conflict('这条建议已采纳。');
+          if (message.mode === 'review' && record.draft.revision !== message.draftRevision) {
+            conflict('草稿已改变。这条评审针对旧稿，请核对最新草稿并重新评审。');
+          }
           const { body, questions } = record.draft;
           const { selection, answer } = message;
           let nextBody: string;
@@ -379,7 +383,7 @@ export class WorkspaceStore {
       if (adoptedRefs(record).some((ref) => !selected.has(refKey(ref)))) {
         throw new StorageError(
           'SPACE_SOURCE_FORBIDDEN',
-          '改写含已采纳内容的草稿时，请先关联并选择其获准外送的原参考来源。',
+          '发送含已采纳内容的草稿选段时，请先关联并选择其获准外送的原参考来源。',
           403,
         );
       }
@@ -460,7 +464,7 @@ export class WorkspaceStore {
         const operation = receipt(latest, operationId, checksum);
         if (operation?.kind !== 'ask' || operation.state !== 'pending') conflict('本次确认已失效。');
         const { selection, preview, sourceFingerprint } = prepared;
-        latest.messages.push(userMessage(ask.text), {
+        latest.messages.push(userMessage(ask.text.trim() ? ask.text : emptyQuestionText), {
           id: randomUUID(),
           at: new Date().toISOString(),
           role: 'assistant',
@@ -471,7 +475,7 @@ export class WorkspaceStore {
           mode: ask.mode,
           draftRevision: reserved.draftRevision,
           ...(sourceFingerprint ? { sourceFingerprint } : {}),
-          ...(selection ? { selection } : {}),
+          ...(ask.mode === 'rewrite' && selection ? { selection } : {}),
           ...(usage ? { usage } : {}),
         });
         const checked = await this.check(latest);

@@ -1,13 +1,16 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import type {
-  Ask,
-  DraftInput,
-  Mode,
-  ModelOption,
-  Preview,
-  SpaceCommand,
-  SpaceMessage,
-  Span,
+import ReactMarkdown from 'react-markdown';
+import { businessModes, isBusinessMode, localBusinessDraft } from '../../../services/workspaces/business';
+import {
+  emptyQuestionText,
+  type Ask,
+  type DraftInput,
+  type Mode,
+  type ModelOption,
+  type Preview,
+  type SpaceCommand,
+  type SpaceMessage,
+  type Span,
 } from '../../../services/workspaces/types';
 import { askSpace, exportSpace, getSpace, getSpaceModels, previewSpaceAsk } from '../../api/workspaces';
 import { Icon } from '../../components/Icon';
@@ -16,12 +19,23 @@ import { SpaceSources, sourceKey } from './SpaceSources';
 import { useRecentSpaces } from './useRecentSpaces';
 import { useSpaceSession } from './useSpaceSession';
 
-const modes: Record<Mode, string> = { discuss: '讨论', organize: '轻量整理', rewrite: '改写选段' };
+const modes = { discuss: '讨论', organize: '轻量整理', rewrite: '改写选段' } as const;
+const modeName = (mode: Mode) => (isBusinessMode(mode) ? businessModes[mode].label : modes[mode]);
+const businessChoices = Object.entries(businessModes).filter(([key]) => key !== 'review');
 const modelKey = (option: ModelOption) => `${option.endpoint}/${option.tier}`;
 const modelName = (option: ModelOption) =>
   `${option.endpoint === 'primary' ? '主端点' : '备用端点'} / ${option.tier === 'heavy' ? '专业' : '轻量'} / ${option.model}`;
 type AnswerMessage = Extract<SpaceMessage, { role: 'assistant' }>;
+type UserMessage = Extract<SpaceMessage, { role: 'user' }>;
+type SelectedText = Span & { original: string };
 type Confirmation = { request: { revision: string; ask: Ask }; preview: Preview; sources: string; operationId: string };
+type LocalPreview = { markdown: string; basis: string; sources: string };
+
+function lineRange(body: string, { start, end }: Span) {
+  const first = body.slice(0, start).split('\n').length;
+  const last = body.slice(0, end - 1).split('\n').length;
+  return first === last ? `第 ${first} 行` : `第 ${first}–${last} 行`;
+}
 
 export function WorkspaceEditor({
   spaceId,
@@ -41,11 +55,15 @@ export function WorkspaceEditor({
   const [switching, setSwitching] = useState(false);
   const [modelList, setModelList] = useState<Awaited<ReturnType<typeof getSpaceModels>> | null>(null);
   const [target, setTarget] = useState('');
-  const [mode, setMode] = useState<Mode>('discuss');
+  const [task, setTask] = useState<Exclude<Mode, 'review'>>('discuss');
+  const [reviewing, setReviewing] = useState(false);
   const [history, setHistory] = useState(true);
+  const [businessHistory, setBusinessHistory] = useState(false);
   const [refs, setRefs] = useState<string[]>([]);
-  const [selection, setSelection] = useState<Span & { original: string }>();
+  const [selection, setSelection] = useState<SelectedText>();
+  const [reviewSpan, setReviewSpan] = useState<SelectedText>();
   const [confirmation, setConfirmation] = useState<Confirmation>();
+  const [localPreview, setLocalPreview] = useState<LocalPreview>();
   const [candidateId, setCandidateId] = useState<string>();
   const [settings, setSettings] = useState(false);
   const [resolve, setResolve] = useState(false);
@@ -54,12 +72,32 @@ export function WorkspaceEditor({
   const composer = useRef<HTMLTextAreaElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const feed = useRef<HTMLDivElement>(null);
+  const mode = reviewing ? 'review' : task;
+  const business = isBusinessMode(mode) ? businessModes[mode] : undefined;
+  const hasText = Boolean(text.trim());
+  const includeHistory = mode !== 'rewrite' && (business ? businessHistory : history);
+  const selectedSources = view?.sources.filter(
+    (item) => item.sendable && !item.unavailable && refs.includes(sourceKey(item.ref)),
+  );
+  const activeSpan = mode === 'review' ? reviewSpan : mode === 'rewrite' ? selection : undefined;
+  const spanChanged = Boolean(
+    activeSpan && draft?.body.slice(activeSpan.start, activeSpan.end) !== activeSpan.original,
+  );
+  const reviewLines = reviewSpan && draft && !spanChanged ? lineRange(draft.body, reviewSpan) : '';
+  const recentRecord =
+    business && !hasText && !activeSpan
+      ? [...(view?.messages ?? [])]
+          .reverse()
+          .find((message): message is UserMessage => message.role === 'user' && message.text !== emptyQuestionText)
+          ?.text
+      : undefined;
   const defaultOption = modelList?.options.find((option) => option.tier === 'heavy') ?? modelList?.options[0];
   const chosen =
     modelList?.options.find((option) => modelKey(option) === target) ??
     modelList?.options.find(
       (option) =>
-        option.endpoint === defaultOption?.endpoint && option.tier === (mode === 'discuss' ? 'heavy' : 'light'),
+        option.endpoint === defaultOption?.endpoint &&
+        option.tier === (mode === 'discuss' || business ? 'heavy' : 'light'),
     ) ??
     defaultOption;
   const sourcesSignature = JSON.stringify(view?.sources);
@@ -69,13 +107,31 @@ export function WorkspaceEditor({
   const candidate = view?.messages.find(
     (message): message is AnswerMessage => message.id === candidateId && message.role === 'assistant',
   );
-  const stale = Boolean(
-    candidate?.selection && view && (candidate.draftRevision !== view.draft.revision || contentChanged),
-  );
+  const outdated = (message: AnswerMessage) =>
+    Boolean(
+      (message.selection || message.mode === 'review') &&
+      view &&
+      (message.draftRevision !== view.draft.revision || contentChanged),
+    );
+  const stale = Boolean(candidate && outdated(candidate));
   const atLimit = Boolean(view && view.limit !== null && view.calls >= view.limit);
+  const hasModelInput =
+    mode === 'rewrite'
+      ? hasText && activeSpan
+      : hasText ||
+        (business &&
+          (activeSpan ||
+            selectedSources?.length ||
+            (includeHistory && view?.messages.some(({ role }) => role === 'assistant'))));
+  const canPreview = Boolean(chosen && !atLimit && !conflict && !spanChanged && hasModelInput);
   const messageCount = view?.messages.length ?? 0;
   const showPreview =
-    confirmation && confirmation.request.revision === view?.revision && confirmation.sources === sourcesSignature;
+    confirmation &&
+    confirmation.request.revision === view?.revision &&
+    confirmation.sources === sourcesSignature &&
+    (confirmation.request.ask.mode !== 'review' || !confirmation.request.ask.selection || !contentChanged);
+  const showLocalPreview = localPreview && localPreview.sources === sourcesSignature && !spanChanged;
+  const localBody = showLocalPreview && draft ? [draft.body, localPreview.markdown].filter(Boolean).join('\n\n') : '';
 
   useEffect(() => {
     const controller = new AbortController();
@@ -141,15 +197,15 @@ export function WorkspaceEditor({
 
   async function prepare(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!chosen || !text.trim() || atLimit || conflict || (mode === 'rewrite' && !selection)) return;
+    if (!chosen || !canPreview) return;
     setNotice('');
     setConfirmation(undefined);
     const result = await session.execute('preview', async (latest, signal) => {
       const ready = await session.flush(latest, signal);
       if (ready.blocked) return;
-      const range = mode === 'rewrite' && selection ? { start: selection.start, end: selection.end } : undefined;
-      if (range && ready.draft.body.slice(range.start, range.end) !== selection?.original)
-        throw Error('草稿选段已变化，请重新选择想改写的文字。');
+      const range = activeSpan && { start: activeSpan.start, end: activeSpan.end };
+      if (activeSpan && ready.draft.body.slice(activeSpan.start, activeSpan.end) !== activeSpan.original)
+        throw Error('草稿选段已变化，请重新选择文字。');
       const ask: Ask = {
         mode,
         text,
@@ -157,7 +213,7 @@ export function WorkspaceEditor({
         refs: ready.sources
           .filter((item) => item.sendable && !item.unavailable && refs.includes(sourceKey(item.ref)))
           .map((item) => item.ref),
-        history: mode !== 'rewrite' && history,
+        history: includeHistory,
         ...(range ? { selection: range } : {}),
       };
       const request = { revision: ready.revision, ask };
@@ -210,7 +266,10 @@ export function WorkspaceEditor({
     setCompareFailure('');
     const result = await session.execute('command', async (latest, signal) => {
       const saved = await session.flush(latest, signal);
-      if (saved.blocked || (message.selection && saved.draft.revision !== message.draftRevision))
+      if (
+        saved.blocked ||
+        ((message.selection || message.mode === 'review') && saved.draft.revision !== message.draftRevision)
+      )
         throw Error('草稿已更新，请重新比较。');
       return session.mutate(saved, { type: 'adopt', messageId: message.id }, signal);
     });
@@ -243,6 +302,30 @@ export function WorkspaceEditor({
     session.updateDraft(value);
   }
 
+  function previewLocal() {
+    if (!isBusinessMode(mode) || spanChanged) return;
+    const basis =
+      [reviewSpan && `草稿选段（${reviewLines}）`, hasText ? '当前讨论输入' : recentRecord && '最近一条有文字的记录']
+        .filter(Boolean)
+        .join('和') || '通用业务框架';
+    const input = [activeSpan?.original, hasText ? text : recentRecord].filter(Boolean).join('\n\n');
+    setLocalPreview({
+      markdown: `${localBusinessDraft(mode, input)}\n\n本机建议使用${basis}。`,
+      basis,
+      sources: sourcesSignature,
+    });
+  }
+
+  async function appendLocal() {
+    if (!localBody || localBody.length > 60000 || !draft || action || conflict) return;
+    const cursor = localBody.length;
+    draftEdit({ body: localBody, questions: draft.questions, cursor });
+    setLocalPreview(undefined);
+    moveToEditor(cursor);
+    const saved = await session.save();
+    if (saved && !saved.blocked) setNotice('本机建议已追加到草稿。');
+  }
+
   function readSelection(target: HTMLTextAreaElement) {
     const { selectionStart, selectionEnd } = target;
     const original = target.value.slice(selectionStart, selectionEnd);
@@ -252,9 +335,19 @@ export function WorkspaceEditor({
   }
 
   function rewrite() {
-    setMode('rewrite');
+    setTask('rewrite');
+    setReviewing(false);
+    setReviewSpan(undefined);
     switchPane('talk');
     window.requestAnimationFrame(() => composer.current?.focus({ preventScroll: true }));
+  }
+
+  function openReview(span?: SelectedText) {
+    setLocalPreview(undefined);
+    setReviewing(true);
+    setReviewSpan(span);
+    switchPane('talk');
+    window.requestAnimationFrame(() => composer.current?.focus());
   }
 
   return (
@@ -307,6 +400,11 @@ export function WorkspaceEditor({
       {!view?.blocked && view && confirmation && !showPreview && (
         <p className="p2-banner" role="status">
           空间或资料已更新，请重新预览发送内容。
+        </p>
+      )}
+      {!view?.blocked && view && localPreview && !showLocalPreview && (
+        <p className="p2-banner" role="status">
+          资料或所选文字已更新，请重新预览本机建议。
         </p>
       )}
       {!view ? (
@@ -373,7 +471,7 @@ export function WorkspaceEditor({
                         <article className="p2-message p2-message-user" key={message.id}>
                           <h3>你的记录</h3>
                           <p>{message.text}</p>
-                          {chosen && (
+                          {message.text !== emptyQuestionText && (
                             <button
                               type="button"
                               className="p2-text p2-bring"
@@ -394,6 +492,7 @@ export function WorkspaceEditor({
                               )?.title ?? '已解除关联的资料',
                           )}
                           busy={Boolean(action)}
+                          oldReview={message.mode === 'review' && !message.adopted && outdated(message)}
                           onCompare={() => void compare(message.id)}
                         />
                       ),
@@ -403,11 +502,77 @@ export function WorkspaceEditor({
                   )}
                 </div>
                 <form className="p2-composer" onSubmit={(event) => void prepare(event)}>
+                  <div className="p3-task-bar">
+                    <label>
+                      当前任务
+                      <select
+                        value={mode}
+                        disabled={Boolean(action)}
+                        onChange={(event) => {
+                          setTask(event.target.value as typeof task);
+                          setReviewing(false);
+                          setReviewSpan(undefined);
+                          setLocalPreview(undefined);
+                        }}
+                      >
+                        {Object.entries(modes).map(([key, label]) => (
+                          <option key={key} value={key}>
+                            {label}
+                          </option>
+                        ))}
+                        <optgroup label="业务工具">
+                          {businessChoices.map(([key, value]) => (
+                            <option key={key} value={key}>
+                              {value.label}
+                            </option>
+                          ))}
+                        </optgroup>
+                        {reviewing && (
+                          <option value="review" disabled>
+                            深度评审
+                          </option>
+                        )}
+                      </select>
+                    </label>
+                    <button
+                      type="button"
+                      className="p2-quiet p3-review-button"
+                      disabled={Boolean(action)}
+                      aria-pressed={reviewing}
+                      onClick={() => {
+                        setLocalPreview(undefined);
+                        if (reviewing) {
+                          setReviewing(false);
+                          setReviewSpan(undefined);
+                        } else openReview();
+                      }}
+                    >
+                      <Icon name="search" /> 深度评审
+                    </button>
+                  </div>
+                  {business && !reviewSpan && (
+                    <p className="p3-task-hint">
+                      {reviewing ? '写一句要核对的判断，或到草稿里选择文字后点「评审选段」。' : business.hint}
+                    </p>
+                  )}
+                  {reviewing && reviewSpan && (
+                    <div className="p3-review-target">
+                      <div>
+                        <p>{spanChanged ? '草稿选段已变化，请重新选择。' : `评审选段 · 草稿${reviewLines}`}</p>
+                        {!spanChanged && <blockquote>{reviewSpan.original}</blockquote>}
+                      </div>
+                      <button type="button" className="p2-text" disabled={Boolean(action)} onClick={() => openReview()}>
+                        改评问题
+                      </button>
+                    </div>
+                  )}
                   {mode === 'rewrite' && (
                     <p className="p2-selection">
-                      {selection
-                        ? `已选 ${selection.end - selection.start} 字，发送时会附上该选段。`
-                        : '先到草稿里选择一段文字。'}
+                      {spanChanged
+                        ? '草稿选段已变化，请重新选择文字。'
+                        : selection
+                          ? `已选 ${selection.end - selection.start} 字，发送时会附上该选段。`
+                          : '先到草稿里选择一段文字。'}
                     </p>
                   )}
                   <textarea
@@ -416,28 +581,32 @@ export function WorkspaceEditor({
                     value={text}
                     maxLength={4000}
                     aria-label="讨论输入"
-                    placeholder={mode === 'rewrite' ? '希望这段文字怎么改？' : '继续记想法，或问一个具体问题…'}
+                    placeholder={
+                      mode === 'rewrite'
+                        ? '希望这段文字怎么改？'
+                        : reviewing
+                          ? reviewSpan
+                            ? '可补一句想重点核对的地方…'
+                            : '写下想核对的判断或问题…'
+                          : business
+                            ? '补一句当前的问题，或从记录带入…'
+                            : '继续记想法，或问一个具体问题…'
+                    }
                     onChange={(event) => session.updateText(event.target.value)}
                   />
                   {chosen ? (
                     <details className="p2-model-options">
                       <summary>
-                        {modes[mode]} <span>{modelName(chosen)}</span>
+                        模型与用量 <span>{modelName(chosen)}</span>
                       </summary>
                       <div className="p2-option-fields">
                         <label>
-                          任务{' '}
-                          <select value={mode} onChange={(event) => setMode(event.target.value as Mode)}>
-                            {Object.entries(modes).map(([key, label]) => (
-                              <option key={key} value={key}>
-                                {label}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                        <label>
                           模型{' '}
-                          <select value={modelKey(chosen)} onChange={(event) => setTarget(event.target.value)}>
+                          <select
+                            value={modelKey(chosen)}
+                            disabled={Boolean(action)}
+                            onChange={(event) => setTarget(event.target.value)}
+                          >
                             {modelList?.options.map((model) => (
                               <option key={modelKey(model)} value={modelKey(model)}>
                                 {modelName(model)}
@@ -449,8 +618,9 @@ export function WorkspaceEditor({
                           <label className="p2-check">
                             <input
                               type="checkbox"
-                              checked={history}
-                              onChange={(event) => setHistory(event.target.checked)}
+                              checked={includeHistory}
+                              disabled={Boolean(action)}
+                              onChange={(event) => (business ? setBusinessHistory : setHistory)(event.target.checked)}
                             />{' '}
                             附上允许发送的近期讨论
                           </label>
@@ -471,28 +641,33 @@ export function WorkspaceEditor({
                     )
                   )}
                   {atLimit && chosen && <p className="p2-model-warning">已达到本空间调用上限。</p>}
+                  {recentRecord && <p className="p3-task-hint">本机建议将使用最近一条有文字的记录。</p>}
                   <div className="p2-composer-actions">
                     <button
                       type="button"
-                      className={chosen ? 'p2-quiet' : 'p2-primary'}
-                      disabled={Boolean(action) || !text.trim()}
+                      className={chosen || business ? 'p2-quiet' : 'p2-primary'}
+                      disabled={Boolean(action) || !hasText}
                       onClick={() => void note()}
                     >
                       保存记录
                     </button>
+                    {business && (
+                      <button
+                        type="button"
+                        className={canPreview ? 'p2-quiet' : 'p2-primary'}
+                        disabled={Boolean(action) || spanChanged}
+                        onClick={previewLocal}
+                      >
+                        预览本机建议
+                      </button>
+                    )}
                     {action === 'ask' ? (
                       <button type="button" className="p2-quiet" onClick={session.cancel}>
                         取消调用
                       </button>
                     ) : (
                       chosen && (
-                        <button
-                          type="submit"
-                          className="p2-primary"
-                          disabled={
-                            Boolean(action) || !text.trim() || atLimit || conflict || (mode === 'rewrite' && !selection)
-                          }
-                        >
+                        <button type="submit" className="p2-primary" disabled={Boolean(action) || !canPreview}>
                           {action === 'preview' ? '正在准备预览…' : '预览发送'}
                         </button>
                       )
@@ -539,10 +714,20 @@ export function WorkspaceEditor({
                       event.currentTarget.setSelectionRange(draft.cursor, draft.cursor);
                   }}
                 />
-                {selection && chosen && (
+                {selection && draft.body.slice(selection.start, selection.end) === selection.original && (
                   <div className="p2-caret-tools">
-                    <button className="p2-quiet" onClick={rewrite}>
-                      改写选段
+                    {chosen && (
+                      <button type="button" className="p2-quiet" disabled={Boolean(action)} onClick={rewrite}>
+                        改写选段
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="p2-quiet"
+                      disabled={Boolean(action)}
+                      onClick={() => openReview(selection)}
+                    >
+                      评审选段
                     </button>
                   </div>
                 )}
@@ -575,7 +760,7 @@ export function WorkspaceEditor({
             {showPreview && (
               <SpaceDialog title="确认发送内容" onClose={() => setConfirmation(undefined)}>
                 <p>
-                  {modes[confirmation.request.ask.mode]} / {modelName(confirmation.preview.model)}
+                  {modeName(confirmation.request.ask.mode)} / {modelName(confirmation.preview.model)}
                 </p>
                 <p>{confirmation.preview.cost}</p>
                 <pre className="p2-exact" aria-label="实际发送内容" tabIndex={0}>
@@ -591,12 +776,45 @@ export function WorkspaceEditor({
                 </footer>
               </SpaceDialog>
             )}
+            {showLocalPreview && (
+              <SpaceDialog title="本机建议预览" onClose={() => setLocalPreview(undefined)}>
+                <p className="p3-preview-basis">使用{localPreview.basis}</p>
+                <BusinessMarkdown text={localPreview.markdown} />
+                {localBody.length > 60000 && <p role="status">追加后手稿将超过 60,000 字，请先缩短草稿。</p>}
+                {conflict && <p role="status">请先核对草稿的新版本。</p>}
+                <footer>
+                  <button type="button" data-focus onClick={() => setLocalPreview(undefined)}>
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    className="p2-primary"
+                    disabled={Boolean(action) || conflict || localBody.length > 60000}
+                    onClick={() => void appendLocal()}
+                  >
+                    追加到草稿
+                  </button>
+                </footer>
+              </SpaceDialog>
+            )}
             {candidate && !candidate.adopted && (
               <SpaceDialog
-                title={candidate.selection ? '比较改写' : '查看候选建议'}
+                title={
+                  candidate.selection
+                    ? '比较改写'
+                    : isBusinessMode(candidate.mode)
+                      ? `${modeName(candidate.mode)}建议`
+                      : '查看候选建议'
+                }
                 onClose={() => setCandidateId(undefined)}
               >
-                {stale && <p className="p2-banner">草稿已有新编辑，这条建议可供对照。</p>}
+                {stale && (
+                  <p className="p2-banner">
+                    {candidate.mode === 'review'
+                      ? '这条评审针对旧稿。请核对当前草稿后重新评审。'
+                      : '草稿已有新编辑，这条建议可供对照。'}
+                  </p>
+                )}
                 {compareFailure && <p role="alert">{compareFailure}</p>}
                 <div className="p2-compare" data-comparison={Boolean(candidate.selection)}>
                   {candidate.selection && (
@@ -608,10 +826,14 @@ export function WorkspaceEditor({
                     </div>
                   )}
                   <div>
-                    <h3>{candidate.selection ? '建议改为' : '拟追加到草稿'}</h3>
-                    <pre className="p2-exact" tabIndex={0}>
-                      {candidate.answer.suggestion}
-                    </pre>
+                    <h3>{candidate.selection ? '建议改为' : stale ? '旧稿建议' : '拟追加到草稿'}</h3>
+                    {isBusinessMode(candidate.mode) ? (
+                      <BusinessMarkdown text={candidate.answer.suggestion} />
+                    ) : (
+                      <pre className="p2-exact" tabIndex={0}>
+                        {candidate.answer.suggestion}
+                      </pre>
+                    )}
                   </div>
                 </div>
                 <footer>
@@ -690,21 +912,33 @@ export function WorkspaceEditor({
   );
 }
 
+function BusinessMarkdown({ text }: { text: string }) {
+  return (
+    <div className="p3-business-result" tabIndex={0} aria-label="建议正文">
+      <ReactMarkdown skipHtml disallowedElements={['a', 'img']} unwrapDisallowed>
+        {text}
+      </ReactMarkdown>
+    </div>
+  );
+}
+
 function Answer({
   message,
   sources,
   busy,
+  oldReview,
   onCompare,
 }: {
   message: AnswerMessage;
   sources: string[];
   busy: boolean;
+  oldReview: boolean;
   onCompare: () => void;
 }) {
   return (
     <article className="p2-message p2-message-answer">
       <h3>
-        {modes[message.mode]}{' '}
+        {modeName(message.mode)}{' '}
         <span>
           {message.model.model}
           {message.usage?.totalTokens !== undefined ? ` / ${message.usage.totalTokens} tokens` : ''}
@@ -713,7 +947,7 @@ function Answer({
       {message.answer.summary && <p>{message.answer.summary}</p>}
       {(
         [
-          ['事实', message.answer.facts],
+          [isBusinessMode(message.mode) ? '输入摘录' : '事实', message.answer.facts],
           ['推断', message.answer.inferences],
           ['待确认', message.answer.questions],
         ] as const
@@ -730,6 +964,7 @@ function Answer({
         ) : null,
       )}
       {sources.length > 0 && <p className="p2-answer-sources">参考资料 {sources.join('、')}</p>}
+      {oldReview && <p className="p3-old-review">针对旧稿</p>}
       {message.adopted ? (
         <p className="p2-adopted">已采纳</p>
       ) : (

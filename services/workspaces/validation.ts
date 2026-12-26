@@ -1,5 +1,6 @@
 import { StorageError } from '../storage/files.ts';
 import { isRecord, isUuid } from '../storage/record-validators.ts';
+import { isBusinessMode } from './business.ts';
 import { isSpaceRef } from './context.ts';
 import type { Ask, DraftInput, Mode, SpaceCommand, SpaceRef, Span, Target } from './types.ts';
 
@@ -20,7 +21,7 @@ export const messageText = (value: unknown): value is string => within(value, sp
 export const validLimit = (value: unknown): value is number | null =>
   value === null || (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0);
 export const isMode = (value: unknown): value is Mode =>
-  value === 'discuss' || value === 'organize' || value === 'rewrite';
+  value === 'discuss' || value === 'organize' || value === 'rewrite' || isBusinessMode(value);
 export function isTarget(value: unknown): value is Target {
   return (
     isRecord(value) &&
@@ -152,7 +153,8 @@ function parseAsk(value: unknown): Ask {
   if (
     !isMode(mode) ||
     !isTarget(checkedTarget) ||
-    !messageText(text) ||
+    !within(text, spaceLimits.message) ||
+    (!isBusinessMode(mode) && !text.trim()) ||
     !isRefList(refs) ||
     typeof history !== 'boolean'
   ) {
@@ -165,11 +167,11 @@ function parseAsk(value: unknown): Ask {
     refs: refs.map(cleanRef),
     history,
   };
-  if (mode === 'rewrite') {
+  if (mode === 'rewrite' || (mode === 'review' && selection !== undefined)) {
     const span = fields(selection, ['start', 'end']);
-    if (!isSpan(span)) invalid('请先选中需要改写的草稿文字。');
+    if (!isSpan(span)) invalid('请选择有效的草稿选段。');
     ask.selection = { start: span.start, end: span.end };
-  } else if (selection !== undefined) invalid('选区只适用于选段改写。');
+  } else if (selection !== undefined) invalid('选区只适用于选段改写和深度评审。');
   return ask;
 }
 

@@ -3,7 +3,9 @@
 <!-- ENG03 inserted:start -->
 ## 当前状态摘要
 
-- **P2 一句话工作空间（2026-12-26）**　讨论、手稿、八类引用和 Markdown 导出已验收。整仓 1655/1655，三组回放通过。模型仅做本机回环验证，常驻实例未切换。P3 待授权。[任务卡](handoffs/P2-20261226-task.md) · [使用与回退](reports/P2-20261226-delivery.md) · [验收](reports/P2-20261226-review.md) · [路线图](reference/workspace-v2/03-transition.md)
+- **P3 工作空间业务升级（2026-12-26）**　访谈准备与复盘、群反馈、产品适配、构想、Demo 故事线、向上汇报和主动评审已验收。整仓复跑 1673/1673，三组回放通过。旧资讯状态偶发读数差异已在 P2、P3 对照复现，见报告。模型只做本机回环验证，未切换日常服务。P4 待授权。[任务卡](handoffs/P3-20261226-task.md) · [使用与回退](reports/P3-20261226-delivery.md) · [验收](reports/P3-20261226-review.md) · [路线图](reference/workspace-v2/03-transition.md)
+
+- **P2 一句话工作空间（2026-12-26）**　讨论、手稿、八类引用和 Markdown 导出已验收。整仓 1655/1655，三组回放通过。模型仅做本机回环验证，常驻实例未切换。[任务卡](handoffs/P2-20261226-task.md) · [使用与回退](reports/P2-20261226-delivery.md) · [验收](reports/P2-20261226-review.md)
 
 - **P1c 企微文本导入与个人周报（2026-12-26）**　模拟样例、备份往返、1626/1626 和三组回放通过。首次确认导入前建议备份，真实格式待核对。[任务卡](handoffs/P1c-20261226-task.md) · [使用与回退](reports/P1c-20261226-delivery.md) · [验收](reports/P1c-20261226-review.md)
 
