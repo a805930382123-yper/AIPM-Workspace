@@ -405,6 +405,9 @@ export function HomePage({
   }, [initialWeekKey, reviewRequest]);
   const [today, setToday] = useState<TodayResponse | null>(null);
   const [todayError, setTodayError] = useState('');
+  const [todayAccessDenied, setTodayAccessDenied] = useState(false);
+  const [plannerRefresh, setPlannerRefresh] = useState(0);
+  const [weeklyCardVersion, setWeeklyCardVersion] = useState(0);
   const [actionError, setActionError] = useState('');
   const [lastRefreshedAt, setLastRefreshedAt] = useState<number | null>(null);
   const [retrying, setRetrying] = useState<TodaySource[]>([]);
@@ -442,14 +445,29 @@ export function HomePage({
         if (!controller.signal.aborted) setRecentStatus('error');
       });
   }, []);
+  const denyTodayAccess = useCallback(() => {
+    requests.current?.abort();
+    recentRequest.current?.abort();
+    actionGeneration.current++;
+    setTodayAccessDenied(true);
+    setToday(null);
+    setRetrying([]);
+    setRecent([]);
+    setRecentStatus('error');
+    setTodayError('今日工作清单的访问权限已失效，请刷新。');
+  }, []);
   const loadToday = useCallback(
-    async (refreshRecent = true) => {
+    async (refreshRecent = true, refreshPlanner = true) => {
       requests.current?.abort();
       const controller = new AbortController();
       requests.current = controller;
       actionGeneration.current++;
       setToday(null);
       setTodayError('');
+      if (refreshPlanner) {
+        setTodayAccessDenied(false);
+        setPlannerRefresh((version) => version + 1);
+      }
       setRetrying([]);
       setActionError('');
       if (refreshRecent) void loadRecent();
@@ -460,16 +478,16 @@ export function HomePage({
         setLastRefreshedAt(new Date().valueOf());
       } catch (error) {
         if (controller.signal.aborted) return;
-        if (error instanceof ApiError && (error.status === 403 || error.status === 401)) {
-          recentRequest.current?.abort();
-          setRecent([]);
-          setRecentStatus('error');
-        }
-        setTodayError('行动事项读取失败，请刷新。');
+        if (error instanceof ApiError && (error.status === 403 || error.status === 401)) denyTodayAccess();
+        else setTodayError('行动事项读取失败，请刷新。');
       }
     },
-    [loadRecent],
+    [denyTodayAccess, loadRecent],
   );
+  const reloadAfterWeeklyChange = useCallback(() => {
+    setWeeklyCardVersion((version) => version + 1);
+    void loadToday(false, false);
+  }, [loadToday]);
   const retrySource = async (source: TodaySource) => {
     const controller = requests.current;
     if (!today || !controller) return;
@@ -502,14 +520,7 @@ export function HomePage({
     } catch (error) {
       if (controller.signal.aborted) return;
       if (error instanceof ApiError && (error.status === 403 || error.status === 401)) {
-        controller.abort();
-        recentRequest.current?.abort();
-        actionGeneration.current++;
-        setToday(null);
-        setRetrying([]);
-        setRecent([]);
-        setRecentStatus('error');
-        setTodayError('今日工作清单的访问权限已失效，请刷新。');
+        denyTodayAccess();
         return;
       }
       setToday(
@@ -529,7 +540,7 @@ export function HomePage({
     .join(',');
   const previousPipeline = useRef(pipelineDrafts);
   useEffect(() => {
-    void loadToday();
+    void loadToday(true, false);
     let date = shanghaiDateKey();
     const checkDate = () => {
       const current = shanghaiDateKey();
@@ -543,12 +554,16 @@ export function HomePage({
       date = shanghaiDateKey();
       void loadToday();
     };
+    const focus = () => {
+      if (date !== shanghaiDateKey()) checkDate();
+      else setPlannerRefresh((version) => version + 1);
+    };
     const timer = setInterval(checkDate, 30_000);
-    window.addEventListener('focus', checkDate);
+    window.addEventListener('focus', focus);
     document.addEventListener('visibilitychange', resume);
     return () => {
       clearInterval(timer);
-      window.removeEventListener('focus', checkDate);
+      window.removeEventListener('focus', focus);
       document.removeEventListener('visibilitychange', resume);
       requests.current?.abort();
       recentRequest.current?.abort();
@@ -756,12 +771,16 @@ export function HomePage({
     <div className="page home-page">
       <HomeCalendarSection
         today={today}
-        pendingCount={pendingRows.length}
         todayError={todayError}
         lastRefreshedAt={lastRefreshedAt}
         sourceErrors={sourceErrors}
         onOpenWorkItem={onOpenWorkItem}
         onOpenWeeklyPlan={onOpenWeeklyPlan}
+        refreshKey={plannerRefresh}
+        accessDenied={todayAccessDenied}
+        onAccessDenied={denyTodayAccess}
+        onRefreshAccess={() => void loadToday()}
+        onWeeklyChanged={reloadAfterWeeklyChange}
         actions={
           <>
             {onAskWiki && (
@@ -770,7 +789,7 @@ export function HomePage({
               </button>
             )}
             {onQuickCapture && (
-              <button type="button" className="primary-button" onClick={onQuickCapture}>
+              <button type="button" className="secondary-button" onClick={onQuickCapture}>
                 快速记一条
               </button>
             )}
@@ -913,7 +932,9 @@ export function HomePage({
           )}
         </section>
         <div className="home-workspace-side">
-          {onOpenWeeklyPlan && <WeeklyPlanHomeCard onOpenWeeklyPlan={onOpenWeeklyPlan} />}
+          {onOpenWeeklyPlan && !todayAccessDenied && (
+            <WeeklyPlanHomeCard key={weeklyCardVersion} onOpenWeeklyPlan={onOpenWeeklyPlan} />
+          )}
           <section className="panel home-recent-targets" aria-labelledby="home-recent-title">
             <h2 id="home-recent-title">继续上次工作</h2>
             {recentStatus === 'loading' ? (

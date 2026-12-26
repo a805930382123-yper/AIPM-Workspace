@@ -3,9 +3,11 @@
 <!-- ENG03 inserted:start -->
 ## 当前状态摘要
 
-- **WKFIX01 知识库合流回归修复（2026-12-26）**　P1a 记录的 5 个静态检查错误、19 个测试失败已清零。会话失败可明确重试，原文导入提示按授权说明，旧库升级延后向量回填，目录按当前资料权限核验。本地 `npm run check` 通过，1575/1575，三组回放通过。未切换常驻实例。P1b 尚未开始。[任务卡](handoffs/WKFIX01-20261226-task.md) · [交接](reports/WKFIX01-20261226-delivery.md) · [验收](reports/WKFIX01-20261226-review.md) · [后续方案](reference/workspace-v2/03-transition.md)
+- **P1b 个人排期与每日手排（2026-12-26）**　首页支持一句话新增、手排、改期、完成恢复和周任务排日。独立复验、整仓 1598/1598、三组回放与备份往返通过。未切换常驻实例。下一批 P1c 企微导入与个人周报待授权。[任务卡](handoffs/P1b-20261226-task.md) · [使用与交接](reports/P1b-20261226-delivery.md) · [验收](reports/P1b-20261226-review.md) · [路线图](reference/workspace-v2/03-transition.md)
 
-- **P1a 首页总览与只读日历（2026-12-26）**　工作台 2.0 首批已完成。总览、日周月视图、分源重试与原首页入口通过独立产品和技术验收。资讯卡初载只读，保留手动准备和后台定时抓取。定向 30/30，Edge 五种宽度通过。全仓 1552/1571，与 `6d26a4c` 同为 19 项失败、5 个 lint 错误。尚未部署，未开始手动排期或企微导入。[任务卡](handoffs/P1a-20261226-task.md) · [交接](reports/P1a-20261226-delivery.md) · [验收与已知问题](reports/P1a-20261226-review.md) · [后续方案](reference/workspace-v2/03-transition.md)
+- **WKFIX01 知识库合流回归修复（2026-12-26）**　原 5 个静态错误与 19 个失败清零。整仓 1575/1575、三组回放通过。[任务卡](handoffs/WKFIX01-20261226-task.md) · [交接](reports/WKFIX01-20261226-delivery.md) · [验收](reports/WKFIX01-20261226-review.md)
+
+- **P1a 首页总览与只读日历（2026-12-26）**　总览、日周月视图、分源重试和资讯初载只读通过。原合流问题见 WKFIX01。[任务卡](handoffs/P1a-20261226-task.md) · [交接](reports/P1a-20261226-delivery.md) · [验收](reports/P1a-20261226-review.md)
 
 - **WK07 存量兼容、集成与交付 — Wiki 资料库 V2.0 全七批收官双路终验 PASS（2026-12-25，`ce9cb28`）**：修复 `v6` 旧库升级自动触发 Wiki Embedding 回填（`2→0`）及 `/api/raw` + `WikiHub` 概览受限会议过滤（保 M04 13/13）；交付 `tests/wk07-upgrade-integration.test.ts` 与 [使用指南](wiki-v2-guide.md)，完成空根与真实 `v6` 升级旧根 S01–S15 六步脚本、116/125 文件备份新根恢复与删库重建、同机性能对照（`sqlite_fts` P95 `34.86 ms` vs `legacy_scan` `171.99 ms`，首页预览 `2,916 B`）。双路独立终验 PASS（17 套 148/148、独立探针 7/7、检索 10/10+10/10、LF 回放 8/8、Edge 双视口 16 全视图 `0px` 溢出，外部调用 0）；本次合并的独立验收待完成。[WK07 卡](handoffs/WK07-20261225-task.md) · [交付](reports/WK07-20261225-delivery.md) · [终验](reports/WK07-20261225-review.md) · [WK05 实测](reports/WK05-20261225-trial.md)
 

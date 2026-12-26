@@ -26,6 +26,7 @@ import { autoBlockDirectory, isAutoBlockLedger } from '../wiki/auto-blocks.ts';
 import { autoCommitDirectory, isAutoCommit } from '../wiki/auto-commit.ts';
 import { isWikiTaxonomy, wikiTaxonomyFile } from '../wiki/category-taxonomy.ts';
 import { isKnowledgeConversation, knowledgeConversationDirectory } from '../llm/knowledge-conversations.ts';
+import { isPlannerRecord, plannerDirectory, plannerFilename } from '../planner/validation.ts';
 export type RecoveryIssue = { id: string; kind: string; reason: 'read' | 'parse' | 'shape' | 'directory' };
 const directories = [
   ['wiki', 'knowledge/wiki'],
@@ -36,6 +37,7 @@ const directories = [
   ['wiki-auto-commits', autoCommitDirectory],
   ['wiki-taxonomy', 'state'],
   ['knowledge-conversations', knowledgeConversationDirectory],
+  ['planner', plannerDirectory],
   ['learning-map', 'state/learning-map'],
   ['raw-state', 'state/raw-processing'],
   ['jobs', 'state/extraction-jobs'],
@@ -78,6 +80,7 @@ function validShape(kind: string, v: unknown, id: string) {
   if (kind === 'wiki-auto-commits') return isAutoCommit(v, id);
   if (kind === 'wiki-taxonomy') return isWikiTaxonomy(v);
   if (kind === 'knowledge-conversations') return isKnowledgeConversation(v, id);
+  if (kind === 'planner') return id + '.json' === plannerFilename && isPlannerRecord(v);
   if (kind === 'commits') return isCommitManifest(x);
   if (kind === 'workflow-commits') return isWorkflowManifest(x);
   if (kind === 'prompt-drafts') return validStoredDraft(v, id);
@@ -115,7 +118,9 @@ export class RecoveryRegistry {
       clearStorageScanIssue(root, dir);
       try {
         for await (const entry of iterator) {
-          if (!entry.name.endsWith('.json')) continue;
+          const plannerAlias =
+            kind === 'planner' && entry.name !== plannerFilename && entry.name.toLowerCase() === plannerFilename;
+          if (!entry.name.endsWith('.json') && !plannerAlias) continue;
           if (kind === 'wiki-taxonomy' && entry.name !== path.basename(wikiTaxonomyFile)) continue;
           if (totalFiles >= JSON_SCAN_BUDGET.files) {
             partial = true;
@@ -167,7 +172,7 @@ export class RecoveryRegistry {
                       : kind === 'prompt-drafts' || kind === 'workflows' || kind === 'drafts'
                         ? record.id
                         : undefined;
-              if ((identity !== undefined && identity !== stem) || !validShape(kind, value, stem))
+              if (plannerAlias || (identity !== undefined && identity !== stem) || !validShape(kind, value, stem))
                 this.put(file, kind, 'shape');
               else {
                 active.delete(key);
@@ -186,6 +191,12 @@ export class RecoveryRegistry {
       if (overflow) break;
     }
     for (const issue of takeStorageScanIssues(root)) {
+      const key = rootKey(
+        root,
+        createHash('sha256').update(path.relative(root, issue.file)).digest('hex').slice(0, 16),
+      );
+      // A fresh scan of this file already classified the current issue.
+      if (seen.has(key)) continue;
       if (!partial) {
         try {
           await stat(issue.file);
@@ -206,7 +217,7 @@ export class RecoveryRegistry {
                   issue.file.startsWith(path.join(root, relative) + path.sep)),
             )?.[0] ?? 'storage');
       this.put(issue.file, kind, issue.reason);
-      seen.add(rootKey(root, createHash('sha256').update(path.relative(root, issue.file)).digest('hex').slice(0, 16)));
+      seen.add(key);
     }
     if (storageObserverOverflow(root)) {
       if (partial) {

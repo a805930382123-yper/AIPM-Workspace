@@ -68,11 +68,14 @@ export function calendarPeriod(mode: CalendarMode, selectedDate: string) {
 
 export function calendarAnchor(today: TodayResponse | null, now = new Date()) {
   const key = isDateKey(today?.dateKey) ? today.dateKey : shanghaiDateKey(now);
-  if (validWeekKey(today?.currentWeek)) return { key, week: today.currentWeek };
+  return { key, week: validWeekKey(today?.currentWeek) ? today.currentWeek : calendarWeek(key) };
+}
+
+export function calendarWeek(key: string) {
   const thursday = addDays(key, 3 - weekdayIndex(key));
   const year = thursday.slice(0, 4);
   const weekNumber = Math.floor((atDate(thursday).valueOf() - weekMonday(year + '-W01')) / 604_800_000) + 1;
-  return { key, week: year + '-W' + String(weekNumber).padStart(2, '0') };
+  return year + '-W' + String(weekNumber).padStart(2, '0');
 }
 
 export function projectHomeCalendar(today: TodayResponse | null) {
@@ -80,20 +83,12 @@ export function projectHomeCalendar(today: TodayResponse | null) {
   const sourceOk = (source: TodaySource) => today?.sources[source]?.status === 'ok';
   const reminders = sourceOk('reminders') ? (today?.buckets.reminders ?? []) : [];
   const unreadFollowUps = new Map<string, Set<string | null | undefined>>();
-  const unreadTasks = new Map<string, Set<string>>();
   for (const reminder of reminders) {
-    if (!reminder.unread) continue;
-    if (reminder.kind === 'work_item') {
-      const { id, followUpOn } = reminder.item;
-      const dates = unreadFollowUps.get(id) ?? new Set();
-      dates.add(followUpOn);
-      unreadFollowUps.set(id, dates);
-    } else {
-      const { id, scheduledWeek } = reminder.task;
-      const weeks = unreadTasks.get(id) ?? new Set();
-      weeks.add(scheduledWeek);
-      unreadTasks.set(id, weeks);
-    }
+    if (!reminder.unread || reminder.kind !== 'work_item') continue;
+    const { id, followUpOn } = reminder.item;
+    const dates = unreadFollowUps.get(id) ?? new Set();
+    dates.add(followUpOn);
+    unreadFollowUps.set(id, dates);
   }
 
   const workItems = sourceOk('work-items') ? (today?.buckets['work-items'] ?? []) : [];
@@ -107,15 +102,5 @@ export function projectHomeCalendar(today: TodayResponse | null) {
     byDate.set(followUpOn, items);
   }
 
-  const weekly = sourceOk('weekly-plan') ? (today?.buckets['weekly-plan'] ?? []) : [];
-  const tasks = [...new Map(weekly.map((task) => [task.id, task])).values()]
-    .filter(({ scheduledWeek }) => scheduledWeek <= anchor.week)
-    .map((task) => ({ ...task, unread: unreadTasks.get(task.id)?.has(task.scheduledWeek) ?? false }));
-
-  return {
-    anchor,
-    byDate,
-    thisWeek: tasks.filter(({ scheduledWeek }) => scheduledWeek === anchor.week),
-    overdue: tasks.filter(({ scheduledWeek }) => scheduledWeek < anchor.week),
-  };
+  return { anchor, byDate };
 }

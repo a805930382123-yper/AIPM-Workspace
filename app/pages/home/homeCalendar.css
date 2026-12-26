@@ -53,9 +53,7 @@
 }
 
 .home-focus-date,
-.home-focus-metrics small,
-.home-focus-empty,
-.home-focus-coverage {
+.home-focus-empty {
   color: var(--focus-muted);
   font-size: 12px;
   line-height: 1.55;
@@ -208,10 +206,6 @@
 .home-focus input:focus-visible {
   outline: 2px solid var(--focus-accent);
   outline-offset: -1px;
-}
-
-.home-focus .home-focus-coverage {
-  margin: 12px 0;
 }
 
 .home-focus-week,
@@ -437,6 +431,301 @@
   padding: 3px 0;
 }
 
+.home-focus .home-planner-capture {
+  background: var(--focus-accent);
+  border-color: var(--focus-accent);
+}
+
+.home-planner-quick {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 10px 0;
+  padding: 5px;
+  border: 1px solid #c5ded2;
+  border-radius: 8px;
+  background: #f5faf7;
+}
+
+.home-planner-quick label {
+  padding-inline: 5px;
+  color: var(--focus-accent);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.home-planner-quick label span {
+  margin-inline-start: 7px;
+  color: var(--focus-muted);
+  font-weight: 400;
+}
+
+.home-planner-quick input,
+.home-planner-fields input,
+.home-planner-fields select {
+  border: 1px solid var(--focus-edge);
+  border-radius: 6px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 5px 8px;
+  background: #fff;
+  color: var(--focus-ink);
+  font: inherit;
+  font-size: 13px;
+}
+
+.home-planner-quick input {
+  flex: 1 1 0;
+}
+
+.home-planner-quick button {
+  flex: none;
+  min-height: 34px;
+  padding: 4px 9px;
+}
+
+.home-focus .home-planner-status,
+.home-focus .home-planner-error {
+  margin: 6px 0 9px;
+  font-size: 13px;
+}
+
+.home-planner-status {
+  color: var(--focus-accent);
+}
+
+.home-planner-error {
+  color: #82501f;
+}
+
+.home-planner-editor,
+.home-planner-confirm,
+.home-planner-conflict {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 10px;
+  border: 1px solid var(--focus-edge);
+  border-radius: 8px;
+  background: #f8faf8;
+}
+
+.home-planner-editor h3 {
+  font-size: 15px;
+}
+
+.home-planner-fields,
+.home-planner-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 7px;
+}
+
+.home-planner-fields label {
+  display: grid;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--focus-muted);
+}
+
+.home-planner-fields .home-planner-editor-title {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.home-planner-editor-title small {
+  color: var(--focus-muted);
+}
+
+.home-planner-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  border-color: #e4cda9;
+  background: #fcf6eb;
+}
+
+.home-planner-confirm p {
+  flex: 1 1 200px;
+  font-size: 13px;
+}
+
+.home-planner-conflict {
+  border-color: #e4cda9;
+  background: #fcf6eb;
+  font-size: 13px;
+}
+
+.home-focus-week > div.is-selected {
+  box-shadow: inset 0 0 0 1px #8eb9a8;
+}
+
+.home-focus-week > div.is-drop-target {
+  background: #ddf3e7;
+  box-shadow: inset 0 0 0 2px var(--focus-accent);
+}
+
+.home-planner-empty-cell {
+  min-height: 30px;
+  padding: 2px 6px;
+  color: var(--focus-accent);
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  font: inherit;
+  font-size: 12px;
+}
+
+.home-planner-empty-cell:hover {
+  background: var(--focus-tint);
+}
+
+.home-planner-events,
+.home-planner-list,
+.home-planner-pool ul {
+  display: grid;
+  gap: 5px;
+  margin: 5px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.home-planner-events li,
+.home-planner-list li,
+.home-planner-pool li {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.home-focus-calendar .home-planner-events button {
+  display: grid;
+  gap: 1px;
+  width: 100%;
+  padding: 4px 6px;
+  border-inline-start: 3px solid #25745e;
+  border-radius: 4px;
+  background: #e8f4eb;
+}
+
+.home-focus-calendar .home-planner-events .is-meeting button {
+  border-color: #5e80a5;
+  background: #eaf0f8;
+}
+
+.home-focus-calendar .home-planner-events .is-done button {
+  border-color: #a6b3ab;
+  background: #f1f3f1;
+  color: var(--focus-muted);
+}
+
+.home-planner-events .is-done button > span {
+  text-decoration: line-through;
+}
+
+.home-planner-events button[draggable='true'],
+.home-planner-handle {
+  cursor: grab;
+}
+
+.home-planner-events small,
+.home-planner-list small,
+.home-planner-pool small {
+  display: block;
+  color: var(--focus-muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.home-planner-focus > .home-focus-empty {
+  margin-top: 8px;
+}
+
+.home-planner-list li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 43px;
+  padding: 3px 5px;
+  border-bottom: 1px solid var(--focus-edge);
+}
+
+.home-planner-list input {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  accent-color: var(--focus-accent);
+}
+
+.home-planner-list button[data-planner-id] {
+  flex: 1;
+  min-width: 0;
+  min-height: 34px;
+}
+
+.home-planner-handle {
+  color: var(--focus-muted);
+  font-size: 20px;
+  user-select: none;
+}
+
+.home-planner-order {
+  display: flex;
+  gap: 4px;
+}
+
+.home-planner-list .home-planner-order button {
+  min-width: 30px;
+  min-height: 32px;
+  border: 1px solid var(--focus-edge);
+  border-radius: 6px;
+  text-align: center;
+}
+
+.home-planner-order button:disabled {
+  opacity: 0.4;
+}
+
+.home-planner-pool {
+  margin-top: 9px;
+  font-size: 13px;
+}
+
+.home-planner-pool summary {
+  color: var(--focus-accent);
+  cursor: pointer;
+  width: fit-content;
+}
+
+.home-planner-pool summary:focus-visible,
+.home-planner-fields select:focus-visible {
+  outline: 2px solid var(--focus-accent);
+  outline-offset: 1px;
+}
+
+.home-planner-pool .home-focus-unscheduled {
+  margin-top: 7px;
+}
+
+.home-planner-pool li {
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 6px;
+  padding: 3px 0;
+}
+
+.home-planner-pool li small {
+  grid-column: 1;
+}
+
+.home-planner-pool li .text-button {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  padding-inline: 4px;
+  color: var(--focus-accent);
+}
+
 @media (max-width: 760px) {
   .home-focus-week {
     grid-template-columns: minmax(0, 1fr);
@@ -459,7 +748,8 @@
     display: none;
   }
 
-  .home-focus-week .home-focus-followups {
+  .home-focus-week .home-focus-followups,
+  .home-focus-week .home-planner-events {
     margin-top: 0;
   }
 }
@@ -479,10 +769,6 @@
     padding-inline-start: 9px;
   }
 
-  .home-focus-metrics small {
-    font-size: 11px;
-  }
-
   .home-focus-month button {
     min-height: 50px;
     padding: 3px;
@@ -498,7 +784,17 @@
     padding-inline: 2px;
   }
 
-  .home-focus-month-count span {
+  .home-focus-month-count span,
+  .home-focus-month .home-planner-follow-marker {
     display: none;
+  }
+
+  .home-planner-quick label span {
+    display: block;
+    margin-inline-start: 0;
+  }
+
+  .home-focus-unscheduled {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { JSDOM } from 'jsdom';
 import { todaySources, type TodayResponse } from '../services/home/today-model.ts';
+import type { PlannerView } from '../services/planner/types.ts';
 
 const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/', pretendToBeVisual: true });
 for (const [name, value] of Object.entries({
@@ -61,6 +62,7 @@ function setup(
   t: TestContext,
   response: (url: string, init?: RequestInit) => Response | Promise<Response>,
   news = false,
+  plannerTasks: PlannerView['unscheduled'] = [],
 ) {
   const original = globalThis.fetch;
   const paths: Array<{ url: string; method: string; signal?: AbortSignal | null }> = [];
@@ -69,6 +71,20 @@ function setup(
     const url = String(input);
     paths.push({ url, method: init?.method ?? 'GET', signal: init?.signal });
     if (url === '/api/wiki?summary=true&limit=4') return Response.json({ items: [] });
+    if (url.startsWith('/api/planner?')) {
+      const params = new URL(url, dom.window.location.href).searchParams;
+      return Response.json({
+        from: params.get('from')!,
+        to: params.get('to')!,
+        today: dateKey,
+        revision: 'planner-test',
+        weeklyRevision: 'weekly-test',
+        items: [],
+        overdue: [],
+        unscheduled: plannerTasks,
+        stats: { todayOpen: 0, todayMeetings: 0, weekDone: 0 },
+      } satisfies PlannerView);
+    }
     return response(url, init);
   };
   const root = createRoot(document.getElementById('root')!);
@@ -112,8 +128,10 @@ const dateInput = () => calendar().querySelector<HTMLInputElement>('input[type=d
 const cell = (date: string) => calendar().querySelector<HTMLElement>('.home-focus-week [data-date="' + date + '"]')!;
 const body = () => document.body.textContent!;
 
-test('只读日历按日期显示跟进，同类型提醒去重，切换视图保留跨年周的落点', async (t) => {
-  const { paths, render } = setup(t, () => Response.json(today));
+test('日历保留跟进日期与提醒去重，切换视图保留跨年周的落点', async (t) => {
+  const { paths, render } = setup(t, () => Response.json(today), false, [
+    { id: 'weekly:' + task.id, title: task.title, scheduledWeek: task.scheduledWeek },
+  ]);
   await render();
   assert.equal(dateInput().value, dateKey);
   assert.deepEqual(
@@ -124,13 +142,13 @@ test('只读日历按日期显示跟进，同类型提醒去重，切换视图�
   assert.match(cell(dateKey).textContent!, /合成今日跟进/);
   assert.match(cell(dateKey).textContent!, /未读提醒/);
   assert.match(cell('2026-12-29').textContent!, /已逾期/);
-  assert.match(cell('2027-01-01').textContent!, /未来日程未接入/);
+  assert.match(cell('2027-01-01').textContent!, /添加/);
   assert.doesNotMatch(calendar().querySelector('.home-focus-week')!.textContent!, /合成本周任务/);
-  assert.match(calendar().querySelector('.home-focus-unscheduled')!.textContent!, /本周未排日.*合成本周任务未指定日期/);
+  assert.match(document.querySelector('.home-focus-unscheduled')!.textContent!, /本周未排日.*合成本周任务2026-W53/);
   const [pending, follows, tasks] = [...document.querySelectorAll('.home-focus-metrics dd')];
   assert.deepEqual(
     [pending, follows, tasks].map((item) => item.textContent),
-    ['3', '1', '1'],
+    ['0', '0', '0'],
   );
 
   await act(async () => cell('2026-12-29').querySelector('button')!.click());
@@ -182,7 +200,7 @@ test('分来源失败显示不可用，迟到的单源响应补齐已选视图�
   assert.equal(dateInput().value, '2027-01-31');
   await act(async () => resolveSource(Response.json(today)));
   assert.equal(dateInput().value, '2027-01-31');
-  assert.match(calendar().querySelector('.home-focus-day')!.textContent!, /未来日程未接入/);
+  assert.match(calendar().querySelector('.home-focus-day')!.textContent!, /暂无安排/);
   await click('今天', calendar());
   assert.match(calendar().querySelector('.home-focus-day')!.textContent!, /合成今日跟进/);
   assert.deepEqual(

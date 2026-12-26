@@ -106,17 +106,38 @@ const homeProps = {
   onLint: noop,
 };
 
-function setup(t: TestContext, handle: (url: string) => Response | Promise<Response>) {
+function setup(t: TestContext, handle: (url: string) => Response | Promise<Response>, expectPlanner = false) {
   window.history.replaceState({}, '', '/?keep=yes#anchor');
   window.localStorage.clear();
   const fetch = globalThis.fetch;
   const confirm = window.confirm;
-  globalThis.fetch = async (input) => handle(String(input));
+  const plannerMethods: string[] = [];
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url.startsWith('/api/planner')) {
+      plannerMethods.push(init?.method ?? 'GET');
+      const { searchParams } = new URL(url, window.location.href);
+      return Response.json({
+        from: searchParams.get('from'),
+        to: searchParams.get('to'),
+        today: today.dateKey,
+        revision: 'empty-fixture',
+        weeklyRevision: 'weekly-fixture',
+        items: [],
+        overdue: [],
+        unscheduled: [],
+        stats: { todayOpen: 0, todayMeetings: 0, weekDone: 0 },
+      });
+    }
+    return handle(url);
+  };
   const root = createRoot(document.getElementById('root')!);
   t.after(async () => {
     await act(async () => root.unmount());
     globalThis.fetch = fetch;
     window.confirm = confirm;
+    if (expectPlanner) assert.ok(plannerMethods.length > 0);
+    assert.ok(plannerMethods.every((method) => method === 'GET'));
   });
   return root;
 }
@@ -146,16 +167,20 @@ test('home retries only the failed source, deduplicates, keeps counts aligned, a
   const paths: string[] = [];
   let release!: (result: Response) => void;
   let full = today;
-  const root = setup(t, (url) => {
-    if (url === '/api/wiki?summary=true&limit=4') return Response.json({ items: [] });
-    paths.push(url);
-    if (url === '/api/home/today?source=reminders')
-      return new Promise<Response>((resolve) => {
-        release = resolve;
-      });
-    if (url === '/api/home/today') return Response.json(full);
-    return fallback();
-  });
+  const root = setup(
+    t,
+    (url) => {
+      if (url === '/api/wiki?summary=true&limit=4') return Response.json({ items: [] });
+      paths.push(url);
+      if (url === '/api/home/today?source=reminders')
+        return new Promise<Response>((resolve) => {
+          release = resolve;
+        });
+      if (url === '/api/home/today') return Response.json(full);
+      return fallback();
+    },
+    true,
+  );
   await act(async () => root.render(createElement(HomePage, homeProps)));
   assert.equal(titles()[0], overdue.title);
   assert.equal(titles()[1], follow.title);
@@ -203,11 +228,15 @@ test('home retries only the failed source, deduplicates, keeps counts aligned, a
 
 test('home surfaces non-404 errors and does not use the legacy action endpoint', async (t) => {
   const paths: string[] = [];
-  const root = setup(t, (url) => {
-    if (url === '/api/wiki?summary=true&limit=4') return Response.json({ items: [] });
-    paths.push(url);
-    return Response.json({ error: { message: 'server fixture failure' } }, { status: 500 });
-  });
+  const root = setup(
+    t,
+    (url) => {
+      if (url === '/api/wiki?summary=true&limit=4') return Response.json({ items: [] });
+      paths.push(url);
+      return Response.json({ error: { message: 'server fixture failure' } }, { status: 500 });
+    },
+    true,
+  );
   await act(async () => root.render(createElement(HomePage, homeProps)));
   assert.match(document.body.textContent!, /行动事项读取失败/u);
   assert.deepEqual(paths, ['/api/home/today']);

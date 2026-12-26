@@ -84,6 +84,8 @@ import { BlueprintAiRuns } from '../services/product-blueprints/ai-runs.ts';
 import { BlueprintStudioRuns } from '../services/product-blueprints/studio-runs.ts';
 import { WeeklyPlanStore } from '../services/weekly-plans/store.ts';
 import { registerWeeklyPlanRoutes } from './weekly-plans-api.ts';
+import { PlannerStore } from '../services/planner/store.ts';
+import { registerPlannerRoutes } from './planner-api.ts';
 import { WorkAnalysisRuns } from '../services/work-items/analysis-runs.ts';
 import { NewsService } from '../services/news/service.ts';
 import { readNewsSources } from '../services/news/sources.ts';
@@ -444,6 +446,7 @@ await automation.initialize();
 registerAutomationRoutes(app, automation, pipeline, wikiHealth, reminders, { store: weeklyReviews, task: weeklyTask });
 registerWorkInsightBoundary(app, (req) => canWriteWeek(req));
 registerLearningMapBoundary(app, (req) => canWriteWeek(req));
+registerPlannerRoutes(app, new PlannerStore(root, weeklyPlans), (req) => canWriteWeek(req));
 app.use(express.json({ limit: '3mb', strict: true }));
 // Resolve a provider only for routes that actually start AI work. A broken optional config file
 // must not prevent the manual workspace or unrelated read APIs from starting/responding.

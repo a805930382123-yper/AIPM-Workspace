@@ -115,6 +115,13 @@ export class WeeklyPlanStore {
     const sources = await loadSources(this.blueprints, this.work);
     return { sources, restrictedWork: new Set<string>(), restrictedBlueprints: new Set<string>() };
   }
+  private taskVisible(task: WeeklyTask, view: Awaited<ReturnType<WeeklyPlanStore['sourceSnapshot']>>) {
+    return taskLinksPass(
+      task,
+      (id) => !view.restrictedWork.has(id),
+      (id) => !view.restrictedBlueprints.has(id),
+    );
+  }
   private project(
     snapshot: { records: WeeklyPlanRecord[]; revision: string },
     view: Awaited<ReturnType<WeeklyPlanStore['sourceSnapshot']>>,
@@ -124,13 +131,7 @@ export class WeeklyPlanStore {
     requireCompleteSources(view.sources);
     const records = snapshot.records.map((r) => ({
       ...r,
-      tasks: r.tasks.filter((task) =>
-        taskLinksPass(
-          task,
-          (id) => !view.restrictedWork.has(id),
-          (id) => !view.restrictedBlueprints.has(id),
-        ),
-      ),
+      tasks: r.tasks.filter((task) => this.taskVisible(task, view)),
     }));
     return projectPlan(records, view.sources, weekKey, weekNow, snapshot.revision);
   }
@@ -139,6 +140,12 @@ export class WeeklyPlanStore {
   }
   automationSnapshot(): Promise<{ revision: string; records: WeeklyPlanRecord[] }> {
     return this.queue.run(() => this.snapshot());
+  }
+  async plannerSnapshot(): Promise<{ revision: string; tasks: WeeklyTask[] }> {
+    const { records, revision } = await this.snapshot();
+    const view = await this.sourceSnapshot();
+    requireCompleteSources(view.sources);
+    return { revision, tasks: records.flatMap(({ tasks }) => tasks.filter((task) => this.taskVisible(task, view))) };
   }
   async sources() {
     return (await this.sourceSnapshot()).sources;
@@ -271,7 +278,8 @@ export class WeeklyPlanStore {
         taskIds.push(task.id);
       } else {
         const task = record.tasks.find((t) => t.id === cmd.taskId);
-        if (!task) throw new StorageError('WEEKLY_TASK_NOT_FOUND', '没有找到这项周计划任务。', 404);
+        if (!task || !this.taskVisible(task, view))
+          throw new StorageError('WEEKLY_TASK_NOT_FOUND', '没有找到这项周计划任务。', 404);
         if (task.status === 'abandoned' || task.status === 'split')
           conflict('已放弃或已拆分的任务保留为历史，不能再修改。');
         const history: WeeklyTaskHistory = {
