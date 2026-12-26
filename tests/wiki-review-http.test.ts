@@ -456,6 +456,7 @@ test(
 
     const imported = await api('/api/raw/import', {
       metadata: rawInput(alternate, ''),
+      autoOrganize: false,
       body: '合成新登记文件，描述陈列端架巡检步骤。',
     });
     assert.equal(imported.status, 201, JSON.stringify(imported.data));
@@ -503,7 +504,10 @@ test(
     assert.deepEqual(weakDetail.links, [{ target: '受限链接别称', status: 'missing', candidates: [] }]);
     assert.deepEqual(weakDetail.backlinks, []);
     assert.deepEqual((await api(`/api/wiki/${weak.id}/references`)).data.items, []);
-    const weakRaw = await api('/api/raw', rawInput('市场情况', '市场渠道产品资料与经营数据。'));
+    const weakRaw = await api('/api/raw', {
+      ...rawInput('市场情况', '市场渠道产品资料与经营数据。'),
+      autoOrganize: false,
+    });
     assert.equal(weakRaw.status, 201);
 
     const answer = await api('/api/knowledge/answers', { requestId: randomUUID(), question: topic });
@@ -566,7 +570,10 @@ test('freshness switch restores ordinary Wiki response and skips new Raw reminde
   assert.equal((await api('/api/wiki/schema')).data.freshnessEnabled, undefined);
   assert.equal((await api('/api/wiki/review-index')).status, 404);
   const page = await api('/api/wiki', wikiInput('隔离开关复核资料公开页', '产品模型仍走旧检索。'));
-  const raw = await api('/api/raw', rawInput(page.data.title, '产品模型仍走旧检索。'));
+  const raw = await api('/api/raw', {
+    ...rawInput(page.data.title, '产品模型仍走旧检索。'),
+    autoOrganize: false,
+  });
   assert.equal(raw.status, 201);
   assert.equal((await api(`/api/wiki/${page.data.id}`)).data.freshness, undefined);
   assert.equal((await api(`/api/wiki/${denied.id}`)).status, 403);
@@ -632,7 +639,13 @@ test(
       const result = await api(`/api/wiki/${page.id}`);
       return result.data.freshness.reminders.find((item: { rawId: string }) => item.rawId === rawId);
     };
-    const ordinary = await api('/api/raw', rawInput(marker, marker));
+    const localMarker = 'syntheticlocalarchive';
+    const local = await api('/api/raw', { ...rawInput(localMarker, localMarker), localOnly: true });
+    assert.equal(local.status, 201);
+    const localStatus = await api('/api/raw/' + local.data.id + '/pipeline');
+    assert.equal(localStatus.data.indexStatus.ftsStatus, 'ready');
+    assert.equal(localStatus.data.noteStatus, 'local_only');
+    const ordinary = await api('/api/raw', { ...rawInput(marker, marker), autoOrganize: false });
     assert.equal(ordinary.status, 201);
     await until(async () => (requests.some((input) => input.includes(marker)) ? true : undefined));
     assert.equal((await api(`/api/raw/${ordinary.data.id}`)).data.body, marker);
@@ -650,5 +663,6 @@ test(
     }
     assert.equal(requests.length, beforeSecret);
     assert(!requests.some((input) => credentials.some((credential) => input.includes(credential))));
+    assert(!requests.some((input) => input.includes(localMarker)));
   },
 );

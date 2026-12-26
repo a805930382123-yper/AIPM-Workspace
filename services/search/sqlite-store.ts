@@ -6,6 +6,7 @@ import type { WikiChunk } from './chunking.ts';
 import { embeddingInput, type EmbeddingProvider } from './embedding-provider.ts';
 import type { RetrievedChunkItem, SearchOptions } from './fts-retriever.ts';
 import { TOKENIZER_VERSION, tokenizeForFts } from './tokenizer.ts';
+import { rawSearchSchema } from './raw-schema.ts';
 
 export type SearchDatabase = Database.Database;
 
@@ -14,7 +15,7 @@ export function openSearchDatabase(filename: string, options?: Database.Options)
 }
 
 const versions = {
-  schema_version: '6',
+  schema_version: '7',
   chunking_version: '1',
   tokenizer_version: TOKENIZER_VERSION,
 };
@@ -131,6 +132,7 @@ export function initSearchSchema(db: SearchDatabase) {
     ${relationSchema}
     ${wikiCatalogSchema};
     ${metadataSchema}
+    ${rawSearchSchema}
   `);
   setIndexMeta(db, {
     ...versions,
@@ -161,9 +163,16 @@ export function searchIndexState(db: SearchDatabase): 'current' | 'upgrade' | 'r
   const schemaVersion = current.get('schema_version');
   return schemaVersion === versions.schema_version
     ? 'current'
-    : schemaVersion && ['1', '2', '3', '4', '5'].includes(schemaVersion)
+    : schemaVersion && ['1', '2', '3', '4', '5', '6'].includes(schemaVersion)
       ? 'upgrade'
       : 'rebuild';
+}
+
+export function upgradeRawSearchSchema(db: SearchDatabase) {
+  db.transaction(() => {
+    db.exec(rawSearchSchema);
+    setIndexMeta(db, { schema_version: versions.schema_version });
+  })();
 }
 
 export function readIndexedFiles(db: SearchDatabase) {
@@ -470,7 +479,7 @@ export function writeIndexedPages(
       if (Number(previous?.value) < 5) db.exec(wikiCatalogSchema);
       if (!db.prepare("SELECT 1 FROM pragma_table_info('pages') WHERE name='revision'").get())
         db.exec('ALTER TABLE pages ADD COLUMN revision INTEGER NOT NULL DEFAULT 1');
-      db.exec(`DROP VIEW IF EXISTS review_queue; ${reviewQueueView}; ${metadataSchema}`);
+      db.exec(`DROP VIEW IF EXISTS review_queue; ${reviewQueueView}; ${metadataSchema} ${rawSearchSchema}`);
       setIndexMeta(db, { schema_version: versions.schema_version });
     }
     if (reconcile?.unchangedFiles.size) {

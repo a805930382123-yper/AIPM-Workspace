@@ -1,8 +1,28 @@
 import { useEffect, useRef, useState } from 'react';
 import type { LlmConfigSummary } from '../api';
-import { api, clearLlmConfig, llmConfig, saveLlmConfig, testLlmConfig } from '../api';
+import { ApiError, api, clearLlmConfig, llmConfig, saveLlmConfig, testLlmConfig } from '../api';
+import { getWikiAutoPolicy, updateWikiAutoPolicy, type AutoWikiMode, type WikiAutoPolicyView } from '../api/wiki';
 import type { ChatTier } from '../../services/llm/provider-router';
 import { useLlmAvailability } from '../hooks/llmAvailability';
+
+const autoWikiModeOrder: AutoWikiMode[] = ['auto_wiki', 'note_only', 'local_only'];
+const autoWikiModeLabels: Record<AutoWikiMode, string> = {
+  auto_wiki: '全自动维护 Wiki',
+  note_only: '仅索引与自动笔记',
+  local_only: '仅本地归档',
+};
+const isPolicyView = (value: unknown): value is WikiAutoPolicyView =>
+  Boolean(
+    value &&
+    typeof value === 'object' &&
+    'policy' in value &&
+    'writeToken' in value &&
+    typeof (value as WikiAutoPolicyView).writeToken === 'string' &&
+    (value as WikiAutoPolicyView).policy &&
+    typeof (value as WikiAutoPolicyView).policy.mode === 'string' &&
+    (value as WikiAutoPolicyView).modes &&
+    typeof (value as WikiAutoPolicyView).modes === 'object',
+  );
 
 export function SettingsPage({
   onOpenExampleTask = () => undefined,
@@ -45,6 +65,46 @@ export function SettingsPage({
   const [demoBusy, setDemoBusy] = useState(false);
   const [demoMessage, setDemoMessage] = useState('');
   const [demoError, setDemoError] = useState('');
+  const [policyView, setPolicyView] = useState<WikiAutoPolicyView | null>(null);
+  const [selectedMode, setSelectedMode] = useState<AutoWikiMode>('note_only');
+  const [policyAcknowledged, setPolicyAcknowledged] = useState(false);
+  const [policyLoading, setPolicyLoading] = useState(true);
+  const [policyBusy, setPolicyBusy] = useState(false);
+  const [policyMessage, setPolicyMessage] = useState('');
+  const [policyError, setPolicyError] = useState('');
+  const policySequence = useRef(0);
+  const policyWriteSequence = useRef(0);
+  const policyController = useRef<AbortController | null>(null);
+  const loadPolicy = async (clearNotice = false) => {
+    policyController.current?.abort();
+    const controller = new AbortController();
+    policyController.current = controller;
+    const id = ++policySequence.current;
+    setPolicyLoading(true);
+    if (clearNotice) {
+      setPolicyError('');
+      setPolicyMessage('');
+    }
+    try {
+      const value = await getWikiAutoPolicy(controller.signal);
+      if (controller.signal.aborted || id !== policySequence.current) return;
+      if (isPolicyView(value)) {
+        setPolicyView(value);
+        setSelectedMode(value.policy.mode);
+        setPolicyAcknowledged(false);
+      } else {
+        setPolicyView(null);
+      }
+    } catch (problem) {
+      if (controller.signal.aborted || id !== policySequence.current) return;
+      if (!(problem instanceof ApiError && problem.status === 404)) {
+        setPolicyError(problem instanceof Error ? problem.message : '无法读取 Wiki 自动维护策略。');
+      }
+      setPolicyView(null);
+    } finally {
+      if (!controller.signal.aborted && id === policySequence.current) setPolicyLoading(false);
+    }
+  };
   useEffect(() => {
     let active = true;
     const configRequest = ++sequence.current;
@@ -70,9 +130,13 @@ export function SettingsPage({
       .catch((problem) => {
         if (active) setDemoError(problem instanceof Error ? problem.message : '无法读取演示数据状态。');
       });
+    void loadPolicy(true);
     return () => {
       active = false;
       sequence.current++;
+      policySequence.current++;
+      policyWriteSequence.current++;
+      policyController.current?.abort();
     };
   }, []);
   const reload = async () => {
@@ -82,6 +146,7 @@ export function SettingsPage({
     const id = ++sequence.current;
     setConfigMessage('');
     setTestMessage('');
+    void loadPolicy(true);
     try {
       const value = await llmConfig();
       if (id === sequence.current) {
@@ -93,6 +158,56 @@ export function SettingsPage({
       if (id === sequence.current) setError(problem instanceof Error ? problem.message : '无法读取 LLM 配置。');
     } finally {
       if (id === sequence.current) setConfigLoading(false);
+    }
+  };
+  const policyChanged = Boolean(policyView && selectedMode !== policyView.policy.mode);
+  const needsFirstEnableAck = Boolean(policyView?.firstEnableRequired && selectedMode === 'auto_wiki');
+  const savePolicy = async () => {
+    if (!policyView || policyBusy || !policyChanged) return;
+    if (needsFirstEnableAck && !policyAcknowledged) {
+      setPolicyError('请先勾选确认首次启用说明，再开启全自动维护 Wiki。');
+      return;
+    }
+    const id = ++policyWriteSequence.current;
+    setPolicyBusy(true);
+    setPolicyError('');
+    setPolicyMessage('');
+    try {
+      const updated = await updateWikiAutoPolicy(
+        {
+          mode: selectedMode,
+          revision: policyView.policy.revision,
+          ...(needsFirstEnableAck ? { acknowledge: true } : {}),
+        },
+        policyView.writeToken,
+      );
+      if (id !== policyWriteSequence.current) return;
+      if (isPolicyView(updated)) {
+        setPolicyView(updated);
+        setSelectedMode(updated.policy.mode);
+        setPolicyAcknowledged(false);
+        setPolicyMessage(`已切换处理模式为「${autoWikiModeLabels[updated.policy.mode]}」。`);
+      }
+    } catch (problem) {
+      if (id !== policyWriteSequence.current) return;
+      if (
+        problem instanceof ApiError &&
+        (problem.code === 'REVISION_CONFLICT' ||
+          problem.code === 'WIKI_AUTO_TOKEN_INVALID' ||
+          problem.status === 409 ||
+          problem.status === 403)
+      ) {
+        setPolicyError(
+          problem.code === 'WIKI_AUTO_TOKEN_INVALID' || problem.status === 403
+            ? '安全令牌已过期，已自动刷新最新策略与令牌，请核对后重试。'
+            : `${problem.message || '策略已被更新。'} 已自动刷新最新策略与令牌，请核对后重试。`,
+        );
+        await loadPolicy(false);
+      } else {
+        setPolicyError(problem instanceof Error ? problem.message : '保存 Wiki 自动维护策略失败。');
+      }
+    } finally {
+      if (id === policyWriteSequence.current) setPolicyBusy(false);
     }
   };
   const changed = Boolean(
@@ -395,6 +510,102 @@ npm run dev`}</pre>
               请求使用新配置；已经开始的任务继续使用开始时的配置快照。
             </p>
           </details>
+        </div>
+      </section>
+      <section className="panel settings-panel wiki-auto-policy-panel" aria-labelledby="wiki-auto-policy-heading">
+        <div className="panel-heading">
+          <div>
+            <h2 id="wiki-auto-policy-heading">Wiki 自动维护策略</h2>
+            <p>控制新导入合规资料是否自动维护正式 Wiki 主题页；人工创建与改写内容始终受保护。</p>
+          </div>
+          <span className={`config-badge ${policyView?.policy.mode === 'auto_wiki' ? 'ok' : 'off'}`}>
+            {policyView ? autoWikiModeLabels[policyView.policy.mode] : policyLoading ? '读取中…' : '暂不可用'}
+          </span>
+        </div>
+        <div className="settings-body">
+          {policyLoading && !policyView ? (
+            <p role="status" className="field-help">
+              正在读取自动维护策略…
+            </p>
+          ) : policyView ? (
+            <>
+              <div className="wiki-auto-mode-list" role="radiogroup" aria-label="Wiki 自动维护处理模式">
+                {autoWikiModeOrder.map((modeOption) => {
+                  const checked = selectedMode === modeOption;
+                  return (
+                    <label key={modeOption} className={`wiki-auto-mode-option ${checked ? 'selected' : ''}`}>
+                      <input
+                        type="radio"
+                        name="wiki-auto-mode"
+                        value={modeOption}
+                        checked={checked}
+                        disabled={policyBusy || policyLoading}
+                        onChange={() => {
+                          setSelectedMode(modeOption);
+                          setPolicyError('');
+                          setPolicyMessage('');
+                        }}
+                      />
+                      <span className="wiki-auto-mode-copy">
+                        <b>
+                          {autoWikiModeLabels[modeOption]}
+                          {policyView.policy.mode === modeOption && <span className="raw-strategy-chip">当前生效</span>}
+                        </b>
+                        <small>{policyView.modes[modeOption]}</small>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+              {needsFirstEnableAck && (
+                <div className="notice-warn wiki-auto-disclosure" role="region" aria-label="首次启用说明">
+                  <b>首次启用「全自动维护 Wiki」确认说明</b>
+                  <p>{policyView.policy.disclosureSummary}</p>
+                  <label className="wiki-auto-ack-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={policyAcknowledged}
+                      disabled={policyBusy || policyLoading}
+                      onChange={(event) => {
+                        setPolicyAcknowledged(event.target.checked);
+                        setPolicyError('');
+                      }}
+                    />
+                    <span>我已了解模型外发范围、自动维护规则与人工内容保护机制</span>
+                  </label>
+                </div>
+              )}
+              <div className="wiki-auto-actions">
+                <button
+                  type="button"
+                  className="primary-button"
+                  disabled={
+                    policyBusy || policyLoading || !policyChanged || (needsFirstEnableAck && !policyAcknowledged)
+                  }
+                  onClick={() => void savePolicy()}
+                >
+                  {policyBusy ? '保存中…' : '保存策略'}
+                </button>
+                <span className="field-help">
+                  {policyView.firstEnableRequired
+                    ? '尚未完成首次启用确认，默认不自动写入正式 Wiki。'
+                    : `已完成首次启用确认（修订 v${policyView.policy.revision}），可随时自由切换三档模式。`}
+                </span>
+              </div>
+            </>
+          ) : (
+            <p className="field-help">当前未读取到 Wiki 自动维护策略，可点击右上角「重新读取」重试。</p>
+          )}
+          {policyMessage && (
+            <p role="status" className="notice-ok">
+              {policyMessage}
+            </p>
+          )}
+          {policyError && (
+            <p role="alert" className="form-error">
+              {policyError}
+            </p>
+          )}
         </div>
       </section>
       <section className="panel settings-panel">

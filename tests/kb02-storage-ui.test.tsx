@@ -176,11 +176,13 @@ test('SR01 App polls execution running despite disk failed until recovery button
       root!.render(createElement(App));
     });
     await tick(
-      () => [...w.document.querySelectorAll('button')].some((x) => x.textContent?.includes('Raw 原始资料')),
+      () => [...w.document.querySelectorAll('button')].some((x) => x.textContent?.includes('Wiki资料库')),
       'navigation',
     );
-    const nav = [...w.document.querySelectorAll('button')].find((x) => x.textContent?.includes('Raw 原始资料'));
+    const nav = [...w.document.querySelectorAll('button')].find((x) => x.textContent?.includes('Wiki资料库'));
     await click(nav);
+    await tick(() => !!w.document.querySelector('#wiki-tab-raw'), '原始资料入口');
+    await click(w.document.querySelector<HTMLButtonElement>('#wiki-tab-raw') ?? undefined);
     await tick(
       () => !!button('重试保存状态') && button('重试保存状态')!.disabled === false,
       'settled after further polls',
@@ -328,10 +330,12 @@ test('SR01 App recovers coverage storage failure then polls same-job explicit pl
       root!.render(createElement(App));
     });
     await tick(
-      () => !![...w.document.querySelectorAll('button')].find((x) => x.textContent?.includes('Raw 原始资料')),
+      () => !![...w.document.querySelectorAll('button')].find((x) => x.textContent?.includes('Wiki资料库')),
       'navigation',
     );
-    await click([...w.document.querySelectorAll('button')].find((x) => x.textContent?.includes('Raw 原始资料')));
+    await click([...w.document.querySelectorAll('button')].find((x) => x.textContent?.includes('Wiki资料库')));
+    await tick(() => !!w.document.querySelector('#wiki-tab-raw'), '原始资料入口');
+    await click(w.document.querySelector<HTMLButtonElement>('#wiki-tab-raw') ?? undefined);
     await tick(() => !!button('重试保存状态'), 'storage recovery');
     fault.release();
     await click(button('重试保存状态'));

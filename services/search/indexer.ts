@@ -5,6 +5,7 @@ import { mkdir, readFile, readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { SerialQueue } from '../storage/files.ts';
+import type { RawStore } from '../raw/store.ts';
 import { wikiCreatedText } from '../wiki/creation.ts';
 import { ReviewTriggerStore } from '../wiki/review-triggers.ts';
 import { parseWikiMarkdown, wikiPageIdFromFilename, type WikiCatalogEntry, type WikiRecord } from '../wiki/store.ts';
@@ -28,10 +29,12 @@ import {
   setEmbeddingLock,
   setIndexMeta,
   writeIndexedPages,
+  upgradeRawSearchSchema,
   type IndexedPage,
   type SearchDatabase,
 } from './sqlite-store.ts';
 import { readVectorHits, WikiVectorCache } from './vector-retriever.ts';
+import { RawSearchIndex } from './raw-index.ts';
 
 const READ_BATCH = 32;
 const SIDECARS = ['-wal', '-shm', '-journal'];
@@ -49,6 +52,7 @@ type ReconciledWikiFiles = {
   stamps: ReadonlyMap<string, string>;
   hashes: ReadonlyMap<string, string>;
   unchangedFiles: Map<string, string>;
+  deniedPages: Set<string>;
 };
 
 export interface RebuildResult {
@@ -61,6 +65,7 @@ type EmbeddingOptions = {
   provider: () => Promise<EmbeddingProvider | null>;
   authorize: (page: WikiRecord) => Promise<void>;
   withSourceLock?: <T>(work: () => Promise<T>) => Promise<T>;
+  authorizeRawOutbound?: (text: string) => Promise<void>;
 };
 
 export type VectorQueryAuthorization = {
@@ -83,15 +88,28 @@ export class WikiSearchIndexer {
   private readonly embeddings: EmbeddingBackfill;
   private readonly queryVectors = new Map<string, { vector: Float32Array; dimensions: number }>();
   private readonly vectors = new WikiVectorCache();
+  readonly rawIndex?: RawSearchIndex;
 
   constructor(
     root: string,
     private readonly embeddingOptions?: EmbeddingOptions,
+    raws?: RawStore,
+    private readonly rawOnly = false,
   ) {
     this.root = path.resolve(root);
     this.wikiDir = path.join(this.root, 'knowledge', 'wiki');
-    this.databaseFile = path.join(this.root, 'state', 'search-index.sqlite');
+    this.databaseFile = path.join(this.root, 'state', rawOnly ? 'raw-search-index.sqlite' : 'search-index.sqlite');
     this.reviewTriggers = new ReviewTriggerStore(this.root);
+    if (raws) {
+      this.rawIndex = new RawSearchIndex(
+        raws,
+        () => this.read((db) => db),
+        () => this.embeddingProvider(),
+        embeddingOptions?.withSourceLock ?? ((work) => work()),
+        embeddingOptions?.authorizeRawOutbound,
+      );
+      raws.searchIndex = this.rawIndex;
+    }
     this.embeddings = new EmbeddingBackfill(
       () => this.db,
       () => this.embeddingProvider(),
@@ -387,10 +405,19 @@ export class WikiSearchIndexer {
       try {
         this.openExisting();
         const db = this.db;
-        const state = db && !this.dirty ? searchIndexState(db) : 'rebuild';
+        let state = db && !this.dirty ? searchIndexState(db) : 'rebuild';
         if (!db || state === 'rebuild') {
           await this.buildAndSwap(false);
           return true;
+        }
+        if (
+          state === 'upgrade' &&
+          db.prepare("SELECT value FROM meta WHERE key='schema_version'").pluck().get() === '6'
+        ) {
+          // Migrating an existing library builds local indexes without sending historical Wiki text.
+          setIndexMeta(db, { defer_vector_backfill: '1' });
+          upgradeRawSearchSchema(db);
+          state = 'current';
         }
 
         const previous = readIndexedFiles(db);
@@ -406,6 +433,7 @@ export class WikiSearchIndexer {
                 .map((row) => [row.file_path, row.file_stamp]),
         );
         const unchangedFiles = new Map<string, string>();
+        const deniedPages = new Set<string>();
         const files = await this.wikiFiles();
         const present = new Set(files.map((file) => path.relative(this.root, file)));
         const replaced = new Set<string>();
@@ -414,7 +442,7 @@ export class WikiSearchIndexer {
           const batch = await Promise.all(
             files
               .slice(offset, offset + READ_BATCH)
-              .map((file) => this.readWiki(file, { stamps, hashes, unchangedFiles })),
+              .map((file) => this.readWiki(file, { stamps, hashes, unchangedFiles, deniedPages })),
           );
           for (const page of batch) {
             if (!page) continue;
@@ -425,10 +453,13 @@ export class WikiSearchIndexer {
         writeIndexedPages(
           db,
           changes,
-          previous.filter((row) => replaced.has(row.page_id) || !present.has(row.file_path)).map((row) => row.page_id),
+          previous
+            .filter((row) => replaced.has(row.page_id) || deniedPages.has(row.page_id) || !present.has(row.file_path))
+            .map((row) => row.page_id),
           { upgrade: state === 'upgrade', unchangedFiles },
         );
         this.vectors.reloadFromStore(db);
+        await this.rawIndex?.reconcile();
         setIndexMeta(db, { last_reconciled_at: new Date().toISOString() });
         if (this.embeddingOptions && !db.prepare("SELECT 1 FROM meta WHERE key='defer_vector_backfill'").get())
           void this.backfillMissingEmbeddings();
@@ -449,7 +480,7 @@ export class WikiSearchIndexer {
         const db = this.db;
         if (!db) throw new Error('Search index is unavailable');
         const page = await this.readWiki(file);
-        writeIndexedPages(db, [page], [page.page.id]);
+        writeIndexedPages(db, (await this.indexableWiki(page.page)) ? [page] : [], [page.page.id]);
         this.catalogCache.close();
         this.vectors.reloadFromStore(db, [page.page.id]);
         if (this.embeddingOptions && !db.prepare("SELECT 1 FROM meta WHERE key='defer_vector_backfill'").get())
@@ -512,6 +543,7 @@ export class WikiSearchIndexer {
   }
 
   private async wikiFiles(sorted = true) {
+    if (this.rawOnly) return [];
     const names = await readdir(this.wikiDir).catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') return [];
       throw error;
@@ -519,22 +551,34 @@ export class WikiSearchIndexer {
     return (sorted ? names.sort() : names).filter(wikiPageIdFromFilename).map((name) => path.join(this.wikiDir, name));
   }
 
+  private async indexableWiki(page: WikiRecord) {
+    if (!this.rawIndex || !this.embeddingOptions) return true;
+    return this.embeddingOptions.authorize(page).then(
+      () => true,
+      () => false,
+    );
+  }
+
   private async readWiki(file: string): Promise<IndexedPage>;
   private async readWiki(file: string, existing: ReconciledWikiFiles): Promise<IndexedPage | undefined>;
   private async readWiki(file: string, existing?: ReconciledWikiFiles): Promise<IndexedPage | undefined> {
     const fileStamp = await wikiFileStamp(file);
     const filePath = path.relative(this.root, file);
-    if (existing?.stamps.get(filePath) === fileStamp) return;
+    if (!this.rawIndex && existing?.stamps.get(filePath) === fileStamp) return;
     const bytes = await readFile(file);
     const fileHash = wikiFileHash(bytes);
-    if (existing?.hashes.get(filePath) === fileHash) {
-      existing.unchangedFiles.set(filePath, fileStamp);
-      return;
-    }
     const markdown = bytes.toString('utf8');
     const page = parseWikiMarkdown(markdown);
     if (page.id !== wikiPageIdFromFilename(path.basename(file)) || typeof page.title !== 'string')
       throw new Error('Invalid Wiki metadata for search index');
+    if (existing && !(await this.indexableWiki(page))) {
+      existing.deniedPages.add(page.id);
+      return;
+    }
+    if (existing?.hashes.get(filePath) === fileHash) {
+      existing.unchangedFiles.set(filePath, fileStamp);
+      return;
+    }
     return { page, filePath, fileHash, fileStamp, createdText: wikiCreatedText(markdown), chunks: chunkWikiPage(page) };
   }
 
@@ -551,7 +595,14 @@ export class WikiSearchIndexer {
       initSearchSchema(temp);
       for (let offset = 0; offset < files.length; offset += READ_BATCH) {
         // Disk reads yield to the server between short batches while its previous SQLite connection remains open.
-        const batch = await Promise.all(files.slice(offset, offset + READ_BATCH).map((file) => this.readWiki(file)));
+        const batch = (
+          await Promise.all(
+            files.slice(offset, offset + READ_BATCH).map(async (file) => {
+              const item = await this.readWiki(file);
+              return (await this.indexableWiki(item.page)) ? [item] : [];
+            }),
+          )
+        ).flat();
         writeIndexedPages(temp, batch, []);
         for (const { chunks } of batch) chunksIndexed += chunks.length;
         pagesIndexed += batch.length;
@@ -581,7 +632,9 @@ export class WikiSearchIndexer {
       }
       if (!this.db) throw new Error('Could not reopen the rebuilt search index');
       this.vectors.reloadFromStore(this.db);
+      await this.rawIndex?.resetVectorPermissions();
       this.dirty = false;
+      await this.rawIndex?.reconcile();
       if (requestEmbeddings && this.embeddingOptions) void this.backfillMissingEmbeddings();
       return { pagesIndexed, chunksIndexed, durationMs: performance.now() - started };
     } catch (error) {

@@ -1,18 +1,55 @@
 import type { RawCitationTarget } from '../../components/WikiQuestionPanel';
 import { useEffect, useRef, useState } from 'react';
 import { useLlmDisabled } from '../../hooks/llmAvailability';
-import type { ExtractionJob, Raw, RawTranslation, RawProcessingState, Wiki } from '../../api';
+import type { ExtractionJob, Raw, RawTranslation, RawProcessingState, RawReference, Wiki } from '../../api';
 import {
   api,
+  ApiError,
   changeRawTranslation,
   jobStageLabels,
   rawStatusLabels,
   rawTranslation,
+  rawReferences,
   extractionJob,
   draftView,
   reconcileExtractionStorage,
 } from '../../api';
+import {
+  continueRawPdf,
+  getRawNote,
+  getWikiAutoPolicy,
+  rebuildRawIndex,
+  retryRawPipeline,
+  rollbackWikiMaintenance,
+  type ContinuePdfOptions,
+  type RawIndexStatus,
+  type RawNote,
+  type RawPipelineStage,
+  type RawPipelineStatus,
+} from '../../api/wiki';
+import { isPipelineActive } from './ImportResultPanels';
 import { isPdfRaw, isScannedPdf } from './rawPdf';
+
+const PIPELINE_POLL_INTERVAL_MS = 1500;
+const isDetailPipelineActive = (status?: RawPipelineStatus | null): boolean =>
+  isPipelineActive(status) || status?.wikiMaintenanceStatus === 'queued' || status?.wikiMaintenanceStatus === 'running';
+
+const formatRollbackConflict = (problem: unknown): string | null => {
+  if (!(problem instanceof ApiError) || problem.code !== 'ROLLBACK_CONFLICT') return null;
+  const pages = (problem.details as { pages?: unknown } | undefined)?.pages;
+  const titles = Array.isArray(pages)
+    ? pages
+        .map((page) =>
+          page && typeof page === 'object' && typeof (page as { title?: unknown }).title === 'string'
+            ? (page as { title: string }).title
+            : '',
+        )
+        .filter(Boolean)
+    : [];
+  return titles.length > 0
+    ? `无法撤回：以下页面已被人工修改，已保护人工内容未被覆盖：${titles.join('、')}。`
+    : problem.message || '无法撤回：目标页面已被人工修改，已保护人工内容未被覆盖。';
+};
 export type RawDetailProps = {
   initialOriginal?: boolean;
   initialCitation?: RawCitationTarget | null;
@@ -28,7 +65,10 @@ export type RawDetailProps = {
   onReimport: () => void;
   onDelete: () => void;
   onOpenDraft: (draftId: string) => void;
+  onOpenWiki?: (wikiId: string) => void;
   onBodySaved: (raw: Raw) => void;
+  onOpenAsk?: (raw: Raw) => void;
+  onPipelineStatusChange?: (rawId: string, status: RawPipelineStatus) => void;
 };
 export function useRawDetail({
   initialOriginal = false,
@@ -38,6 +78,7 @@ export function useRawDetail({
   state,
   job,
   onStorageReconciled,
+  onPipelineStatusChange,
 }: RawDetailProps) {
   const modelDisabled = useLlmDisabled();
   const [editing, setEditing] = useState(false);
@@ -49,9 +90,6 @@ export function useRawDetail({
     !!citation &&
     item.bodySha256 === citation.bodySha256 &&
     item.body.slice(citation.start, citation.end) === citation.quote;
-  useEffect(() => {
-    if (citationMatches) citationMark.current?.scrollIntoView({ block: 'center' });
-  }, [citationMatches, citation?.start, citation?.end, item.id]);
   const [translation, setTranslation] = useState<RawTranslation | null>(initialTranslation);
   const [translationError, setTranslationError] = useState('');
   const [translationActionError, setTranslationActionError] = useState('');
@@ -100,6 +138,7 @@ export function useRawDetail({
   const [topicSummary, setTopicSummary] = useState<{
       draft: string[];
       written: string[];
+      generatedWikis: RawReference[];
       draftId?: string;
       history?: string;
       deferred?: boolean;
@@ -161,6 +200,7 @@ export function useRawDetail({
                     )
                 : (proposed?.pages.filter((p) => p.selected).map((p) => p.title) ?? []),
           written: formal.filter((p) => p.type !== 'source').map((p) => p.title),
+          generatedWikis: formal.map(({ id, title, type }) => ({ id, title, type })),
           draftId: proposed?.id,
           history,
           deferred: proposed?.status === 'pending_confirmation' && !!proposed.deferredAt,
@@ -215,10 +255,323 @@ export function useRawDetail({
     };
   }, [storedJobId]);
   const meetingOnly = item.origin !== undefined;
+  const [detailTab, setDetailTab] = useState<'source' | 'note' | 'wiki'>('source');
+  useEffect(() => {
+    setDetailTab('source');
+  }, [item.id, initialOriginal, citation]);
+  useEffect(() => {
+    if (detailTab === 'source' && citationMatches) citationMark.current?.scrollIntoView({ block: 'center' });
+  }, [detailTab, citationMatches, citation]);
+
+  const [indexStatus, setIndexStatus] = useState<RawIndexStatus | null>(null);
+  const [indexError, setIndexError] = useState('');
+  const [indexLoading, setIndexLoading] = useState(false);
+  const [indexRebuilding, setIndexRebuilding] = useState(false);
+  const [pipelineStatus, setPipelineStatus] = useState<RawPipelineStatus | null>(null);
+  const [rawNote, setRawNote] = useState<RawNote | null>(null);
+  const [pipelineError, setPipelineError] = useState('');
+  const [pipelineActionBusy, setPipelineActionBusy] = useState<RawPipelineStage | 'continue_pdf' | null>(null);
+  const [pipelineActionError, setPipelineActionError] = useState('');
+  const [wikiRollbackBusy, setWikiRollbackBusy] = useState(false);
+  const [wikiRollbackError, setWikiRollbackError] = useState('');
+  const [wikiRollbackNotice, setWikiRollbackNotice] = useState('');
+  const [indexReload, setIndexReload] = useState(0);
+  const indexRebuildGeneration = useRef(0);
+  const pipelineGeneration = useRef(0);
+  const pipelineActiveRef = useRef(false);
+  pipelineActiveRef.current = isDetailPipelineActive(pipelineStatus);
+  const onPipelineStatusChangeRef = useRef(onPipelineStatusChange);
+  onPipelineStatusChangeRef.current = onPipelineStatusChange;
+  const applyPipelineStatus = (targetId: string, next: RawPipelineStatus) => {
+    setPipelineStatus(next);
+    setIndexStatus(next.indexStatus);
+    onPipelineStatusChangeRef.current?.(targetId, next);
+  };
+
+  const safeReadError = (problem: unknown) => {
+    if (problem instanceof ApiError && [403, 404, 409].includes(problem.status)) {
+      return problem.status === 403
+        ? '当前来源受限，无法读取检索索引状态。'
+        : problem.status === 404
+          ? '未找到这条资料的检索索引状态。'
+          : '资料状态已变化，请刷新后再查看索引状态。';
+    }
+    return problem instanceof Error ? problem.message : '无法读取本地检索索引状态。';
+  };
+
+  const safeActionError = (problem: unknown, fallback: string) => {
+    if (problem instanceof ApiError && [400, 403, 404, 409].includes(problem.status)) {
+      return problem.message || fallback;
+    }
+    return problem instanceof Error ? problem.message : fallback;
+  };
+
+  useEffect(() => {
+    indexRebuildGeneration.current += 1;
+    pipelineGeneration.current += 1;
+    setIndexRebuilding(false);
+    setPipelineActionBusy(null);
+    setPipelineActionError('');
+    setWikiRollbackBusy(false);
+    setWikiRollbackError('');
+    setWikiRollbackNotice('');
+    if (meetingOnly) {
+      setIndexStatus(null);
+      setIndexError('');
+      setIndexLoading(false);
+      setPipelineStatus(null);
+      setRawNote(null);
+      setPipelineError('');
+      return;
+    }
+    const generation = pipelineGeneration.current;
+    const controller = new AbortController();
+    setIndexStatus(null);
+    setIndexError('');
+    setIndexLoading(true);
+    setPipelineStatus(null);
+    setRawNote(null);
+    setPipelineError('');
+    void getRawNote(item.id, controller.signal)
+      .then((result) => {
+        if (controller.signal.aborted || generation !== pipelineGeneration.current) return;
+        setRawNote(result.note);
+        applyPipelineStatus(item.id, result.status);
+        setIndexError('');
+        setPipelineError('');
+      })
+      .catch((problem: unknown) => {
+        if (controller.signal.aborted || generation !== pipelineGeneration.current) return;
+        const message = safeReadError(problem);
+        setIndexStatus(null);
+        setPipelineStatus(null);
+        setRawNote(null);
+        setIndexError(message);
+        setPipelineError(message);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted && generation === pipelineGeneration.current) setIndexLoading(false);
+      });
+    return () => {
+      indexRebuildGeneration.current += 1;
+      pipelineGeneration.current += 1;
+      controller.abort();
+    };
+  }, [meetingOnly, item.id, item.bodySha256, item.bodyRevision, indexReload]);
+
+  const shouldPollPipeline = !meetingOnly && isDetailPipelineActive(pipelineStatus);
+  useEffect(() => {
+    if (!shouldPollPipeline) return;
+    const generation = pipelineGeneration.current;
+    const targetId = item.id;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let controller: AbortController | undefined;
+    const cancelPending = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      controller?.abort();
+      controller = undefined;
+    };
+    const schedule = () => {
+      if (cancelled || document.visibilityState === 'hidden' || !pipelineActiveRef.current) return;
+      timer = setTimeout(() => void poll(), PIPELINE_POLL_INTERVAL_MS);
+    };
+    const poll = async () => {
+      timer = undefined;
+      if (cancelled || document.visibilityState === 'hidden') return;
+      const activeController = new AbortController();
+      controller = activeController;
+      try {
+        const result = await getRawNote(targetId, activeController.signal);
+        if (cancelled || activeController.signal.aborted || generation !== pipelineGeneration.current) return;
+        setRawNote(result.note);
+        applyPipelineStatus(targetId, result.status);
+        setIndexError('');
+        setPipelineError('');
+        if (isDetailPipelineActive(result.status)) schedule();
+      } catch (problem: unknown) {
+        if (cancelled || activeController.signal.aborted || generation !== pipelineGeneration.current) return;
+        setPipelineError(safeReadError(problem));
+        schedule();
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        cancelPending();
+      } else if (pipelineActiveRef.current) {
+        cancelPending();
+        void poll();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    schedule();
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibility);
+      cancelPending();
+    };
+  }, [shouldPollPipeline, item.id, item.bodySha256, item.bodyRevision]);
+
+  const retryPipelineStage = async (stage: RawPipelineStage) => {
+    if (meetingOnly || pipelineActionBusy) return;
+    const generation = pipelineGeneration.current;
+    const targetId = item.id;
+    setPipelineActionBusy(stage);
+    setPipelineActionError('');
+    if (stage === 'index') {
+      setIndexRebuilding(true);
+      setIndexError('');
+    }
+    try {
+      const updated = await retryRawPipeline(targetId, stage);
+      if (generation !== pipelineGeneration.current) return;
+      applyPipelineStatus(targetId, updated);
+      setIndexError('');
+      setPipelineError('');
+      if (!isDetailPipelineActive(updated)) {
+        const controller = new AbortController();
+        try {
+          const refreshed = await getRawNote(targetId, controller.signal);
+          if (generation === pipelineGeneration.current) {
+            setRawNote(refreshed.note);
+            applyPipelineStatus(targetId, refreshed.status);
+          }
+        } catch {
+          /* Keep updated status snapshot returned by retry. */
+        }
+      }
+    } catch (problem: unknown) {
+      if (generation !== pipelineGeneration.current) return;
+      const message = safeActionError(problem, '重试失败，请稍后再试。');
+      setPipelineActionError(message);
+      if (stage === 'index') setIndexError(message);
+    } finally {
+      if (generation === pipelineGeneration.current) {
+        setPipelineActionBusy(null);
+        if (stage === 'index') setIndexRebuilding(false);
+      }
+    }
+  };
+
+  const continuePdfScan = async (options?: ContinuePdfOptions) => {
+    if (meetingOnly || pipelineActionBusy) return;
+    const generation = pipelineGeneration.current;
+    const targetId = item.id;
+    setPipelineActionBusy('continue_pdf');
+    setPipelineActionError('');
+    try {
+      const updated = await continueRawPdf(targetId, options);
+      if (generation !== pipelineGeneration.current) return;
+      applyPipelineStatus(targetId, updated);
+      setPipelineError('');
+      if (!isDetailPipelineActive(updated)) {
+        const controller = new AbortController();
+        try {
+          const refreshed = await getRawNote(targetId, controller.signal);
+          if (generation === pipelineGeneration.current) {
+            setRawNote(refreshed.note);
+            applyPipelineStatus(targetId, refreshed.status);
+          }
+        } catch {
+          /* Keep updated status snapshot returned by continue-pdf. */
+        }
+      }
+    } catch (problem: unknown) {
+      if (generation !== pipelineGeneration.current) return;
+      setPipelineActionError(safeActionError(problem, '提交继续识别失败，请稍后再试。'));
+    } finally {
+      if (generation === pipelineGeneration.current) setPipelineActionBusy(null);
+    }
+  };
+
+  const retryWikiMaintenance = () => retryPipelineStage('wiki_maintenance');
+
+  const rollbackWikiMaintenanceAction = async (operationId: string) => {
+    if (meetingOnly || wikiRollbackBusy || pipelineActionBusy) return;
+    const generation = pipelineGeneration.current;
+    const targetId = item.id;
+    setWikiRollbackBusy(true);
+    setWikiRollbackError('');
+    setWikiRollbackNotice('');
+    const refreshAfterRollback = async () => {
+      try {
+        const refreshed = await getRawNote(targetId);
+        if (generation === pipelineGeneration.current) {
+          setRawNote(refreshed.note);
+          applyPipelineStatus(targetId, refreshed.status);
+        }
+      } catch {
+        /* Keep existing status snapshot if refresh fails. */
+      }
+    };
+    try {
+      const policyView = await getWikiAutoPolicy();
+      if (generation !== pipelineGeneration.current) return;
+      await rollbackWikiMaintenance(operationId, policyView.writeToken);
+      if (generation !== pipelineGeneration.current) return;
+      setWikiRollbackNotice('已撤回本次自动写入。');
+      await refreshAfterRollback();
+    } catch (problem: unknown) {
+      if (generation !== pipelineGeneration.current) return;
+      const conflictMessage = formatRollbackConflict(problem);
+      if (conflictMessage) {
+        setWikiRollbackError(conflictMessage);
+        await refreshAfterRollback();
+      } else {
+        setWikiRollbackError(safeActionError(problem, '撤回本次自动写入失败，请稍后重试。'));
+      }
+    } finally {
+      if (generation === pipelineGeneration.current) setWikiRollbackBusy(false);
+    }
+  };
+
+  const handleRebuildIndex = async () => {
+    if (meetingOnly || indexRebuilding) return;
+    if (pipelineStatus?.availableActions.includes('retry_index')) {
+      await retryPipelineStage('index');
+      return;
+    }
+    const generation = ++indexRebuildGeneration.current;
+    const targetId = item.id;
+    setIndexRebuilding(true);
+    setIndexError('');
+    try {
+      const rebuilt = await rebuildRawIndex(targetId);
+      if (generation !== indexRebuildGeneration.current) return;
+      setIndexStatus(rebuilt);
+    } catch (problem: unknown) {
+      if (generation !== indexRebuildGeneration.current) return;
+      setIndexError(
+        problem instanceof ApiError && [403, 404, 409].includes(problem.status)
+          ? problem.status === 403
+            ? '当前来源受限，无法重建索引。'
+            : problem.status === 404
+              ? '未找到这条资料，无法重建索引。'
+              : '资料状态已变化，请刷新后重试。'
+          : problem instanceof Error
+            ? problem.message
+            : '重试索引失败，请稍后再试。',
+      );
+    } finally {
+      if (generation === indexRebuildGeneration.current) setIndexRebuilding(false);
+    }
+  };
+  const refreshIndexStatus = () => setIndexReload((value) => value + 1);
   const acquiredRevision = item.newsMaterial?.revision ?? 0;
   const editedPdf = isPdfRaw(item) && (item.bodyRevision ?? 0) !== acquiredRevision;
   const pdf = !meetingOnly && isPdfRaw(item) && !editedPdf;
   const scannedPdf = isScannedPdf(item);
+  const citationPageNumber =
+    !editedPdf &&
+    pdf &&
+    citation?.pageNumber !== undefined &&
+    Number.isSafeInteger(citation.pageNumber) &&
+    citation.pageNumber > 0
+      ? citation.pageNumber
+      : undefined;
   const activeJob =
     job && job.rawId === item.id && (!storedJobId || job.jobId === storedJobId)
       ? job
@@ -277,6 +630,37 @@ export function useRawDetail({
       ((status === 'processing' || status === 'failed') && (!!storedJobId || !!activeJob || !!state?.lastError)));
   const pdfPrimary = pdf && !legacyPdfTask;
 
+  const [linkedWikis, setLinkedWikis] = useState<RawReference[]>([]);
+  const [linkedWikisStatus, setLinkedWikisStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const maintenanceOutcome = pipelineStatus?.wikiMaintenanceOutcome;
+  const maintenanceStatus = maintenanceOutcome?.status;
+  useEffect(() => {
+    if (detailTab !== 'wiki' || meetingOnly) return;
+    let active = true;
+    setLinkedWikisStatus('loading');
+    void rawReferences(item.id)
+      .then((items) => {
+        if (!active) return;
+        setLinkedWikis(items);
+        setLinkedWikisStatus('ready');
+      })
+      .catch(() => {
+        if (active) setLinkedWikisStatus('error');
+      });
+    return () => {
+      active = false;
+    };
+  }, [detailTab, item.id, meetingOnly, maintenanceStatus]);
+
+  const relatedWikis = [
+    ...new Map(
+      [
+        ...(maintenanceStatus === 'rolled_back' ? [] : (maintenanceOutcome?.targetPages ?? [])),
+        ...(topicSummary?.generatedWikis ?? []),
+        ...linkedWikis,
+      ].map((page) => [page.id, page]),
+    ).values(),
+  ];
   return {
     modelDisabled,
     editing,
@@ -305,10 +689,33 @@ export function useRawDetail({
     savingState,
     savingError,
     meetingOnly,
+    detailTab,
+    setDetailTab,
+    relatedWikis,
+    linkedWikisStatus,
+    indexStatus,
+    indexError,
+    indexLoading,
+    indexRebuilding,
+    pipelineStatus,
+    rawNote,
+    pipelineError,
+    pipelineActionBusy,
+    pipelineActionError,
+    wikiRollbackBusy,
+    wikiRollbackError,
+    wikiRollbackNotice,
+    retryPipelineStage,
+    retryWikiMaintenance,
+    rollbackWikiMaintenanceAction,
+    continuePdfScan,
+    handleRebuildIndex,
+    refreshIndexStatus,
     acquiredRevision,
     editedPdf,
     pdf,
     scannedPdf,
+    citationPageNumber,
     activeJob,
     storageBlocked,
     retryStorage,

@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { WeeklyBlueprintReader } from './sources.ts';
 import type { WorkItemStore } from '../work-items/store.ts';
 import { readJsonRecord, scanProjectedRecords, SerialQueue, StorageError, writeJsonAtomic } from '../storage/files.ts';
+import { assertFormalWriteAllowed } from '../automation/context.ts';
 import type {
   WeeklyPlanCommand,
   WeeklyPlanRecord,
@@ -158,6 +159,7 @@ export class WeeklyPlanStore {
   }
 
   async execute(weekKey: string, value: unknown, now = new Date()): Promise<WeeklyPlanResult> {
+    assertFormalWriteAllowed();
     week(weekKey);
     return this.executeCommand(weekKey, request(value), now);
   }

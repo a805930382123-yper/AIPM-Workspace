@@ -3,7 +3,108 @@ import type { AnswerCitation } from '../../services/wiki/question-input';
 import type { readWikiFreshness, wikiReviewQueue } from '../../services/wiki/review-service';
 import type { ReviewQueueView } from '../../services/wiki/freshness';
 import type { KnowledgeAnswerSummary } from '../../services/llm/knowledge-answers';
-import { api } from './client';
+import type { RawIndexStatus } from '../../services/search/raw-index';
+import type {
+  ContinuePdfOptions,
+  IngestOptions,
+  RawNoteResponse,
+  RawPipelineStage,
+  RawPipelineStatus,
+} from '../../services/raw/ingest-pipeline';
+import type { Raw, RawImportResult, RawUrlImportResult } from './raw';
+import { api, apiForm } from './client';
+import type { WikiMaintenanceOutcome } from '../../services/wiki/auto-commit';
+import type { AutoWikiMode, AutoWikiPolicy } from '../../services/wiki/auto-maintenance-policy';
+export type { WikiMaintenanceOutcome, WikiMaintenanceStatus } from '../../services/wiki/auto-commit';
+export type { AutoWikiMode, AutoWikiPolicy } from '../../services/wiki/auto-maintenance-policy';
+
+export type WikiAutoPolicyView = {
+  policy: AutoWikiPolicy;
+  firstEnableRequired: boolean;
+  modes: Record<AutoWikiMode, string>;
+  writeToken: string;
+};
+const autoWikiPath = '/api/wiki/auto-maintenance';
+export const getWikiAutoPolicy = (signal?: AbortSignal) =>
+  api<WikiAutoPolicyView>(`${autoWikiPath}/policy`, { signal });
+export const updateWikiAutoPolicy = (
+  input: { mode: AutoWikiMode; revision: number; acknowledge?: boolean },
+  writeToken: string,
+) =>
+  api<WikiAutoPolicyView>(`${autoWikiPath}/policy`, {
+    method: 'POST',
+    headers: { 'x-fmcg-wiki-auto-token': writeToken },
+    body: JSON.stringify(input),
+  });
+export const listRecentWikiMaintenance = (limit = 20, signal?: AbortSignal) =>
+  api<{ items: WikiMaintenanceOutcome[] }>(`${autoWikiPath}/recent?limit=${limit}`, { signal });
+export const listDeferredWikiMaintenance = (signal?: AbortSignal) =>
+  api<{ items: WikiMaintenanceOutcome[] }>(`${autoWikiPath}/deferred`, { signal });
+export const rollbackWikiMaintenance = (operationId: string, writeToken: string) =>
+  api<WikiMaintenanceOutcome>(`${autoWikiPath}/${encodeURIComponent(operationId)}/rollback`, {
+    method: 'POST',
+    headers: { 'x-fmcg-wiki-auto-token': writeToken },
+    body: '{}',
+  });
+export type { KnowledgeScope, RawIndexStatus } from '../../services/search/raw-index';
+export type {
+  ContinuePdfOptions,
+  IngestOptions,
+  RawNoteResponse,
+  RawPipelineAction,
+  RawPipelineStage,
+  RawPipelineStatus,
+} from '../../services/raw/ingest-pipeline';
+export type { KnowledgeCandidate, NoteFact, PdfScanProgress, RawNote, SegmentProgress } from '../../services/raw/notes';
+
+const rawPath = (rawId: string) => `/api/raw/${encodeURIComponent(rawId)}`;
+export const rawPipelineStatus = (rawId: string, signal?: AbortSignal) =>
+  api<RawPipelineStatus>(`${rawPath(rawId)}/pipeline`, { signal });
+export const listRawPipelineStatuses = (signal?: AbortSignal) =>
+  api<{ items: RawPipelineStatus[] }>('/api/raw/pipeline', { signal });
+export const getRawNote = (rawId: string, signal?: AbortSignal) =>
+  api<RawNoteResponse>(`${rawPath(rawId)}/note`, { signal });
+export const retryRawPipeline = (rawId: string, stage?: RawPipelineStage) =>
+  api<RawPipelineStatus>(`${rawPath(rawId)}/pipeline/retry`, { method: 'POST', body: JSON.stringify({ stage }) });
+export const continueRawPdf = (rawId: string, options: ContinuePdfOptions = {}) =>
+  api<RawPipelineStatus>(`${rawPath(rawId)}/pipeline/continue-pdf`, { method: 'POST', body: JSON.stringify(options) });
+
+type RawMetadataInput = Pick<Raw, 'title' | 'sourceType' | 'sourceName'> &
+  Partial<Pick<Raw, 'author' | 'publishedAt' | 'url' | 'tags'>>;
+type ImportFileResult = RawImportResult & { kind: 'file' };
+type ImportPasteResult = { kind: 'paste'; raw: Raw; extraction: RawImportResult['extraction'] };
+export type RawBatchImportResult = {
+  kind: 'batch';
+  items: Array<
+    { fileName: string } & (RawImportResult | { error: { code: string; message: string; details?: unknown } })
+  >;
+};
+export const createIngestedRaw = (input: RawMetadataInput & IngestOptions & { body: string }) =>
+  api<Raw>('/api/raw', { method: 'POST', body: JSON.stringify(input) });
+export const importRawContent = (
+  input: IngestOptions & { metadata: Partial<RawMetadataInput>; body?: string; translateToChinese?: boolean },
+) => api<ImportPasteResult | RawUrlImportResult>('/api/raw/import', { method: 'POST', body: JSON.stringify(input) });
+export const importRawFile = (file: File, metadata: Partial<RawMetadataInput>, options: IngestOptions = {}) => {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('metadata', JSON.stringify({ ...metadata, ...options }));
+  return apiForm<ImportFileResult>('/api/raw/import', form);
+};
+export const importRawFiles = (files: File[], metadata: Partial<RawMetadataInput>, options: IngestOptions = {}) => {
+  const form = new FormData();
+  files.forEach((file) => form.append('files', file));
+  form.append('metadata', JSON.stringify({ ...metadata, ...options }));
+  return apiForm<RawBatchImportResult>('/api/raw/import', form);
+};
+
+export const rawIndexStatus = (rawId: string, signal?: AbortSignal) =>
+  api<RawIndexStatus>(`/api/raw/${encodeURIComponent(rawId)}/index-status`, { signal });
+
+export const listRawIndexStatuses = (signal?: AbortSignal) =>
+  api<{ items: RawIndexStatus[] }>('/api/raw/index-status', { signal });
+
+export const rebuildRawIndex = (rawId: string) =>
+  api<RawIndexStatus>(`/api/raw/${encodeURIComponent(rawId)}/index-rebuild`, { method: 'POST' });
 
 export const wikiQuestionTrackedKey = 'fmcg:wiki-question:tracked-id';
 export const wikiQuestionResumeKey = 'fmcg:wiki-question:resume-tab';

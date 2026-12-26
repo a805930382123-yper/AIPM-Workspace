@@ -828,10 +828,24 @@ test('LEARN01 legacy v1 and new v1 backup/restore to non-existent and existing e
   await restoreWorkspace(newArchive, newEmpty);
 
   for (const dest of [newNonExist, newEmpty]) {
-    const restoredBytes = await readFile(path.join(dest, 'state', 'learning-map', 'progress.json'));
+    const progressDir = path.join(dest, 'state', 'learning-map');
+    const restoredBytes = await readFile(path.join(progressDir, 'progress.json'));
     assert.deepEqual(restoredBytes, origBytes);
-    const scan = await new RecoveryRegistry(dest).scan();
+    const recovery = new RecoveryRegistry(dest);
+    const scan = await recovery.scan();
+    assert.equal(scan.scanned, true);
     assert.equal(scan.totalIssues, 0);
+
+    // Only the restored progress.json may contain this record.
+    const misplaced = path.join(progressDir, 'misplaced.json');
+    await writeFile(misplaced, restoredBytes);
+    const withMisplacedProgress = await recovery.scan();
+    assert.deepEqual(
+      withMisplacedProgress.items.map(({ kind, reason }) => ({ kind, reason })),
+      [{ kind: 'learning-map', reason: 'shape' }],
+    );
+    await rm(misplaced);
+    assert.equal((await recovery.scan()).totalIssues, 0);
     const srv = await startServer(dest);
     try {
       const view = (await (await fetch(`${srv.origin}/api/wiki-learning-map`)).json()) as LearningMapView;

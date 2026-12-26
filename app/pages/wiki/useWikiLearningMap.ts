@@ -50,22 +50,23 @@ export function useWikiLearningMap() {
   }, []);
 
   const loadView = useCallback(
-    async (showLoading: boolean): Promise<LearningMapView | null> => {
+    async (showLoading: boolean, parentSignal?: AbortSignal): Promise<LearningMapView | null> => {
       getAbortRef.current?.abort();
       const controller = new AbortController();
       getAbortRef.current = controller;
+      const signal = parentSignal ? AbortSignal.any([controller.signal, parentSignal]) : controller.signal;
       const gen = ++getGenRef.current;
       const epoch = epochRef.current;
       if (showLoading) setLoading(true);
       try {
-        const view = await getLearningMap(controller.signal);
-        if (!mountedRef.current || controller.signal.aborted || gen !== getGenRef.current || epoch !== epochRef.current)
+        const view = await getLearningMap(signal);
+        if (!mountedRef.current || signal.aborted || gen !== getGenRef.current || epoch !== epochRef.current)
           return null;
         applyView(view);
         setError('');
         return view;
       } catch (e) {
-        if (!mountedRef.current || controller.signal.aborted || gen !== getGenRef.current || epoch !== epochRef.current)
+        if (!mountedRef.current || signal.aborted || gen !== getGenRef.current || epoch !== epochRef.current)
           return null;
         setError(e instanceof Error ? e.message : '无法读取学习路径，请重试。');
         return null;
@@ -76,7 +77,7 @@ export function useWikiLearningMap() {
     [applyView],
   );
 
-  const refresh = useCallback(() => loadView(true), [loadView]);
+  const refresh = useCallback((signal?: AbortSignal) => loadView(true, signal), [loadView]);
 
   const flushQueue = useCallback(async () => {
     if (drainingRef.current) return;

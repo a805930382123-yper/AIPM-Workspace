@@ -1,10 +1,11 @@
 import { wikiQuestionResumeKey } from '../../api/wiki';
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { AnswerCitation } from '../../../services/wiki/question-input';
 import type {
   ExtractionJob,
   KnowledgeWorkflowSummary,
   RawProcessingState,
+  RawListItem,
   RawSummary,
   Wiki,
   WikiSummary,
@@ -23,6 +24,8 @@ import {
   type WikiCheckEntry,
   type WikiCreatePreset,
   type WikiForm,
+  type WikiManageView,
+  type WikiRouteEntry,
   type WikiSubView,
 } from './wikiShared';
 import type { LearningStepId } from '../../../services/wiki/learning-map';
@@ -35,9 +38,14 @@ function hasSectionContent(body: string) {
 
 export function useWikiWorkspace({
   onChanged,
+  entry,
+  onViewChange,
+  onNavigation,
+  rawSummaries,
+  summaryRevision = 0,
   onDetailLoadError,
   initialOpenId,
-  initialCheck,
+  initialCheck: requestedCheck,
   onInitialAuditHandled,
   onInitialOpenHandled,
   processing = {},
@@ -46,6 +54,11 @@ export function useWikiWorkspace({
   onOpenDraft,
 }: {
   onChanged: () => void;
+  entry?: WikiRouteEntry;
+  onViewChange?: (entry: WikiRouteEntry) => void;
+  onNavigation: () => void;
+  rawSummaries?: RawListItem[];
+  summaryRevision?: number;
   onDetailLoadError?: (id: string) => void;
   initialOpenId?: string | null;
   initialCheck?: WikiCheckEntry | null;
@@ -57,14 +70,20 @@ export function useWikiWorkspace({
   onOpenDraft?: (id: string) => void;
 }) {
   const modelDisabled = useLlmDisabled();
-  const [activeSubView, setActiveSubView] = useState<WikiSubView>(
-    () =>
-      initialCheck?.view ??
-      (!initialOpenId && window.sessionStorage.getItem(wikiQuestionResumeKey) ? 'ask' : 'overview'),
+  const initialCheck = requestedCheck ?? entry?.check;
+  const openId = initialOpenId ?? entry?.wikiId;
+  const [activeSubView, changeSubView] = useState<WikiSubView>(() =>
+    initialCheck
+      ? 'manage'
+      : openId
+        ? 'overview'
+        : (entry?.view ?? (window.sessionStorage.getItem(wikiQuestionResumeKey) ? 'ask' : 'hub')),
   );
+  const [manageView, setManageView] = useState<WikiManageView>(initialCheck?.view ?? entry?.manageView ?? 'overview');
   const [hasOpenedAsk, setHasOpenedAsk] = useState(activeSubView === 'ask');
-  const [hasOpenedInspection, setHasOpenedInspection] = useState(initialCheck?.view === 'active-check');
-  const [initialInspectionId] = useState(initialCheck?.view === 'active-check' ? initialCheck.inspectionId : undefined);
+  const [initialInspectionId, setInitialInspectionId] = useState(
+    initialCheck?.view === 'active-check' ? initialCheck.inspectionId : undefined,
+  );
   const initialCheckTab = useRef<HTMLButtonElement>(null);
   const [inspectionCitation, setInspectionCitation] = useState<AnswerCitation | null>(null);
   const [detailTarget, setDetailTarget] = useState<{ id: string; edit?: boolean } | null>(null);
@@ -74,7 +93,9 @@ export function useWikiWorkspace({
   const [schema, setSchema] = useState<WikiSchema | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [reviewChange, setReviewChange] = useState(0);
-  const [raws, setRaws] = useState<RawSummary[]>([]);
+  const [fallbackRaws, setFallbackRaws] = useState<RawSummary[]>([]);
+  const [revokedRawSummaries, setRevokedRawSummaries] = useState<RawListItem[]>();
+  const raws = rawSummaries !== revokedRawSummaries ? (rawSummaries ?? fallbackRaws) : fallbackRaws;
   const [items, setItems] = useState<WikiSummary[]>([]);
   const [categoryCounts, setCategoryCounts] = useState<Record<string, number>>({});
   const [query, setQuery] = useState('');
@@ -89,6 +110,8 @@ export function useWikiWorkspace({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(true);
+  const [listError, setListError] = useState('');
+  const [listRevision, setListRevision] = useState(0);
   const [lintResult, setLintResult] = useState<WikiLintResult | null>(null);
   const [lintBusy, setLintBusy] = useState(false);
   const [lintError, setLintError] = useState('');
@@ -101,7 +124,6 @@ export function useWikiWorkspace({
   const pendingCreate = useRef(false);
   const pendingCreatePreset = useRef<WikiCreatePreset | null>(null);
   const workspaceGen = useRef(0);
-  const listVersion = useRef(0);
   const listAbortRef = useRef<AbortController | null>(null);
   const detailAbortRef = useRef<AbortController | null>(null);
   const refreshAbortRef = useRef<AbortController | null>(null);
@@ -115,7 +137,6 @@ export function useWikiWorkspace({
   const selectionVersion = useRef(0);
   const selectedIdRef = useRef<string | null>(null);
   const explicitOpenIdRef = useRef<string | null>(null);
-  const onRevokeSelectionClear = useRef<(() => void) | null>(null);
   const selectId = (id: string | null) => {
     selectionVersion.current += 1;
     selectedIdRef.current = id;
@@ -130,59 +151,67 @@ export function useWikiWorkspace({
     setCategory(value);
   };
 
-  const refreshList = useCallback(async () => {
-    listAbortRef.current?.abort();
-    const controller = new AbortController();
-    listAbortRef.current = controller;
-    const myListVersion = ++listVersion.current;
-    const myGen = workspaceGen.current;
-    const params = new URLSearchParams({ summary: 'true' });
-    if (query.trim()) params.set('q', query.trim());
-    if (category) params.set('category', category);
-    const data = await api<{ items: WikiSummary[]; categoryCounts: Record<string, number> }>(
-      `/api/wiki?${params.toString()}`,
-      { signal: controller.signal },
-    );
-    if (controller.signal.aborted || myListVersion !== listVersion.current || myGen !== workspaceGen.current) {
-      return null;
-    }
-    setItems(data.items);
-    setCategoryCounts(data.categoryCounts);
-    return data.items;
-  }, [query, category]);
+  const readingWiki = activeSubView === 'overview';
+  const managing = activeSubView === 'manage';
+  const showReviewQueue = readingWiki || (managing && manageView === 'overview');
+  const needsSchema =
+    readingWiki ||
+    managing ||
+    activeSubView === 'map' ||
+    (activeSubView === 'hub' && Object.keys(categoryCounts).length > 0);
+  const needsWikiList =
+    readingWiki || activeSubView === 'hub' || activeSubView === 'map' || (managing && manageView === 'active-check');
+  const listQuery = readingWiki ? query : '';
+  const listCategory = readingWiki ? category : '';
 
-  const refreshRaws = useCallback(async () => {
-    rawAbortRef.current?.abort();
-    const controller = new AbortController();
-    rawAbortRef.current = controller;
-    const myGen = workspaceGen.current;
-    const rawData = await api<{ items: RawSummary[] }>('/api/raw?summary=true', { signal: controller.signal });
-    if (controller.signal.aborted || myGen !== workspaceGen.current) return null;
-    setRaws(rawData.items);
-    return rawData.items;
-  }, []);
+  const refreshList = useCallback(
+    async (controller = new AbortController()) => {
+      listAbortRef.current?.abort();
+      listAbortRef.current = controller;
+      const { signal } = controller;
+      const params = new URLSearchParams({ summary: 'true' });
+      if (listQuery.trim()) params.set('q', listQuery.trim());
+      if (listCategory) params.set('category', listCategory);
+      const data = await api<{ items: WikiSummary[]; categoryCounts: Record<string, number> }>(
+        '/api/wiki?' + params.toString(),
+        { signal },
+      );
+      if (signal.aborted) return null;
+      setItems(data.items);
+      setCategoryCounts(data.categoryCounts);
+      return data.items;
+    },
+    [listQuery, listCategory],
+  );
 
+  const loadSchema = needsSchema && !schema;
   useEffect(() => {
-    let active = true;
-    api<WikiSchema>('/api/wiki/schema')
-      .then((wikiSchema) => {
-        if (active) setSchema(wikiSchema);
+    if (!loadSchema) return;
+    const controller = new AbortController();
+    void api<WikiSchema>('/api/wiki/schema', { signal: controller.signal })
+      .then((value) => {
+        if (!controller.signal.aborted) setSchema(value);
       })
       .catch((e) => {
-        if (active) setError(e instanceof Error ? e.message : '无法读取 Wiki 规则。');
+        if (!controller.signal.aborted) setError(e instanceof Error ? e.message : '无法读取 Wiki 规则。');
       });
-    return () => {
-      active = false;
-    };
+    return () => controller.abort();
+  }, [loadSchema]);
+  const loadFallbackRaws = (readingWiki || managing) && rawSummaries === undefined;
+  const refreshRaws = useCallback(async (controller = new AbortController()) => {
+    rawAbortRef.current?.abort();
+    rawAbortRef.current = controller;
+    const { items } = await api<{ items: RawSummary[] }>('/api/raw?summary=true', { signal: controller.signal });
+    if (!controller.signal.aborted) setFallbackRaws(items);
   }, []);
-
   useEffect(() => {
-    const myGen = workspaceGen.current;
-    void refreshRaws().catch((e) => {
-      if ((e as { name?: string } | null)?.name === 'AbortError') return;
-      if (myGen === workspaceGen.current) setError(e instanceof Error ? e.message : '无法读取 Raw 列表。');
+    if (!loadFallbackRaws) return;
+    const controller = new AbortController();
+    void refreshRaws(controller).catch((e) => {
+      if (!controller.signal.aborted) setError(e instanceof Error ? e.message : '无法读取原始资料。');
     });
-  }, [refreshRaws]);
+    return () => controller.abort();
+  }, [loadFallbackRaws, refreshRaws]);
 
   useEffect(() => {
     if (schema && pendingCreate.current) {
@@ -196,34 +225,41 @@ export function useWikiWorkspace({
   }, [schema]);
 
   useEffect(() => {
-    let active = true;
-    const myGen = workspaceGen.current;
-    const timer = window.setTimeout(async () => {
-      try {
-        const next = await refreshList();
-        if (!active || !next || myGen !== workspaceGen.current) return;
-        const requestedId = selectedIdRef.current;
-        if (requestedId && next.some((item) => item.id === requestedId)) return;
-        if (requestedId && explicitOpenIdRef.current === requestedId) return;
-        const first = next[0];
-        selectId(first?.id ?? null);
-        if (!first) setSelected(null);
-      } catch (e) {
-        if ((e as { name?: string } | null)?.name === 'AbortError') return;
-        if (active && myGen === workspaceGen.current) setError(e instanceof Error ? e.message : '无法读取 Wiki 列表。');
-      } finally {
-        if (active && myGen === workspaceGen.current) setLoading(false);
-      }
-    }, 80);
+    if (!needsWikiList) return;
+    const controller = new AbortController();
+    setLoading(true);
+    setListError('');
+    const timer = window.setTimeout(
+      async () => {
+        try {
+          const next = await refreshList(controller);
+          if (!next || !readingWiki) return;
+          const requestedId = selectedIdRef.current;
+          if (
+            requestedId &&
+            (next.some((item) => item.id === requestedId) || explicitOpenIdRef.current === requestedId)
+          )
+            return;
+          const first = next[0];
+          selectId(first?.id ?? null);
+          if (!first) setSelected(null);
+        } catch (e) {
+          if (!controller.signal.aborted) setListError(e instanceof Error ? e.message : '无法读取 Wiki 列表。');
+        } finally {
+          if (!controller.signal.aborted) setLoading(false);
+        }
+      },
+      readingWiki ? 80 : 0,
+    );
     return () => {
-      active = false;
+      controller.abort();
       window.clearTimeout(timer);
     };
-  }, [refreshList]);
+  }, [needsWikiList, readingWiki, refreshList, listRevision, summaryRevision]);
 
   useEffect(() => {
     detailAbortRef.current?.abort();
-    if (!selectedId) {
+    if (!readingWiki || !selectedId) {
       setSelected(null);
       return;
     }
@@ -264,9 +300,10 @@ export function useWikiWorkspace({
       active = false;
       controller.abort();
     };
-  }, [selectedId, detailReload]);
+  }, [readingWiki, selectedId, detailReload]);
 
   useEffect(() => {
+    if (!readingWiki) return;
     let active = true;
     const refreshSelected = () => {
       if (!selectedId) return;
@@ -309,12 +346,11 @@ export function useWikiWorkspace({
       refreshAbortRef.current?.abort();
       window.removeEventListener('wiki:refresh', refreshSelected);
     };
-  }, [selectedId]);
+  }, [readingWiki, selectedId]);
 
   useEffect(() => {
     const onSourceRevoked = () => {
       workspaceGen.current += 1;
-      listVersion.current += 1;
       selectionVersion.current += 1;
       listAbortRef.current?.abort();
       detailAbortRef.current?.abort();
@@ -330,7 +366,8 @@ export function useWikiWorkspace({
       setSelectedId(null);
       setItems([]);
       setCategoryCounts({});
-      setRaws([]);
+      setRevokedRawSummaries(rawSummaries);
+      setFallbackRaws([]);
       setForm(null);
       setBaseRevision(null);
       setDetailTarget(null);
@@ -339,7 +376,6 @@ export function useWikiWorkspace({
       setDeleteReferences([]);
       setNotice('');
       setError(REVOKED_WIKI_NOTICE);
-      onRevokeSelectionClear.current?.();
       const myGen = workspaceGen.current;
       void refreshList()
         .catch((e) => {
@@ -352,28 +388,26 @@ export function useWikiWorkspace({
       void refreshRaws().catch(() => undefined);
     };
     window.addEventListener('workspace-source-revoked', onSourceRevoked);
-    return () => {
-      window.removeEventListener('workspace-source-revoked', onSourceRevoked);
+    return () => window.removeEventListener('workspace-source-revoked', onSourceRevoked);
+  }, [rawSummaries, refreshList, refreshRaws]);
+
+  useEffect(
+    () => () => {
       listAbortRef.current?.abort();
       detailAbortRef.current?.abort();
       refreshAbortRef.current?.abort();
       rawAbortRef.current?.abort();
       reviewAbortRef.current?.abort();
       saveReadbackAbortRef.current?.abort();
-    };
-  }, [refreshList, refreshRaws]);
+    },
+    [],
+  );
 
   useEffect(() => {
     const begin = () => startCreate();
     window.addEventListener('wiki:new', begin);
     return () => window.removeEventListener('wiki:new', begin);
   }, [schema]);
-
-  useEffect(() => {
-    const openGenerator = () => setActiveSubView('raw-to-wiki');
-    window.addEventListener('wiki:generate', openGenerator);
-    return () => window.removeEventListener('wiki:generate', openGenerator);
-  }, []);
 
   const runLint = useCallback(async () => {
     setLintBusy(true);
@@ -386,69 +420,68 @@ export function useWikiWorkspace({
       setLintBusy(false);
     }
   }, []);
+  const persistView = useCallback(
+    (next: WikiRouteEntry) => {
+      onNavigation();
+      changeSubView(next.view);
+      if (next.view === 'ask') setHasOpenedAsk(true);
+      onViewChange?.(next);
+    },
+    [onNavigation, onViewChange],
+  );
+  useLayoutEffect(() => {
+    if (initialCheck) {
+      changeSubView('manage');
+      setManageView(initialCheck.view);
+      setInitialInspectionId(initialCheck.view === 'active-check' ? initialCheck.inspectionId : undefined);
+    } else if (openId) {
+      changeSubView('overview');
+    } else if (entry) {
+      changeSubView(entry.view);
+      if (entry.view === 'ask') setHasOpenedAsk(true);
+      if (entry.view === 'manage') {
+        setManageView(entry.manageView ?? 'overview');
+        setInitialInspectionId(undefined);
+      }
+    }
+  }, [entry, initialCheck, openId, navigationGeneration]);
   useEffect(() => {
     if (!initialCheck) return;
-    setActiveSubView(initialCheck.view);
-    if (initialCheck.view === 'active-check') setHasOpenedInspection(true);
     initialCheckTab.current?.focus();
     if (initialCheck.view === 'lint') void runLint();
-  }, [initialCheck, runLint]);
+  }, [initialCheck, runLint, navigationGeneration]);
 
   useEffect(() => {
+    const generate = () => {
+      setManageView('raw-to-wiki');
+      persistView({ view: 'manage', manageView: 'raw-to-wiki' });
+    };
+    const ask = () => persistView({ view: 'ask' });
     const lint = () => {
-      setActiveSubView('lint');
+      setManageView('lint');
+      persistView({ view: 'manage', manageView: 'lint' });
       void runLint();
     };
+    window.addEventListener('wiki:generate', generate);
+    window.addEventListener('wiki:ask', ask);
     window.addEventListener('wiki:lint', lint);
     return () => {
+      window.removeEventListener('wiki:generate', generate);
+      window.removeEventListener('wiki:ask', ask);
       window.removeEventListener('wiki:lint', lint);
     };
-  }, [runLint]);
-  useEffect(() => {
-    if (!initialOpenId) return;
-    setActiveSubView('overview');
+  }, [persistView, runLint]);
+  useLayoutEffect(() => {
+    if (!openId) return;
     setForm(null);
     setInspectionCitation(null);
     setError('');
     setNotice('');
-    const id = initialOpenId;
-    setDetailTarget({ id });
-    explicitOpenIdRef.current = id;
-    selectId(id);
-    const mySelVersion = selectionVersion.current;
-    const myGen = workspaceGen.current;
-    let active = true;
-    api<Wiki>(`/api/wiki/${encodeURIComponent(id)}`)
-      .then((value) => {
-        if (
-          active &&
-          selectedIdRef.current === id &&
-          selectionVersion.current === mySelVersion &&
-          workspaceGen.current === myGen
-        )
-          setSelected(value);
-      })
-      .catch((e) => {
-        if (
-          !active ||
-          selectedIdRef.current !== id ||
-          selectionVersion.current !== mySelVersion ||
-          workspaceGen.current !== myGen
-        )
-          return;
-        if (isWikiRevokedError(e)) {
-          emitSourceRevoked({ kind: 'wiki', id });
-          return;
-        }
-        setError('这条最近知识记录对应的 Wiki 已不存在或无法读取，请从知识库列表选择有效页面。');
-      })
-      .finally(() => {
-        if (active) onInitialOpenHandled?.();
-      });
-    return () => {
-      active = false;
-    };
-  }, [initialOpenId, onInitialOpenHandled]);
+    setDetailTarget({ id: openId });
+    explicitOpenIdRef.current = openId;
+    selectId(openId);
+    onInitialOpenHandled?.();
+  }, [openId, onInitialOpenHandled, navigationGeneration]);
 
   useEffect(() => {
     const panel = detailPanel.current;
@@ -466,6 +499,7 @@ export function useWikiWorkspace({
   }, [activeSubView, detailTarget, selected, form]);
 
   useEffect(() => {
+    if (!showReviewQueue) return;
     let active = true;
     drafts({ status: 'pending_confirmation' })
       .then((value) => {
@@ -477,7 +511,7 @@ export function useWikiWorkspace({
     return () => {
       active = false;
     };
-  }, []);
+  }, [showReviewQueue, summaryRevision]);
   const generateFromRaw = async (raw: RawSummary) => {
     if (raw.origin) {
       setExtractError('Meeting 来源仅限本机，不可发送给 AI。');
@@ -502,6 +536,7 @@ export function useWikiWorkspace({
     }
   };
   useEffect(() => {
+    if (!showReviewQueue) return;
     let active = true;
     knowledgeWorkflows()
       .then((items) => {
@@ -514,7 +549,7 @@ export function useWikiWorkspace({
     return () => {
       active = false;
     };
-  }, []);
+  }, [showReviewQueue, summaryRevision]);
   const activeTemplate = useMemo(() => (form ? schema?.pageTemplates[form.type] : undefined), [form, schema]);
   const createBase = (preset?: WikiCreatePreset): WikiForm => {
     const type: WikiType = preset?.type ?? 'concept';
@@ -532,22 +567,10 @@ export function useWikiWorkspace({
       body: templateBody(schema, type),
     };
   };
-  function sanitizePreset(input?: unknown): WikiCreatePreset | undefined {
-    if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
-    if (typeof Event !== 'undefined' && input instanceof Event) return undefined;
-    if ('nativeEvent' in (input as Record<string, unknown>)) return undefined;
-    const raw = input as WikiCreatePreset;
-    const preset: WikiCreatePreset = {};
-    if (typeof raw.category === 'string') preset.category = raw.category;
-    if (typeof raw.type === 'string') preset.type = raw.type;
-    if (Array.isArray(raw.tags)) preset.tags = raw.tags.filter((tag): tag is string => typeof tag === 'string');
-    return Object.keys(preset).length ? preset : undefined;
-  }
-  function startCreate(presetInput?: WikiCreatePreset) {
-    const preset = sanitizePreset(presetInput);
+  function startCreate(preset?: WikiCreatePreset) {
     detailAbortRef.current?.abort();
     onDetailLoadErrorRef.current?.(selectedIdRef.current ?? '');
-    setActiveSubView('overview');
+    persistView({ view: 'overview' });
     setDetailTarget(null);
     explicitOpenIdRef.current = null;
     selectionVersion.current += 1;
@@ -589,6 +612,7 @@ export function useWikiWorkspace({
     setForm(fields);
   }
   const chooseItem = (id: string) => {
+    onNavigation();
     setDetailTarget(null);
     setInspectionCitation(null);
     onInitialAuditHandled?.();
@@ -599,13 +623,17 @@ export function useWikiWorkspace({
     setNotice('');
     selectId(id);
   };
-  const openWiki = (id: string, citation?: AnswerCitation, options?: { forceReload?: boolean }) => {
+  const openWiki = (
+    id: string,
+    citation?: AnswerCitation,
+    options?: { forceReload?: boolean; focusDetail?: boolean },
+  ) => {
     const sameSelected = selectedIdRef.current === id;
     chooseItem(id);
     explicitOpenIdRef.current = id;
     setInspectionCitation(citation ?? null);
-    setDetailTarget({ id });
-    setActiveSubView('overview');
+    if (options?.focusDetail !== false) setDetailTarget({ id });
+    persistView({ view: 'overview', wikiId: id });
     if (options?.forceReload && sameSelected) {
       setDetailReload((previous) => previous + 1);
     }
@@ -617,7 +645,7 @@ export function useWikiWorkspace({
         : current,
     );
     setReviewChange((previous) => previous + 1);
-    if (activeSubView === 'lint') void runLint();
+    if (managing && manageView === 'lint') void runLint();
     else setLintResult(null);
   };
   const refreshReviewPage = async (id: string) => {
@@ -661,9 +689,12 @@ export function useWikiWorkspace({
   };
   const switchSubView = (view: WikiSubView) => {
     if (view !== 'ask') window.sessionStorage.removeItem(wikiQuestionResumeKey);
-    setActiveSubView(view);
-    if (view === 'ask') setHasOpenedAsk(true);
-    if (view === 'active-check') setHasOpenedInspection(true);
+    if (view === 'manage') setManageView('overview');
+    persistView({ view });
+  };
+  const switchManageView = (view: WikiManageView) => {
+    setManageView(view);
+    persistView({ view: 'manage', manageView: view });
     if (view === 'lint' && !lintResult && !lintBusy && !lintError) void runLint();
   };
   const setField = <K extends keyof WikiForm>(key: K, value: WikiForm[K]) =>
@@ -791,7 +822,8 @@ export function useWikiWorkspace({
   return {
     activeSubView,
     hasOpenedAsk,
-    hasOpenedInspection,
+    manageView,
+    switchManageView,
     initialInspectionId,
     initialCheckTab,
     schema,
@@ -828,6 +860,8 @@ export function useWikiWorkspace({
     category,
     updateCategory,
     loading,
+    listError,
+    retryList: () => setListRevision((value) => value + 1),
     detailPanel,
     form,
     raws,
@@ -843,7 +877,6 @@ export function useWikiWorkspace({
     startEdit,
     requestDelete,
     refreshReviewPage,
-    setActiveSubView,
     modelDisabled,
     extractError,
     processing,

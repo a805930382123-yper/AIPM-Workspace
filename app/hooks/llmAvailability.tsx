@@ -3,10 +3,12 @@ import type { ChatTier, LlmAvailability } from '../../services/llm/provider-rout
 import { api } from '../api/client';
 import { equalFields } from '../equalFields';
 
-const Availability = createContext<{ status?: LlmAvailability; unavailable?: string; refresh?: () => void }>({});
+type AvailabilityResult = { loading: boolean; status?: LlmAvailability; unavailable?: string };
+const Availability = createContext<AvailabilityResult & { refresh?: () => void }>({ loading: false });
 
 export function LlmAvailabilityProvider({ children }: { children: ReactNode }) {
-  const [result, setResult] = useState<{ status?: LlmAvailability; unavailable?: string }>({
+  const [result, setResult] = useState<AvailabilityResult>({
+    loading: true,
     unavailable: '正在读取模型可用状态…',
   });
   const request = useRef<AbortController | null>(null);
@@ -21,12 +23,12 @@ export function LlmAvailabilityProvider({ children }: { children: ReactNode }) {
         if (controller.signal.aborted) return;
         if (equalFields(lastResult.current, status)) return;
         lastResult.current = status;
-        setResult({ status });
+        setResult({ loading: false, status });
       })
       .catch(() => {
         if (controller.signal.aborted || lastResult.current === 'failed') return;
         lastResult.current = 'failed';
-        setResult({ unavailable: '无法读取模型状态，请检查本机服务后重试。' });
+        setResult({ loading: false, unavailable: '无法读取模型状态，请检查本机服务后重试。' });
       })
       .finally(() => {
         if (request.current === controller) request.current = null;
@@ -73,8 +75,14 @@ export function useLlmAvailability() {
   return useContext(Availability);
 }
 
+export function useLlmAvailabilityState(tier: ChatTier = 'heavy'): { loading: boolean; disabled: string | undefined } {
+  const { loading, status, unavailable } = useLlmAvailability();
+  const availability = status?.[tier];
+  const reason = availability?.reason;
+  const message = reason && Object.hasOwn(reasons, reason) ? reasons[reason] : undefined;
+  return { loading, disabled: message ?? (availability?.available === false ? reasons.unavailable : unavailable) };
+}
+
 export function useLlmDisabled(tier: ChatTier = 'heavy'): string | undefined {
-  const { status, unavailable } = useLlmAvailability();
-  const reason = status?.[tier]?.reason;
-  return reason ? reasons[reason] : unavailable;
+  return useLlmAvailabilityState(tier).disabled;
 }

@@ -138,7 +138,12 @@ async function harness(options: { initialOpenId?: string; initialA?: ReturnType<
       [...container.querySelectorAll<HTMLButtonElement>('.wiki-list-item')].find((x) => x.textContent!.includes(title));
   await act(async () => {
     root.render(
-      createElement(WikiPage, { onOpenRaw: () => {}, onChanged: () => {}, initialOpenId: options.initialOpenId }),
+      createElement(WikiPage, {
+        entry: { view: 'overview' },
+        onOpenRaw: () => {},
+        onChanged: () => {},
+        initialOpenId: options.initialOpenId,
+      }),
     );
     await tick();
   });
@@ -393,10 +398,11 @@ test('LINT02 renders the scan states, all rule filters and precise grouped locat
     };
     const byText = (value: string) =>
       [...f.container.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === value);
-    const panel = f.container.querySelector('#wiki-view-lint')!;
-    const groups = () => [...panel.querySelectorAll<HTMLElement>('.lint-page-group')];
     f.intercept((url) => (url === '/api/wiki-lint' ? scan.promise : undefined));
+    await click(byText('管理'));
     await click(byText('结构检查（Lint）'));
+    const panel = f.container.querySelector('[role="tabpanel"][aria-labelledby="wiki-manage-tab-lint"]')!;
+    const groups = () => [...panel.querySelectorAll<HTMLElement>('.lint-page-group')];
     assert.match(panel.textContent!, /正在检查知识库/u);
     assert.equal(byText('重新检查')?.disabled, true);
     await act(async () => {
@@ -496,18 +502,23 @@ test('LINT02 collapsed same-title cards open the correct fresh editor and save o
       if (url === '/api/wiki/wiki-b') return Promise.resolve(reply({ ...freshB, revision: method === 'PUT' ? 7 : 6 }));
     });
     const editor = () => f.container.querySelector<HTMLFormElement>('.wiki-editor');
-    const tab = f.container.querySelector<HTMLButtonElement>('#wiki-tab-lint');
+    const openLint = async () => {
+      await click(
+        [...f.container.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === '管理'),
+      );
+      await click(f.container.querySelector<HTMLButtonElement>('#wiki-manage-tab-lint'));
+    };
     const cardButton = (id: string) =>
       f.container.querySelector<HTMLButtonElement>(`.lint-page-group[data-wiki-id="${id}"] .lint-edit-button`);
     const writes = () => f.calls.filter((call) => call.method !== 'GET');
-    await click(tab);
+    await openLint();
     await click(cardButton(a.id));
     await wait(() => editor()?.querySelector('textarea')?.value === freshA.body, 'fresh editor A');
     assert.equal(window.document.activeElement, editor()?.closest('.wiki-detail-panel'));
     await click(editor()?.querySelector<HTMLButtonElement>('[aria-label="取消编辑"]'));
     assert.equal(editor(), null);
     assert.deepEqual(writes(), []);
-    await click(tab);
+    await openLint();
     await click(cardButton(b.id));
     await wait(() => editor()?.querySelector('textarea')?.value === freshB.body, 'same title editor B');
     assert.deepEqual(writes(), []);

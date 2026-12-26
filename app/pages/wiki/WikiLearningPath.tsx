@@ -205,7 +205,7 @@ export function WikiLearningPath({
                         补充此步 Wiki
                       </button>
                       <button type="button" className="text-button" onClick={onGenerateFromRaw}>
-                        从 Raw 整理
+                        从 Raw 生成 Wiki 草稿
                       </button>
                     </div>
                   </div>

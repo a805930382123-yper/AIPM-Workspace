@@ -322,6 +322,19 @@ const selectBox = (f: Awaited<ReturnType<typeof harness>>, key: 'A' | 'B') =>
 test('FMCG01 UI compare catalog is lazy and independent of overview filters; metric detail prefills 口径 A', async () => {
   const f = await harness();
   try {
+    const primaryTabs = f.container.querySelector('[aria-label="Wiki资料库视图"]')!;
+    assert.deepEqual(
+      [...primaryTabs.querySelectorAll('[role="tab"]')].map((tab) => tab.id),
+      ['wiki-tab-hub', 'wiki-tab-ask', 'wiki-tab-overview', 'wiki-tab-raw', 'wiki-tab-map'],
+    );
+    const compareButton = f.container.querySelector<HTMLButtonElement>('#wiki-tab-metric-compare')!;
+    const utilities = f.container.querySelector('[role="group"][aria-label="Wiki 工具"]')!;
+    assert.equal(compareButton.parentElement, utilities);
+    assert.equal(button(utilities, '管理')?.parentElement, utilities);
+    assert.equal(compareButton.getAttribute('aria-controls'), 'wiki-view-metric-compare');
+    assert.equal(compareButton.getAttribute('aria-pressed'), 'false');
+    assert.equal(f.container.querySelector('#wiki-view-metric-compare')?.hasAttribute('hidden'), true);
+    await click(f.container.querySelector('#wiki-tab-overview'), 'Wiki百科');
     await wait(() => (f.container.querySelector('.wiki-detail')?.textContent ?? '').includes(wikiA.title), '总览详情');
     assert.equal(f.count('/api/workspace/search-summary'), 0);
     assert.equal(f.container.querySelector('#wiki-view-metric-compare .wiki-metric-compare'), null);
@@ -338,10 +351,7 @@ test('FMCG01 UI compare catalog is lazy and independent of overview filters; met
       '指标页详情',
     );
     await click(button(f.container.querySelector('.wiki-detail')!, '口径对比'), '口径对比按钮');
-    assert.equal(
-      f.container.querySelector<HTMLElement>('#wiki-tab-metric-compare')!.getAttribute('aria-selected'),
-      'true',
-    );
+    assert.equal(compareButton.getAttribute('aria-pressed'), 'true');
     await wait(() => f.container.querySelector('[data-metric-catalog-status="ready"]') !== null, '可见目录');
     assert.equal(f.count('/api/workspace/search-summary'), 1);
     await wait(() => side(f.container, 'A').getAttribute('data-metric-status') === 'ready', '预填口径 A');

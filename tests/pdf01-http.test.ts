@@ -242,7 +242,7 @@ test('PDF mixed pages retain exact bytes, text offsets, embedded image and vecto
   }
 });
 
-test('Real server entry accepts scanned PDF and calls local configured HTTP Provider only for explicit page understanding', async () => {
+test('Real server entry with D3 auto cap zero calls the local Provider for explicit page understanding', async () => {
   const fake = await fakeProvider();
   let child: ChildProcess | undefined;
   try {
@@ -271,6 +271,7 @@ test('Real server entry accepts scanned PDF and calls local configured HTTP Prov
         FMCG_DATA_DIR: root,
         FMCG_PORT: String(port),
         FMCG_LLM_CONFIG_FILE: config,
+        FMCG_SCANNED_PDF_AUTO_PAGES: '0',
       }),
     });
     const api = client(`http://127.0.0.1:${port}`);

@@ -17,6 +17,7 @@ import { civilDate, readReviewCycleDays, wikiReviewDate, type WikiFreshnessField
 import { wikiLinkTitles } from './link-titles.ts';
 import { ReviewTriggerStore } from './review-triggers.ts';
 import { assertWikiSourcesAllowed } from './source-lineage.ts';
+import { wikiAutoWrite } from './auto-blocks.ts';
 
 const sourceFileStart = /^---\r?\n/;
 const idPattern = /^[0-9a-f-]{36}$/i;
@@ -173,12 +174,13 @@ export function parseWikiMarkdown(markdown: string): WikiRecord {
   const body = suffix.replace(/^# [^\r\n]*(?:\r?\n){2}/, '');
   return { ...metadata, body } as WikiRecord;
 }
-async function writeAtomic(target: string, value: string) {
+async function writeAtomic(target: string, value: string, shouldReplace?: () => Promise<boolean>) {
   await mkdir(path.dirname(target), { recursive: true });
   const temp = path.join(path.dirname(target), `.${path.basename(target)}.${randomUUID()}.tmp`);
   try {
     await writeFile(temp, value, { encoding: 'utf8', flag: 'wx' });
-    await rename(temp, target);
+    if (!shouldReplace || (await shouldReplace())) await rename(temp, target);
+    else await rm(temp, { force: true });
   } catch (error) {
     await rm(temp, { force: true }).catch(() => undefined);
     throw error;
@@ -584,8 +586,60 @@ export class WikiStore {
     await this.searchIndex?.syncPage(target);
   }
 
+  /** The WK03 journal owns the write lock, validation and index/log checkpoints. */
+  async [wikiAutoWrite](
+    id: string,
+    operationId: string,
+    markdown: string | null,
+    record: WikiRecord,
+    rollback: boolean,
+    shouldWrite: () => Promise<boolean>,
+  ) {
+    if (!idPattern.test(id) || record.id !== id || record.type === 'source' || record.isDemo)
+      throw new WikiError('AUTO_WIKI_TARGET_FORBIDDEN', '该类型的 Wiki 页面不允许自动维护。', 403);
+    await assertWikiSourcesAllowed(this, this.rawStore, record);
+    const target = recordPath(this.root, id);
+    if (markdown === null) {
+      if (!rollback) throw new WikiError('AUTO_WIKI_TARGET_FORBIDDEN', '自动维护不能删除 Wiki 页面。', 403);
+      await mkdir(this.recycleDir, { recursive: true });
+      if (await shouldWrite()) await rename(target, path.join(this.recycleDir, `${id}.md`));
+      await this.searchIndex?.removePage(id);
+    } else {
+      await writeAtomic(target, markdown, shouldWrite);
+      await this.searchIndex?.syncPage(target);
+    }
+    await this.rebuildIndexFiles();
+    await this.appendLogEntries([
+      {
+        operationId: rollback ? `${operationId}:rollback` : operationId,
+        action: markdown === null ? 'delete' : !rollback && record.revision === 1 ? 'create' : 'update',
+        id,
+        title: record.title,
+        type: record.type,
+        revision: record.revision,
+      },
+    ]);
+  }
+
+  formatAutoPage(record: WikiRecord, before: string | null): string {
+    if (before === null) return frontmatter(record);
+    const { yamlText, suffix, delimiter } = splitWikiMarkdown(before);
+    const metadata = yaml.load(yamlText, { schema: wikiYamlSchema }) as Record<string, unknown>;
+    const heading = /^# [^\r\n]*(?:\r?\n){2}/u.exec(suffix)?.[0] ?? '';
+    const patch = { sources: record.sources, updated: record.updated, revision: record.revision };
+    const yamlOutput = yaml
+      .dump(Object.assign(metadata, patch), { schema: wikiYamlSchema, lineWidth: -1 })
+      .replace(/\n/gu, delimiter.slice(3));
+    return delimiter + yamlOutput + delimiter + heading + record.body;
+  }
+
   /** Appends knowledge-log entries for one committed operation, deduplicated by operationId+id. */
-  async appendLogLocked(
+  async appendLogLocked(entries: Parameters<WikiStore['appendLogEntries']>[0]): Promise<void> {
+    assertFormalWriteAllowed();
+    await this.appendLogEntries(entries);
+  }
+
+  private async appendLogEntries(
     entries: Array<{
       operationId: string;
       action: ChangeAction;
@@ -596,7 +650,6 @@ export class WikiStore {
       isDemo?: boolean;
     }>,
   ): Promise<void> {
-    assertFormalWriteAllowed();
     if (!entries.length) return;
     const seen = new Set<string>();
     for (const line of (await readFile(this.logFile, 'utf8').catch(() => '')).split(/\r?\n/)) {
@@ -697,6 +750,10 @@ export class WikiStore {
 
   async rebuildIndex(): Promise<void> {
     assertFormalWriteAllowed();
+    await this.rebuildIndexFiles();
+  }
+
+  private async rebuildIndexFiles(): Promise<void> {
     const records = await this.records();
     const lines = [
       '# FMCG Wiki Index',

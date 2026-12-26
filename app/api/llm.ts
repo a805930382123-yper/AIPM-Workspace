@@ -1,5 +1,11 @@
 import type { InspectionDraftInput, InspectionFinding } from '../../services/wiki/inspection-input';
-import type { KnowledgeAnswer } from '../../services/llm/knowledge-answers';
+import type { KnowledgeAnswer, KnowledgeAskInput, ScopedKnowledgeAnswer } from '../../services/llm/knowledge-answers';
+import type * as Conversation from '../../services/llm/knowledge-conversations';
+import type {
+  SaveAnswerKnowledgeInput,
+  SaveAnswerKnowledgePreview,
+  SaveAnswerKnowledgeResult,
+} from '../../services/wiki/save-answer';
 import type { ChatEndpoint, ChatTier, LlmAttemptLedger, LlmAvailability } from '../../services/llm/provider-router';
 import type { AnswerCitation, QuestionDraftInput, QuestionPreview } from '../../services/wiki/question-input';
 import type { KnowledgeChange, KnowledgeMaintenance } from '../../services/wiki/maintenance';
@@ -14,7 +20,7 @@ import type { DraftModelProvenance } from '../../services/llm/checkpoint-models'
 import type { HumanReview } from '../../services/wiki/human-review.ts';
 import type { TemplateFields, InputTemplateFields, MergedTemplateFields } from '../../services/wiki/template-fields';
 import type { MediaEvidenceSource } from '../../services/raw/media-artifact';
-import { api } from './client';
+import { api, ApiError } from './client';
 import type { PdfCleanupRange, SourceType } from './raw';
 import type { Wiki } from './wiki';
 
@@ -370,14 +376,14 @@ export const startInspection = (input: {
   retry?: boolean;
 }) => api<KnowledgeInspection>('/api/knowledge/inspections', { method: 'POST', body: JSON.stringify(input) });
 
-export const currentInspection = () => api<KnowledgeInspection | null>('/api/knowledge/inspections/current');
-
+export const currentInspection = (signal?: AbortSignal) =>
+  api<KnowledgeInspection | null>(inspectionPath('current'), { signal });
 export const getInspection = (id: string, signal?: AbortSignal) =>
   api<KnowledgeInspection>(inspectionPath(id), { signal });
-
-export const inspectionEvidence = (id: string, findingId: string, evidenceId: string) =>
+export const inspectionEvidence = (id: string, findingId: string, evidenceId: string, signal?: AbortSignal) =>
   api<AnswerCitation>(
     inspectionPath(id) + '/findings/' + encodeURIComponent(findingId) + '/evidence/' + encodeURIComponent(evidenceId),
+    { signal },
   );
 
 export const decideInspection = (
@@ -399,20 +405,37 @@ export const draftInspection = (
     { method: 'POST', body: JSON.stringify(input) },
   );
 
-export async function askKnowledge(
-  input: { requestId: string; question: string; retry?: boolean },
+const answersPath = '/api/knowledge/answers';
+const answerPath = (id: string) => answersPath + '/' + encodeURIComponent(id);
+
+async function streamKnowledge(
+  input: KnowledgeAskInput & { mode?: never; scope?: never; conversationId?: never },
   section?: (text: string) => void,
   signal?: AbortSignal,
-) {
-  const response = await fetch('/api/knowledge/answers', {
+): Promise<KnowledgeAnswer>;
+async function streamKnowledge(
+  input: KnowledgeAskInput,
+  section?: (text: string) => void,
+  signal?: AbortSignal,
+): Promise<ScopedKnowledgeAnswer>;
+async function streamKnowledge(input: KnowledgeAskInput, section?: (text: string) => void, signal?: AbortSignal) {
+  const response = await fetch(answersPath, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson' },
     body: JSON.stringify(input),
     signal,
   });
-  if (!response.ok) throw new Error((await response.json()).error?.message ?? '问答请求失败。');
+  if (!response.ok) {
+    const { error } = await response.json();
+    throw new ApiError(
+      error?.message ?? '问答请求失败。',
+      error?.code ?? 'ANSWER_REQUEST_FAILED',
+      response.status,
+      error?.details,
+    );
+  }
   if (!response.headers?.get('content-type')?.includes('application/x-ndjson'))
-    return (await response.json()) as KnowledgeAnswer;
+    return (await response.json()) as ScopedKnowledgeAnswer;
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = '';
   try {
@@ -425,7 +448,7 @@ export async function askKnowledge(
       for (const line of lines) {
         if (!line.trim()) continue;
         const event = JSON.parse(line);
-        if (event.type === 'done') return event.answer as KnowledgeAnswer;
+        if (event.type === 'done') return event.answer as ScopedKnowledgeAnswer;
         if (event.type === 'error') throw new Error(event.message);
         if (event.type === 'section') section?.(event.text);
       }
@@ -436,24 +459,63 @@ export async function askKnowledge(
   }
 }
 
-export const knowledgeAnswer = (id: string, signal?: AbortSignal) =>
-  api<KnowledgeAnswer>('/api/knowledge/answers/' + encodeURIComponent(id), { signal });
+export const knowledgeAnswer = (id: string, signal?: AbortSignal) => api<KnowledgeAnswer>(answerPath(id), { signal });
 
 export const currentKnowledgeAnswer = () => api<KnowledgeAnswer | null>('/api/knowledge/answers/current');
 
-export const answerCitation = (id: string, citationId: string) =>
-  api<import('./wiki').DisplayAnswerCitation>(
-    '/api/knowledge/answers/' + encodeURIComponent(id) + '/citations/' + encodeURIComponent(citationId),
-  );
+export const answerCitation = (id: string, citationId: string, signal?: AbortSignal) =>
+  api<import('./wiki').DisplayAnswerCitation>(answerPath(id) + '/citations/' + encodeURIComponent(citationId), {
+    signal,
+  });
 
-export const saveKnowledgeAnswer = (
-  id: string,
-  input: { key: string; resultRevision: number; preview: QuestionPreview },
-) =>
-  api<{ status: string; draftId?: string; reason?: string; answer: KnowledgeAnswer }>(
-    '/api/knowledge/answers/' + encodeURIComponent(id) + '/save',
-    { method: 'POST', body: JSON.stringify(input) },
-  );
+const saveAnswerDraft = (id: string, input: { key: string; resultRevision: number; preview: QuestionPreview }) =>
+  api<{ status: string; draftId?: string; reason?: string; answer: KnowledgeAnswer }>(answerPath(id) + '/save', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+
+export type { KnowledgeAnswer, KnowledgeAskInput, ScopedKnowledgeAnswer };
+export type { KnowledgeScopeFilter } from '../../services/search/knowledge-retrieval';
+export type {
+  KnowledgeAnswerMode,
+  KnowledgeConversation,
+  KnowledgeConversationDetail,
+  KnowledgeConversationInput,
+  KnowledgeConversationSummary,
+  KnowledgeConversationTurn,
+  KnowledgeHistorySummary,
+} from '../../services/llm/knowledge-conversations';
+export type { ExternalCitation, ExternalSearchTrace } from '../../services/llm/web-search';
+export type { SaveAnswerKnowledgeInput, SaveAnswerKnowledgePreview, SaveAnswerKnowledgeResult };
+
+const conversationsPath = '/api/knowledge/conversations';
+const conversationPath = (id: string) => conversationsPath + '/' + encodeURIComponent(id);
+const sendKnowledge = <T>(url: string, method: 'POST' | 'PATCH', input: unknown, signal?: AbortSignal) =>
+  api<T>(url, { method, body: JSON.stringify(input), signal });
+export const askKnowledge = Object.assign(streamKnowledge, {
+  json: (input: KnowledgeAskInput, signal?: AbortSignal) =>
+    sendKnowledge<ScopedKnowledgeAnswer>(answersPath, 'POST', input, signal),
+  read: (id: string, signal?: AbortSignal) => api<ScopedKnowledgeAnswer>(answerPath(id), { signal }),
+  conversations: {
+    list: (signal?: AbortSignal) =>
+      api<{ items: Conversation.KnowledgeConversationSummary[] }>(conversationsPath, { signal }).then(
+        ({ items }) => items,
+      ),
+    create: (input: Conversation.KnowledgeConversationInput = {}) =>
+      sendKnowledge<Conversation.KnowledgeConversation>(conversationsPath, 'POST', input),
+    read: (id: string, signal?: AbortSignal) =>
+      api<Conversation.KnowledgeConversationDetail>(conversationPath(id), { signal }),
+    patch: (id: string, input: Conversation.KnowledgeConversationInput) =>
+      sendKnowledge<Conversation.KnowledgeConversationSummary>(conversationPath(id), 'PATCH', input),
+    delete: (id: string) => api<{ conversationId: string; deleted: true }>(conversationPath(id), { method: 'DELETE' }),
+  },
+});
+export const saveKnowledgeAnswer = Object.assign(saveAnswerDraft, {
+  preview: (id: string, input: SaveAnswerKnowledgeInput) =>
+    sendKnowledge<SaveAnswerKnowledgePreview>(answerPath(id) + '/save-knowledge/preview', 'POST', input),
+  confirm: (id: string, input: SaveAnswerKnowledgeInput) =>
+    sendKnowledge<SaveAnswerKnowledgeResult>(answerPath(id) + '/save-knowledge/confirm', 'POST', input),
+});
 
 export const llmConfig = () => api<LlmConfigSummary>('/api/llm/config');
 

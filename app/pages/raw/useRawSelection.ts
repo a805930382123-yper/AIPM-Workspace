@@ -1,6 +1,6 @@
 import { useRawRecord } from './useRawRecord';
 import type { RawCitationTarget } from '../../components/WikiQuestionPanel';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLlmDisabled } from '../../hooks/llmAvailability';
 import type {
   ExtractionJob,
@@ -13,8 +13,11 @@ import type {
   KnowledgeWorkflowSummary,
 } from '../../api';
 import { ApiError, api, knowledgeWorkflows, sourceLabels, extractionJob, startExtract } from '../../api';
+import { listRawPipelineStatuses, type RawPipelineStatus } from '../../api/wiki';
 
 export type RawPageProps = {
+  embedded?: boolean;
+  onBackToWiki?: () => void;
   initialOriginal?: boolean;
   initialCitation?: RawCitationTarget | null;
   items: RawListItem[];
@@ -33,6 +36,8 @@ export type RawPageProps = {
   selectionGeneration?: number;
   onOpenDraft: (draftId: string) => void;
   onOpenWorkflow?: (id: string) => void;
+  onOpenWiki?: (wikiId: string) => void;
+  onOpenAsk?: (raw: Raw) => void;
   onRefresh: () => Promise<void>;
 };
 export function useRawSelection({
@@ -77,6 +82,45 @@ export function useRawSelection({
   const [synthesisOpen, setSynthesisOpen] = useState(false);
   const [sourcePages, setSourcePages] = useState<WikiSummary[]>([]);
   const [pendingWorkflows, setPendingWorkflows] = useState<KnowledgeWorkflowSummary[]>([]);
+  const [pipelineStatuses, setPipelineStatuses] = useState<Record<string, RawPipelineStatus>>({});
+  const updatePipelineStatus = useCallback((rawId: string, status: RawPipelineStatus) => {
+    setPipelineStatuses((previous) => {
+      const current = previous[rawId];
+      if (
+        current &&
+        current.updatedAt === status.updatedAt &&
+        current.noteStatus === status.noteStatus &&
+        current.indexStatus.ftsStatus === status.indexStatus.ftsStatus &&
+        current.bodySha256 === status.bodySha256 &&
+        current.bodyRevision === status.bodyRevision &&
+        current.wikiMaintenanceStatus === status.wikiMaintenanceStatus &&
+        current.wikiMaintenanceOutcome?.operationId === status.wikiMaintenanceOutcome?.operationId &&
+        current.wikiMaintenanceOutcome?.status === status.wikiMaintenanceOutcome?.status &&
+        current.wikiMaintenanceOutcome?.rollbackAvailable === status.wikiMaintenanceOutcome?.rollbackAvailable
+      )
+        return previous;
+      return { ...previous, [rawId]: status };
+    });
+  }, []);
+  const itemsIdsKey = items.map((item) => item.id).join(',');
+  useEffect(() => {
+    if (!itemsIdsKey) {
+      setPipelineStatuses({});
+      return;
+    }
+    const controller = new AbortController();
+    void listRawPipelineStatuses(controller.signal)
+      .then((result) => {
+        if (controller.signal.aborted || !Array.isArray(result?.items)) return;
+        const map: Record<string, RawPipelineStatus> = {};
+        for (const entry of result.items) map[entry.rawId] = entry;
+        setPipelineStatuses(map);
+      })
+      .catch(() => {
+        /* Pipeline status summary is optional on the list view. */
+      });
+    return () => controller.abort();
+  }, [itemsIdsKey]);
   const synthesisOpening = useRef(false);
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -193,6 +237,8 @@ export function useRawSelection({
     setSynthesisOpen,
     sourcePages,
     pendingWorkflows,
+    pipelineStatuses,
+    updatePipelineStatus,
     openSynthesis,
     dialogOpen,
     closeDialogs,

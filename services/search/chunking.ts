@@ -132,7 +132,7 @@ function lastBreak(pattern: RegExp, text: string, after: number) {
 }
 
 // A hard cut must also keep a supplementary Unicode character or CRLF intact.
-function safeOffset(text: string, offset: number) {
+export function safeOffset(text: string, offset: number) {
   const code = text.charCodeAt(offset);
   return (code >= 0xdc00 && code <= 0xdfff && /[\ud800-\udbff]/.test(text[offset - 1])) ||
     (text[offset - 1] === '\r' && text[offset] === '\n')

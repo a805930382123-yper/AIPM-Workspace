@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { MAX_BODY_CHARS } from '../../services/raw/limits';
-import { api, sourceLabels, type Raw, type RawTranslation, type RawUrlImportResult, type SourceType } from '../api';
+import { sourceLabels, type Raw, type RawTranslation, type SourceType } from '../api';
+import { createIngestedRaw, importRawContent } from '../api/wiki';
 import { useDialogFocus } from './useDialogFocus';
 
 import { BlurSwap, MotionDialog, SlidingTabs, SmoothCollapse, useToast } from '../motion';
@@ -12,7 +13,7 @@ export type QuickCaptureDialogProps = {
 };
 
 type CaptureMode = 'note' | 'url';
-type CaptureResult = { raw: Raw; translation?: RawTranslation };
+type CaptureResult = { raw: Raw; translation?: RawTranslation; localOnly: boolean };
 const modes = [
   { id: 'note', label: '速记笔记' },
   { id: 'url', label: '网页链接' },
@@ -25,6 +26,7 @@ const initialForm = {
   sourceType: 'note' as SourceType,
   sourceName: '个人速记',
   translateToChinese: false,
+  localOnly: false,
 };
 
 export function deriveQuickCaptureTitle(body: string): string {
@@ -57,6 +59,13 @@ export function QuickCaptureDialog({ onClose, onCaptured, onOpenRaw }: QuickCapt
   const update = <K extends keyof typeof initialForm>(key: K, value: (typeof initialForm)[K]) => {
     setForm((previous) => ({ ...previous, [key]: value }));
   };
+  const toggleLocalOnly = (checked: boolean) => {
+    setForm((previous) => ({
+      ...previous,
+      localOnly: checked,
+      translateToChinese: checked ? false : previous.translateToChinese,
+    }));
+  };
   const changeMode = (next: CaptureMode) => {
     setError('');
     setMode(next);
@@ -72,26 +81,37 @@ export function QuickCaptureDialog({ onClose, onCaptured, onOpenRaw }: QuickCapt
       .split(/[，,、;；]+/u)
       .map((tag) => tag.trim())
       .filter(Boolean);
+    const localOnly = form.localOnly;
     let captured: CaptureResult | undefined;
     try {
       if (mode === 'note') {
-        const body = {
+        const raw = await createIngestedRaw({
           title: title ?? deriveQuickCaptureTitle(form.body),
           sourceType: form.sourceType,
           sourceName: form.sourceName.trim() ? form.sourceName : initialForm.sourceName,
           tags,
           body: form.body,
-        };
-        captured = { raw: await api<Raw>('/api/raw', { method: 'POST', body: JSON.stringify(body) }) };
-      } else {
-        const metadata = { url: form.url.trim(), sourceType: 'article', title, tags };
-        captured = await api<RawUrlImportResult>('/api/raw/import', {
-          method: 'POST',
-          body: JSON.stringify({ metadata, translateToChinese: form.translateToChinese }),
+          localOnly,
         });
+        captured = { raw, localOnly };
+      } else {
+        const metadata = { url: form.url.trim(), sourceType: 'article' as const, title, tags };
+        const outcome = await importRawContent({
+          metadata,
+          translateToChinese: localOnly ? false : form.translateToChinese,
+          localOnly,
+        });
+        captured = {
+          raw: outcome.raw,
+          translation: 'translation' in outcome ? outcome.translation : undefined,
+          localOnly,
+        };
       }
       await onCaptured(captured.raw);
-      toast({ message: '已保存到 Raw', tone: 'success' });
+      toast({
+        message: localOnly ? '已仅本地归档，未触发外部模型' : '已保存到 Raw，后台整理已自动启动',
+        tone: 'success',
+      });
     } catch (problem) {
       if (captured) toast({ message: 'Raw 已保存，列表未能刷新。' });
       setError(
@@ -143,6 +163,11 @@ export function QuickCaptureDialog({ onClose, onCaptured, onOpenRaw }: QuickCapt
             </p>
             <p>
               {sourceLabels[result.raw.sourceType]} · {result.raw.sourceName}
+            </p>
+            <p className="extract-note">
+              {result.localOnly
+                ? '已仅本地归档，未触发外部模型（仅建立本地检索索引）。'
+                : '已保存，本地索引与后台整理已自动启动（不自动写入正式 Wiki）。'}
             </p>
             {error && (
               <p className="form-error" role="alert">
@@ -297,12 +322,24 @@ export function QuickCaptureDialog({ onClose, onCaptured, onOpenRaw }: QuickCapt
                   <label className="quick-capture-translation">
                     <input
                       type="checkbox"
-                      checked={form.translateToChinese}
+                      checked={form.localOnly ? false : form.translateToChinese}
+                      disabled={form.localOnly}
                       onChange={(event) => update('translateToChinese', event.target.checked)}
                     />
                     翻译成中文（会调用已配置模型）
                   </label>
                 )}
+                <label className="quick-capture-local-only">
+                  <input
+                    type="checkbox"
+                    checked={form.localOnly}
+                    onChange={(event) => toggleLocalOnly(event.target.checked)}
+                  />
+                  <span>
+                    仅本地归档（不调用外部模型）
+                    <small>仅建立本地检索索引，跳过网页翻译与后台智能整理。</small>
+                  </span>
+                </label>
               </fieldset>
             </div>
             {error && (
@@ -311,14 +348,26 @@ export function QuickCaptureDialog({ onClose, onCaptured, onOpenRaw }: QuickCapt
               </p>
             )}
             <footer className="dialog-footer">
-              {mode === 'note' && <span>保存为 Raw 原文，不自动调用 AI，也不写入正式 Wiki。</span>}
+              <span>
+                {form.localOnly
+                  ? '仅建立本地检索索引，不调用外部模型，也不写入正式 Wiki。'
+                  : '保存后自动建立本地索引并启动后台整理，不自动写入正式 Wiki。'}
+              </span>
               <button
                 type="submit"
                 className="primary-button"
                 disabled={saving || (mode === 'note' ? !form.body.trim() : !form.url.trim())}
               >
-                <BlurSwap swapKey={saving ? 'busy' : mode}>
-                  {saving ? '正在保存…' : mode === 'note' ? '保存速记' : '抓取并保存'}
+                <BlurSwap swapKey={saving ? 'busy' : `${mode}-${form.localOnly ? 'local' : 'auto'}`}>
+                  {saving
+                    ? '正在保存…'
+                    : form.localOnly
+                      ? mode === 'note'
+                        ? '仅本地归档'
+                        : '抓取并仅本地归档'
+                      : mode === 'note'
+                        ? '保存速记'
+                        : '抓取并保存'}
                 </BlurSwap>
               </button>
             </footer>

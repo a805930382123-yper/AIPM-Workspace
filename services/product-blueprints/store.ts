@@ -11,6 +11,7 @@ import { workItemAllRawIds } from '../work-items/types.ts';
 import type { WorkItemStore } from '../work-items/store.ts';
 import { isUuid } from '../storage/record-validators.ts';
 import { readJsonRecord, scanProjectedRecords, SerialQueue, StorageError, writeJsonAtomic } from '../storage/files.ts';
+import { assertFormalWriteAllowed } from '../automation/context.ts';
 import { applyProposal, hasVerificationFields, remapDesign, validateDesign } from './design.ts';
 import { blueprintGuardRawIds, type BlueprintProposal } from './types.ts';
 import { checksFor } from './checks.ts';
@@ -381,6 +382,7 @@ export class ProductBlueprintStore {
       throw new StorageError('PRODUCT_BLUEPRINT_TOO_LARGE', '构想超过 2 MiB。', 413);
   }
   private async save(b: Blueprint) {
+    assertFormalWriteAllowed();
     this.assertSize(b);
     await writeJsonAtomic(this.file(b.id), b);
     this.metadata?.invalidate('blueprint_meta');
@@ -817,6 +819,7 @@ export class ProductBlueprintStore {
     return b;
   }
   async delete(id: string, base: unknown) {
+    assertFormalWriteAllowed();
     return this.queue.run(async () => {
       await this.revision(id, base);
       await mkdir(path.join(this.dir, 'recycle'), { recursive: true });
@@ -860,6 +863,7 @@ export class ProductBlueprintStore {
     return { items: quotes.map(({ rawId, quote }) => ({ rawId, quote })) };
   }
   async createVerification(id: string, input: unknown, work: Pick<WorkItemStore, 'create'>) {
+    assertFormalWriteAllowed();
     const v = record(input);
     const source = verificationSource(v.source);
     const { kind, id: sourceId } = source;
@@ -981,6 +985,7 @@ export class ProductBlueprintStore {
     });
   }
   async recordVerificationDecision(id: string, input: unknown) {
+    assertFormalWriteAllowed();
     const v = record(input);
     const source = verificationSource(v.source);
     const { workItemId, baseRevision, verdict, action } = v;

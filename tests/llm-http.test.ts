@@ -222,6 +222,7 @@ async function createRaw(
     title,
     sourceType: 'article',
     sourceName: '自检来源',
+    autoOrganize: false,
     tags: ['渠道'],
     body,
   });
@@ -849,6 +850,7 @@ test('F04-05/06 HTTP 复用 Source 的链接与元数据：新页链接既有标
     const { client } = harness;
     const rawReply = await client.request('/api/raw', 'POST', {
       title: '带元数据的报告',
+      autoOrganize: false,
       sourceType: 'report',
       sourceName: '某咨询公司报告',
       tags: ['渠道'],
@@ -997,6 +999,7 @@ test('F04-04/05 HTTP 残留：未知 ID 的重试 400；Source 派生段落按�
     const { client } = harness;
     const rawReply = await client.request('/api/raw', 'POST', {
       title: 'HTTP 残留样本',
+      autoOrganize: false,
       sourceType: 'article',
       sourceName: '自检来源',
       tags: ['渠道'],
@@ -1117,6 +1120,7 @@ test('F04-11 残留 HTTP：同标题同证据ID四块长文，真实汇总请求
     const { client } = harness;
     const rawReply = await client.request('/api/raw', 'POST', {
       title: '无位置hint同标题长文',
+      autoOrganize: false,
       sourceType: 'article',
       sourceName: '自检来源',
       tags: ['渠道'],

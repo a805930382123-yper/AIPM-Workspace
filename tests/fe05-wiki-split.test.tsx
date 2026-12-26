@@ -174,7 +174,13 @@ async function harness(count = 1) {
   });
   await act(async () => {
     for (const mount of mounts)
-      mount.root.render(createElement(WikiPage, { onOpenRaw: () => {}, onChanged: () => {} }));
+      mount.root.render(
+        createElement(WikiPage, {
+          entry: { view: 'overview' },
+          onOpenRaw: () => {},
+          onChanged: () => {},
+        }),
+      );
     await tick();
   });
   const unmount = async (index: number) => {

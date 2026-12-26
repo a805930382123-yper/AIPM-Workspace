@@ -165,7 +165,8 @@ test('壳层导航保持唯一空胶囊，快速捕获保留键盘、回执与�
     assert.equal(indicator.parentElement?.textContent, title);
     assert.ok(query('.breadcrumb').textContent?.endsWith(title));
   }
-  active('Raw 原始资料');
+  active('Wiki资料库');
+  assert.equal(query('#wiki-tab-raw').getAttribute('aria-selected'), 'true');
   const meeting = [...document.querySelectorAll<HTMLButtonElement>('.nav-item')].find(
     (b) => b.textContent === '会议档案',
   )!;

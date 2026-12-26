@@ -218,7 +218,9 @@ test('the visible App entry directs to the selected week and clears its query on
   await click(button('周计划 · ' + week));
   await click(button('直达所在页面'));
   assert.equal(new URLSearchParams(window.location.search).get('week'), week);
-  const home = [...document.querySelectorAll<HTMLElement>('.nav-item')].find((b) => b.textContent?.trim() === '首页');
+  const home = [...document.querySelectorAll<HTMLElement>('.nav-item')].find(
+    (b) => b.textContent?.trim() === '今日工作',
+  );
   assert(home);
   await click(home);
   assert.equal(new URLSearchParams(window.location.search).get('week'), null);

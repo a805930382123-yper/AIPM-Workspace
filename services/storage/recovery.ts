@@ -19,9 +19,23 @@ import {
 import { validStoredDraft } from '../prompt-ai/service.ts';
 import { isLearningProgressRecord } from '../wiki/learning-map.ts';
 import { withJobFileAccess } from './job-file-access.ts';
+import { isRawPipelineState, rawPipelineDirectory } from '../raw/ingest-pipeline.ts';
+import { isStoredNote, rawNoteDirectory } from '../raw/notes.ts';
+import { autoPolicyDirectory, isAutoWikiPolicy } from '../wiki/auto-maintenance-policy.ts';
+import { autoBlockDirectory, isAutoBlockLedger } from '../wiki/auto-blocks.ts';
+import { autoCommitDirectory, isAutoCommit } from '../wiki/auto-commit.ts';
+import { isWikiTaxonomy, wikiTaxonomyFile } from '../wiki/category-taxonomy.ts';
+import { isKnowledgeConversation, knowledgeConversationDirectory } from '../llm/knowledge-conversations.ts';
 export type RecoveryIssue = { id: string; kind: string; reason: 'read' | 'parse' | 'shape' | 'directory' };
 const directories = [
   ['wiki', 'knowledge/wiki'],
+  ['raw-ingest-pipeline', rawPipelineDirectory],
+  ['raw-notes', rawNoteDirectory],
+  ['wiki-auto-policy', autoPolicyDirectory],
+  ['wiki-auto-blocks', autoBlockDirectory],
+  ['wiki-auto-commits', autoCommitDirectory],
+  ['wiki-taxonomy', 'state'],
+  ['knowledge-conversations', knowledgeConversationDirectory],
   ['learning-map', 'state/learning-map'],
   ['raw-state', 'state/raw-processing'],
   ['jobs', 'state/extraction-jobs'],
@@ -57,6 +71,13 @@ function validShape(kind: string, v: unknown, id: string) {
   const x = v as Record<string, unknown>;
   if (kind === 'jobs') return isJob(x);
   if (kind === 'raw-state') return isRawState(x);
+  if (kind === 'raw-ingest-pipeline') return isRawPipelineState(v, id);
+  if (kind === 'raw-notes') return isStoredNote(v, id);
+  if (kind === 'wiki-auto-policy') return id === 'policy' && isAutoWikiPolicy(v);
+  if (kind === 'wiki-auto-blocks') return isAutoBlockLedger(v, id);
+  if (kind === 'wiki-auto-commits') return isAutoCommit(v, id);
+  if (kind === 'wiki-taxonomy') return isWikiTaxonomy(v);
+  if (kind === 'knowledge-conversations') return isKnowledgeConversation(v, id);
   if (kind === 'commits') return isCommitManifest(x);
   if (kind === 'workflow-commits') return isWorkflowManifest(x);
   if (kind === 'prompt-drafts') return validStoredDraft(v, id);
@@ -95,6 +116,7 @@ export class RecoveryRegistry {
       try {
         for await (const entry of iterator) {
           if (!entry.name.endsWith('.json')) continue;
+          if (kind === 'wiki-taxonomy' && entry.name !== path.basename(wikiTaxonomyFile)) continue;
           if (totalFiles >= JSON_SCAN_BUDGET.files) {
             partial = true;
             overflow = true;
@@ -175,10 +197,14 @@ export class RecoveryRegistry {
         }
       }
       const kind =
-        directories.find(
-          ([, relative]) =>
-            issue.file === path.join(root, relative) || issue.file.startsWith(path.join(root, relative) + path.sep),
-        )?.[0] ?? 'storage';
+        issue.file === path.join(root, wikiTaxonomyFile)
+          ? 'wiki-taxonomy'
+          : (directories.find(
+              ([k, relative]) =>
+                k !== 'wiki-taxonomy' &&
+                (issue.file === path.join(root, relative) ||
+                  issue.file.startsWith(path.join(root, relative) + path.sep)),
+            )?.[0] ?? 'storage');
       this.put(issue.file, kind, issue.reason);
       seen.add(rootKey(root, createHash('sha256').update(path.relative(root, issue.file)).digest('hex').slice(0, 16)));
     }

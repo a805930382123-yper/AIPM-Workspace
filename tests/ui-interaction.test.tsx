@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { JSDOM } from 'jsdom';
 import type { Raw } from '../app/api';
+import type { RawNoteResponse } from '../app/api/wiki';
 import { MAX_UPLOAD_BYTES } from '../services/raw/limits.ts';
 
 const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
@@ -50,6 +51,35 @@ function makeRaw(overrides: Partial<Raw> = {}): Raw {
     ...overrides,
   };
 }
+function rawNoteResponse(raw: Raw): RawNoteResponse {
+  const bodyRevision = raw.bodyRevision ?? 0;
+  return {
+    note: null,
+    status: {
+      contractVersion: 1,
+      rawId: raw.id,
+      bodySha256: raw.bodySha256,
+      bodyRevision,
+      localOnly: false,
+      strategy: null,
+      indexStatus: {
+        rawId: raw.id,
+        bodySha256: raw.bodySha256,
+        bodyRevision,
+        ftsStatus: 'ready',
+        vectorStatus: 'disabled',
+        chunkCount: 1,
+        vectorChunkCount: 0,
+        unlocatedPages: [],
+        updatedAt: raw.importedAt,
+      },
+      noteStatus: 'idle',
+      wikiMaintenanceStatus: 'idle',
+      availableActions: [],
+      updatedAt: raw.importedAt,
+    },
+  };
+}
 const reply = (data: unknown, status = 200) =>
   ({
     ok: status >= 200 && status < 300,
@@ -70,6 +100,11 @@ async function click(target: HTMLElement) {
     await tick();
   });
 }
+async function openRawView(container: ParentNode) {
+  await click(required(byText('Wiki资料库', container), 'Wiki资料库导航'));
+  await click(required(container.querySelector<HTMLButtonElement>('#wiki-tab-raw'), '原始资料入口'));
+}
+
 async function type(target: HTMLInputElement | HTMLTextAreaElement, value: string) {
   const proto =
     target instanceof window.HTMLTextAreaElement
@@ -133,6 +168,9 @@ function stubFetch(initial: Raw[], mode: 'success' | 'partial'): Harness {
     if (url === '/api/raw?summary=true' && method === 'GET') return reply({ items: harness.raws });
     if (url === '/api/stats') return reply(stats());
     if (url === '/api/raw-processing') return reply({ items: [] });
+    if (url === '/api/raw/pipeline' && method === 'GET') {
+      return reply({ items: harness.raws.map((raw) => rawNoteResponse(raw).status) });
+    }
     if (url === '/api/raw' && method === 'POST') {
       const input = JSON.parse(String(init.body)) as Partial<Raw>;
       const created = makeRaw({
@@ -163,8 +201,13 @@ function stubFetch(initial: Raw[], mode: 'success' | 'partial'): Harness {
         warnings: [],
       });
     }
-    if (url.startsWith('/api/raw/') && method === 'GET')
-      return reply(harness.raws.find((item) => url.includes(item.id)) ?? {});
+    if (url.startsWith('/api/raw/') && method === 'GET') {
+      const [, , , id, endpoint] = url.split('/');
+      const raw = harness.raws.find((item) => item.id === id);
+      if (raw && endpoint === 'note') return reply(rawNoteResponse(raw));
+      if (raw && endpoint === 'pipeline') return reply(rawNoteResponse(raw).status);
+      if (raw && !endpoint) return reply(raw);
+    }
     return reply({}, 404);
   }) as unknown as typeof fetch;
   return harness;
@@ -184,6 +227,7 @@ const uploadedRaw = () =>
 const successPayload = () =>
   reply(
     {
+      kind: 'file',
       raw: uploadedRaw(),
       asset: {
         id: 'asset-1',
@@ -228,7 +272,7 @@ const partialPayload = () =>
 
 async function openRawPage(harness: Harness) {
   const mounted = await mount(<App />);
-  await click(required(byText('Raw 原始资料', mounted.container), 'Raw 导航'));
+  await openRawView(mounted.container);
   assert.ok(harness.raws.length >= 1);
   await click(required(byText('导入资料', mounted.container), '导入资料按钮'));
   return mounted;
@@ -333,7 +377,7 @@ test('F03-04 上传成功后关闭结果面板，列表与统计已同步', asyn
   try {
     await choseFile(mounted.container, 'zh-report.pdf', 40);
     await submitForm();
-    assert.match(mounted.container.innerHTML, /导入成功：正文已入库，原件已保留/, '成功面板必须出现');
+    assert.match(mounted.container.innerHTML, /导入成功：正文与原件已保存/, '成功面板必须出现');
     assert.match(mounted.container.innerHTML, /96 字符/);
     // The parent list is already updated while the panel is still open (数据同步与展示分离).
     const listBefore = required(mounted.container.querySelector('.raw-list') as HTMLElement | null, '资料列表');
@@ -402,9 +446,11 @@ test('F03-04 前端超限拦截：超过 20 MiB 的文件不会上传', async ()
   const mounted = await openRawPage(harness);
   try {
     await choseFile(mounted.container, 'huge.txt', MAX_UPLOAD_BYTES + 1);
-    assert.match(mounted.container.innerHTML, /FILE_TOO_LARGE/);
-    assert.match(mounted.container.innerHTML, /工作台不会上传它/);
+    assert.match(mounted.container.innerHTML, /超过 20 MiB 上限，无法上传/);
+    const submit = required(mounted.container.querySelector<HTMLButtonElement>('button[type="submit"]'), '提交按钮');
+    assert.equal(submit.disabled, true, '超限文件必须禁用提交按钮');
     await submitForm();
+    assert.match(mounted.container.innerHTML, /FILE_TOO_LARGE/);
     assert.equal(harness.calls.filter((call) => call.url === '/api/raw/import').length, 0, '超限文件不得发起上传请求');
   } finally {
     await mounted.unmount();
@@ -441,7 +487,7 @@ test('F03-04 右上角关闭与查看这条资料同样保持同步，首页计�
       /新上传的 PDF/,
       '查看后应打开新提交的资料',
     );
-    await click(required(byText('首页', other.container), '首页导航'));
+    await click(required(byText('今日工作', other.container), '首页导航'));
     const values = [...other.container.querySelectorAll('.stat-card strong')].map((element) => element.textContent);
     assert.ok(values.includes('2'), `首页统计必须包含新上传的 Raw：${values.join(',')}`);
   } finally {
@@ -454,7 +500,7 @@ test('UI 最终确认删除与引用阻止：确认后列表同步，被引用�
   const harness = stubFetch([makeRaw()], 'success');
   const mounted = await mount(<App />);
   try {
-    await click(required(byText('Raw 原始资料', mounted.container), 'Raw 导航'));
+    await openRawView(mounted.container);
     await click(required(byText('删除', mounted.container), '删除按钮'));
     assert.match(mounted.container.innerHTML, /删除后正文不可恢复/);
     await click(required(byText('确认删除', mounted.container), '确认删除按钮'));
@@ -474,7 +520,7 @@ test('UI 最终确认删除与引用阻止：确认后列表同步，被引用�
   blocked.references = [{ id: 'w1', title: '被引用的 Wiki 页' }];
   const other = await mount(<App />);
   try {
-    await click(required(byText('Raw 原始资料', other.container), 'Raw 导航'));
+    await openRawView(other.container);
     await click(required(byText('删除', other.container), '删除按钮'));
     assert.match(other.container.innerHTML, /已被 1 条正式 Wiki 引用，本批禁止删除/);
     assert.match(other.container.innerHTML, /被引用的 Wiki 页/);
@@ -493,7 +539,7 @@ test('F03-01 关联写入成功后不出现待恢复面板', async () => {
     await choseFile(mounted.container, 'zh-report.pdf', 40);
     await submitForm();
     assert.equal(mounted.container.innerHTML.includes('部分提交'), false);
-    assert.match(mounted.container.innerHTML, /导入成功：正文已入库，原件已保留/);
+    assert.match(mounted.container.innerHTML, /导入成功：正文与原件已保存/);
     assert.match(mounted.container.innerHTML, /查看这条资料/);
   } finally {
     await mounted.unmount();

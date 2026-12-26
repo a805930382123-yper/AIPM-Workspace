@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   currentInspection,
   getInspection,
@@ -107,53 +107,88 @@ export function WikiInspectionPanel({
   const [scopeQuery, setScopeQuery] = useState('');
   const generation = useRef(0),
     draftKey = useRef(crypto.randomUUID());
+  const readAbort = useRef<AbortController | null>(null);
+  const pollTimer = useRef<number | undefined>(undefined);
   const working = result?.status === 'queued' || result?.status === 'checking',
     locked = busy || working;
   const trimmedScopeQuery = scopeQuery.trim().toLocaleLowerCase();
   const filteredItems = trimmedScopeQuery
     ? items.filter((p) => p.title.toLocaleLowerCase().includes(trimmedScopeQuery))
     : items;
-  useEffect(() => {
-    const turn = generation.current;
-    const read = initialInspectionId ? getInspection(initialInspectionId) : currentInspection();
-    read
-      .then((record) => {
+  const invalidate = useCallback(() => {
+    generation.current++;
+    readAbort.current?.abort();
+    readAbort.current = null;
+    window.clearTimeout(pollTimer.current);
+    pollTimer.current = undefined;
+  }, []);
+  useLayoutEffect(() => {
+    const load = async () => {
+      const turn = generation.current;
+      const controller = new AbortController();
+      readAbort.current = controller;
+      setLoading(true);
+      try {
+        const record = initialInspectionId
+          ? await getInspection(initialInspectionId, controller.signal)
+          : await currentInspection(controller.signal);
         if (turn === generation.current) setResult(record);
-      })
-      .catch((error) => {
-        if (turn === generation.current) setError(error.message);
-      })
-      .finally(() => {
+      } catch (error) {
+        if (turn === generation.current) setError(error instanceof Error ? error.message : '无法读取检查记录。');
+      } finally {
         if (turn === generation.current) setLoading(false);
-      });
-    return () => {
-      generation.current++;
+      }
     };
-  }, [initialInspectionId]);
+    const revoke = () => {
+      invalidate();
+      setResult(null);
+      setSelected([]);
+      setChosen([]);
+      setReasons({});
+      setError('');
+      setNotice('');
+      setBusy(false);
+      draftKey.current = crypto.randomUUID();
+      void load();
+    };
+    window.addEventListener('workspace-source-revoked', revoke);
+    void load();
+    return () => {
+      window.removeEventListener('workspace-source-revoked', revoke);
+      invalidate();
+    };
+  }, [initialInspectionId, invalidate]);
   useEffect(() => {
     if (!working || !result) return;
-    let active = true;
+    const turn = generation.current;
+    const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      getInspection(result.id)
+      if (turn !== generation.current) return;
+      readAbort.current = controller;
+      getInspection(result.id, controller.signal)
         .then((r) => {
-          if (active) setResult(r);
+          if (turn === generation.current && !controller.signal.aborted) setResult(r);
         })
         .catch((e) => {
-          if (active) setError(e.message);
+          if (turn === generation.current && !controller.signal.aborted) setError(e.message);
         });
     }, 350);
+    pollTimer.current = timer;
     return () => {
-      active = false;
       window.clearTimeout(timer);
+      controller.abort();
     };
   }, [working, result]);
-  const run = async (work: (turn: number) => Promise<void>) => {
-    const turn = ++generation.current;
+  const run = async (work: (turn: number, signal: AbortSignal) => Promise<void>) => {
+    invalidate();
+    const turn = generation.current;
+    const controller = new AbortController();
+    readAbort.current = controller;
     setBusy(true);
     setError('');
     setNotice('');
     try {
-      await work(turn);
+      await work(turn, controller.signal);
     } catch (e) {
       if (turn === generation.current) setError(e instanceof Error ? e.message : '操作失败，当前选择已保留。');
     } finally {
@@ -188,9 +223,9 @@ export function WikiInspectionPanel({
       if (turn === generation.current) setResult(next);
     });
   const evidence = (findingId: string, id: string) =>
-    run(async (turn) => {
+    run(async (turn, signal) => {
       if (!result) return;
-      const c = await inspectionEvidence(result.id, findingId, id);
+      const c = await inspectionEvidence(result.id, findingId, id, signal);
       if (turn !== generation.current) return;
       if (c.kind === 'wiki') onOpenWiki(c.recordId, c);
       else

@@ -171,6 +171,7 @@ test('all app/api submodules stay under 40 KiB and 800 lines with type-only serv
     'app/api/prompt.ts',
     'app/api/metric-compare.ts',
     'app/api/learning-map.ts',
+    'app/api/wiki-map.ts',
   ];
   for (const rel of apiFiles) {
     const abs = path.join(process.cwd(), rel);

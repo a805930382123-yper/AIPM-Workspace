@@ -301,7 +301,7 @@ test('U3-02: ImportDialog 新增「网页链接」Tab，隐藏正文/文件并�
     assert.match(urlField.closest('label')?.textContent ?? '', /原始链接 \*/);
     assert.equal((container.querySelector('input[data-autofocus]') as HTMLInputElement).required, false);
     assert.ok(container.querySelector('.raw-translate-choice input[type="checkbox"]'));
-    assert.ok(findButton(container, '从网页导入 Raw'));
+    assert.ok(findButton(container, '从网页导入并整理'));
     assert.equal(maybeButton(container, '保存并生成 Wiki 草稿'), undefined);
 
     // 切回「粘贴文本」仍保留之前粘贴的正文，且链接恢复可选
@@ -316,12 +316,13 @@ test('U3-02: ImportDialog 新增「网页链接」Tab，隐藏正文/文件并�
       container.querySelector('input[type="url"]') as HTMLInputElement,
       'https://fixture.example/u3-02',
     );
-    await click(findButton(container, '从网页导入 Raw'));
+    await click(findButton(container, '从网页导入并整理'));
     assert.equal(requests.length, 1);
     assert.equal(requests[0].url, '/api/raw/import');
     assert.deepEqual(requests[0].body, {
       metadata: { title: '', sourceType: 'article', sourceName: '', url: 'https://fixture.example/u3-02', tags: [] },
       translateToChinese: true,
+      localOnly: false,
     });
     assert.deepEqual(committed, [createdRaw]);
     assert.deepEqual(opened, [createdRaw]);

@@ -9,7 +9,10 @@ export async function assertWikiSourcesAllowed(
 ): Promise<void> {
   if (seen.has(page.id)) return;
   seen.add(page.id);
-  for (const id of knowledgeRoots(page).rawIds) {
+  const roots = knowledgeRoots(page);
+  if (page.type === 'source' && !roots.rawIds.length)
+    throw Object.assign(Error('依据页未绑定原始资料。'), { code: 'KNOWLEDGE_SOURCE_MISSING', status: 409 });
+  for (const id of roots.rawIds) {
     const raw = await raws.get(id);
     if (!raw && allowMissing) continue;
     if (!raw) throw Object.assign(Error('底层原始来源已缺失。'), { code: 'KNOWLEDGE_SOURCE_MISSING', status: 409 });

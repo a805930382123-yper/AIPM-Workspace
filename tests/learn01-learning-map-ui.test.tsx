@@ -288,6 +288,7 @@ test('LEARN01 UI full-width card, collapse/expand, >3 fold, gap create preset & 
       root.render(<WikiPage onOpenRaw={() => {}} onChanged={() => {}} />);
       await tick();
     });
+    await click(container.querySelector('#wiki-tab-overview'), 'Wiki百科');
     await wait(() => !!container.querySelector('.wiki-learning-path [data-learning-summary]'), 'learning path ready');
     // Positioned above .wiki-workspace
     const card = container.querySelector('.wiki-learning-path')!;
@@ -295,6 +296,21 @@ test('LEARN01 UI full-width card, collapse/expand, >3 fold, gap create preset & 
     assert.ok(card.compareDocumentPosition(workspace) & window.Node.DOCUMENT_POSITION_FOLLOWING);
 
     // Default collapsed, expand shows 4 steps and folds >3 items in channel step
+    assert.equal(container.querySelector('#wiki-learning-path-grid'), null);
+    await click(container.querySelector('#wiki-tab-hub'), '概览');
+    const hub = container.querySelector('#wiki-view-hub')!;
+    const shortcutLabel = `示范学习路径 · 已完成 ${mapState.summary.completedSteps}/4 步 →`;
+    await wait(() => !!findBtn(hub, shortcutLabel), '概览学习路径快捷入口');
+    assert.equal(hub.querySelector('.wiki-learning-path'), null);
+    await click(findBtn(hub, shortcutLabel), '示范学习路径');
+    assert.equal(container.querySelector('#wiki-tab-overview')?.getAttribute('aria-selected'), 'true');
+    assert.equal(container.querySelector('#wiki-view-overview')?.hasAttribute('hidden'), false);
+    assert.equal(
+      card.querySelector('[aria-controls="wiki-learning-path-grid"]')?.getAttribute('aria-expanded'),
+      'true',
+    );
+    assert.equal(card.querySelectorAll('[data-learning-step]').length, 4);
+    await click(findBtn(card, '收起路径'), '收起路径');
     assert.equal(container.querySelector('#wiki-learning-path-grid'), null);
     await click(findBtn(card, '展开路径'), '展开路径');
     const chCard = container.querySelector('[data-learning-step="channel"]')!;
@@ -325,9 +341,12 @@ test('LEARN01 UI full-width card, collapse/expand, >3 fold, gap create preset & 
     );
     assert.equal(calls.filter((c) => c.route === '/api/wiki' && c.method === 'POST').length, 0);
 
-    // 「从 Raw 整理」 jumps to raw-to-wiki tab
-    await click(findBtn(storeCard, '从 Raw 整理'), '从 Raw 整理');
-    assert.equal(container.querySelector('#wiki-tab-raw-to-wiki')?.getAttribute('aria-selected'), 'true');
+    await click(findBtn(storeCard, '从 Raw 生成 Wiki 草稿'), '从 Raw 生成 Wiki 草稿');
+    const manage = container.querySelector('.wiki-manage-panel')!;
+    assert.equal(manage.hasAttribute('hidden'), false);
+    assert.equal(manage.querySelector('#wiki-manage-tab-raw-to-wiki')?.getAttribute('aria-selected'), 'true');
+    assert.equal(manage.querySelector('#wiki-view-raw-to-wiki')?.hasAttribute('hidden'), false);
+    assert.equal(container.querySelector('#wiki-view-overview')?.hasAttribute('hidden'), true);
   } finally {
     await act(async () => {
       root.unmount();
@@ -399,6 +418,7 @@ test('LEARN01 UI metric-compare bridge, resume reason labels, 409 conflict & 403
       root.render(<WikiPage onOpenRaw={() => {}} onChanged={() => {}} />);
       await tick();
     });
+    await click(container.querySelector('#wiki-tab-overview'), 'Wiki百科');
     await wait(() => !!container.querySelector('.learning-resume-button'), 'resume button ready');
     assert.ok(container.querySelector('.learning-resume-button')!.textContent!.includes('已学完 · 回顾：缺货案例'));
 
@@ -415,6 +435,7 @@ test('LEARN01 UI metric-compare bridge, resume reason labels, 409 conflict & 403
       () => (container.querySelector('.wiki-detail h2')?.textContent ?? '').includes('华东缺货案例'),
       '打开案例',
     );
+    assert.equal(window.document.activeElement, container.querySelector('[data-learning-step="stockout-case"]'));
     await wait(
       () => (container.querySelector('.learning-resume-button')?.textContent ?? '').includes('继续上次阅读'),
       '续读文案更新',
@@ -510,6 +531,7 @@ test('LEARN01 UI revocation clears visible & hidden DOM sentinels on 403 SOURCE_
       root.render(<WikiPage onOpenRaw={() => {}} onChanged={() => {}} />);
       await tick();
     });
+    await click(container.querySelector('#wiki-tab-overview'), 'Wiki百科');
     await wait(() => !!container.querySelector('.learning-resume-button'), 'init');
     await click(findBtn(container, '展开路径'), '展开路径');
     await click(container.querySelector(`[data-learning-item="${ID.case1}"] .learning-item-open`), '打开缺货案例');
@@ -756,6 +778,7 @@ test('LEARN01 R1 WikiMetricCompare self-read revocation clears hidden DOM sentin
       root.render(<WikiPage onOpenRaw={() => {}} onChanged={() => {}} />);
       await tick();
     });
+    await click(container.querySelector('#wiki-tab-overview'), 'Wiki百科');
     await wait(() => !!container.querySelector('.wiki-detail h2'), 'initial detail');
     await click(container.querySelector('#wiki-tab-metric-compare'), 'open metric compare');
     await wait(() => !!container.querySelector('[data-metric-catalog-status="ready"]'), 'compare catalog ready');
@@ -848,7 +871,8 @@ test('LEARN01 R1 same-page learning click triggers fresh GET & PUT /last-read, a
     await click(container.querySelector('.learning-resume-button'), '失败的同页续读');
     await wait(() => container.textContent!.includes('boom'), '详情报错');
     failCaseGet = false;
-    await click(container.querySelector('#wiki-tab-lint'), '切到 Lint');
+    await click(findBtn(container, '管理'), '切到管理');
+    await click(container.querySelector('#wiki-manage-tab-lint'), '切到 Lint');
     await click(container.querySelector('#wiki-tab-overview'), '切回总览');
     await act(async () => {
       await tick(50);
@@ -925,6 +949,7 @@ test('LEARN01 R1 saving a new Wiki from gap step immediately refreshes learning 
       root.render(<WikiPage onOpenRaw={() => {}} onChanged={() => {}} />);
       await tick();
     });
+    await click(container.querySelector('#wiki-tab-overview'), 'Wiki百科');
     await wait(() => !!container.querySelector('.wiki-learning-path [data-learning-summary]'), 'init');
     await click(findBtn(container, '展开路径'), '展开路径');
     const storeCard = container.querySelector('[data-learning-step="store"]')!;
@@ -1106,6 +1131,7 @@ test('LEARN01 R2 switching to create editor while learning GET /api/wiki/:id is 
       root.render(<WikiPage onOpenRaw={() => {}} onChanged={() => {}} />);
       await tick();
     });
+    await click(container.querySelector('#wiki-tab-overview'), 'Wiki百科');
     await wait(() => !!container.querySelector('.wiki-learning-path [data-learning-summary]'), 'init');
     await click(findBtn(container, '展开路径'), '展开路径');
     holdCaseGet = true;
@@ -1127,3 +1153,183 @@ test('LEARN01 R2 switching to create editor while learning GET /api/wiki/:id is 
     globalThis.fetch = nativeFetch;
   }
 });
+
+for (const returnToCompare of [false, true]) {
+  test('P1-01 delayed compare continuation respects newer navigation, return=' + returnToCompare, async () => {
+    const nativeFetch = globalThis.fetch;
+    const lateMap = deferred<Response>();
+    let holdMap = false;
+    let bridgeSignal: AbortSignal | null | undefined;
+    let bridgeStarted = false;
+    let lastReadCalls = 0;
+    let stockoutReads = 0;
+    globalThis.fetch = async (input, init = {}) => {
+      const route = String(input);
+      if (route === '/api/wiki-learning-map') {
+        if (holdMap) {
+          bridgeStarted = true;
+          bridgeSignal = init.signal;
+          return lateMap.promise;
+        }
+        return reply(mkMap());
+      }
+      if (route === '/api/wiki-learning-map/last-read') {
+        lastReadCalls++;
+        return reply(mkMap());
+      }
+      if (route === '/api/weekly-plans/session') return reply({ writeToken: 'tok' });
+      if (route === '/api/workspace/search-summary') return reply([]);
+      if (route === '/api/wiki/schema') return reply(schema);
+      if (route.startsWith('/api/wiki?')) return reply({ items: [pages[ID.ch1]], categoryCounts: {} });
+      if (route === '/api/wiki/' + ID.case1) {
+        stockoutReads++;
+        return reply(pages[ID.case1]);
+      }
+      if (route === '/api/wiki/' + ID.ch1) return reply(pages[ID.ch1]);
+      if (route === '/api/knowledge/answers/current') return reply(null);
+      return reply({ items: [], latestSuccessfulId: null });
+    };
+    const container = window.document.getElementById('root')!;
+    const root = createRoot(container);
+    try {
+      await act(async () => {
+        root.render(<WikiPage onOpenRaw={() => {}} onChanged={() => {}} />);
+        await tick();
+      });
+      const compare = container.querySelector('#wiki-tab-metric-compare')!;
+      const ask = container.querySelector('#wiki-tab-ask')!;
+      await click(compare, '口径对比');
+      await wait(() => !!container.querySelector('[data-metric-catalog-status="ready"]'), 'compare catalog');
+      const select = container.querySelector<HTMLSelectElement>('[aria-label="口径 A 来源"]')!;
+      await act(async () => {
+        select.value = 'wiki:' + ID.ch1;
+        select.dispatchEvent(new window.Event('change', { bubbles: true }));
+        await tick();
+      });
+      assert.equal(select.value, 'wiki:' + ID.ch1);
+      const bridge = container.querySelector<HTMLButtonElement>('.metric-learning-bridge button')!;
+      holdMap = true;
+      await click(bridge, '沿学习路径继续');
+      assert.equal(bridgeStarted, true);
+      assert.equal(bridge.disabled, true);
+
+      await click(ask, '知识问答');
+      if (returnToCompare) await click(compare, '返回口径对比');
+      const busyAfterNavigation = bridge.disabled;
+      await act(async () => {
+        lateMap.resolve(reply(mkMap()));
+        await tick();
+        await tick();
+      });
+      assert.equal(lastReadCalls, 0, 'stale continuation must not write lastRead');
+      assert.equal(stockoutReads, 0, 'stale continuation must not even request the detail');
+      assert.equal(ask.getAttribute('aria-selected'), String(!returnToCompare));
+      assert.equal(compare.getAttribute('aria-pressed'), String(returnToCompare));
+      assert.equal(container.querySelector('#wiki-view-overview')?.hasAttribute('hidden'), true);
+      assert.equal(busyAfterNavigation, false);
+      assert.equal(bridgeSignal?.aborted, true);
+    } finally {
+      lateMap.resolve(reply(mkMap()));
+      await act(async () => root.unmount());
+      globalThis.fetch = nativeFetch;
+    }
+  });
+}
+
+for (const polling of [false, true]) {
+  test('P1-02 revocation discards stale inspection evidence, polling=' + polling, async () => {
+    const nativeFetch = globalThis.fetch;
+    const stale = deferred<Response>();
+    const fresh = deferred<Response>();
+    let revoked = false;
+    let staleRequested = false;
+    let freshReads = 0;
+    let staleSignal: AbortSignal | null | undefined;
+    const inspectionPath = '/api/knowledge/inspections/';
+    const inspection = (label: string, wikiId: string, status = 'completed') => ({
+      id: 'inspection',
+      revision: 1,
+      status,
+      stage: status === 'checking' ? 'reading' : 'completed',
+      scope: { selected: [wikiId], candidates: [], read: [], skipped: [], gaps: [] },
+      drafts: [],
+      audits: [],
+      findings: [
+        {
+          id: 'finding',
+          status: 'pending',
+          type: 'conflict',
+          wikiIds: [wikiId],
+          summary: label + '-SUMMARY',
+          evidence: [{ id: 'evidence', quote: label + '-QUOTE', rawIds: [], manualWikiIds: [] }],
+        },
+      ],
+    });
+    globalThis.fetch = async (input, init = {}) => {
+      const route = String(input);
+      if (route === inspectionPath + 'current') {
+        if (revoked) {
+          freshReads++;
+          return fresh.promise;
+        }
+        if (polling) return reply(inspection('REVOKED', ID.case1, 'checking'));
+      }
+      if (route === inspectionPath + (polling ? 'inspection' : 'current')) {
+        staleRequested = true;
+        staleSignal = init.signal;
+        // The mock deliberately resolves even when the caller aborts its signal.
+        return stale.promise;
+      }
+      if (route === '/api/wiki/schema') return reply(schema);
+      if (route === '/api/wiki-learning-map') return reply(mkMap());
+      if (route.startsWith('/api/wiki?')) return reply({ items: revoked ? [] : [pages[ID.case1]], categoryCounts: {} });
+      return reply({ items: [] });
+    };
+    const container = window.document.getElementById('root')!;
+    const root = createRoot(container);
+    try {
+      await act(async () => {
+        root.render(<WikiPage onOpenRaw={() => {}} onChanged={() => {}} />);
+        await tick();
+      });
+      await click(findBtn(container, '管理'), '管理');
+      await click(container.querySelector('#wiki-manage-tab-active-check'), '主动知识检查');
+      await wait(() => staleRequested, 'pre-revocation inspection read');
+      const panel = container.querySelector('.wiki-inspection')!;
+      if (polling) assert.match(panel.textContent!, /REVOKED-QUOTE/);
+
+      revoked = true;
+      await act(async () => {
+        window.dispatchEvent(
+          new window.CustomEvent('workspace-source-revoked', { detail: { kind: 'wiki', id: ID.case1 } }),
+        );
+        await tick();
+      });
+      const afterRevocation = panel.textContent!;
+      await act(async () => {
+        stale.resolve(reply(inspection('REVOKED', ID.case1)));
+        await tick();
+      });
+      assert.doesNotMatch(
+        panel.textContent!,
+        /REVOKED-(SUMMARY|QUOTE)/,
+        'late response must never show revoked evidence',
+      );
+      assert.doesNotMatch(afterRevocation, /REVOKED-(SUMMARY|QUOTE)/, 'existing evidence must be cleared immediately');
+      assert.equal(staleSignal?.aborted, true);
+      assert.equal(freshReads, 1);
+      await act(async () => {
+        fresh.resolve(reply(inspection('FRESH', ID.ch1)));
+        await tick();
+      });
+      assert.match(panel.textContent!, /FRESH-SUMMARY/);
+      assert.match(panel.textContent!, /FRESH-QUOTE/);
+      assert.doesNotMatch(panel.textContent!, /REVOKED-(SUMMARY|QUOTE)/);
+    } finally {
+      stale.resolve(reply(null));
+      fresh.resolve(reply(null));
+      await act(async () => root.unmount());
+      globalThis.fetch = nativeFetch;
+    }
+  });
+}

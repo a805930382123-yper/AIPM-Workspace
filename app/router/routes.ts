@@ -22,9 +22,9 @@ export const MEETING_QUERY_KEYS = [
 
 export const APP_ROUTES: Record<AppPage, AppRouteDefinition> = {
   news: { page: 'news', title: '每日资讯', ownedQueryKeys: [] },
-  home: { page: 'home', title: '首页', ownedQueryKeys: [] },
-  wiki: { page: 'wiki', title: '知识库', ownedQueryKeys: [] },
-  raw: { page: 'raw', title: 'Raw 原始资料', ownedQueryKeys: [] },
+  home: { page: 'home', title: '今日工作', ownedQueryKeys: [] },
+  wiki: { page: 'wiki', title: 'Wiki资料库', ownedQueryKeys: [] },
+  raw: { page: 'raw', title: 'Wiki资料库', ownedQueryKeys: [] },
   prompt: { page: 'prompt', title: 'Prompt 工作台', ownedQueryKeys: [] },
   settings: { page: 'settings', title: '设置', ownedQueryKeys: [] },
   meeting: { page: 'meeting', title: '会议档案', ownedQueryKeys: MEETING_QUERY_KEYS },

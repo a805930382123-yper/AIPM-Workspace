@@ -8,6 +8,16 @@ import { PeriodReview } from '../components/PeriodReview';
 import { WeeklyPlanHomeCard } from '../components/home/WeeklyPlanHomeCard';
 import type { HomeAction } from '../../services/home/actions';
 import { getHomeAction, getHomeRecent, getHomeToday } from '../api/home';
+import {
+  getWikiAutoPolicy,
+  listDeferredWikiMaintenance,
+  listRecentWikiMaintenance,
+  rollbackWikiMaintenance,
+  type AutoWikiMode,
+  type WikiAutoPolicyView,
+  type WikiMaintenanceOutcome,
+  type WikiMaintenanceStatus,
+} from '../api/wiki';
 import { pruneRecentTargets, readRecentTargets } from './home/recentTargets';
 import {
   countTodayCategories,
@@ -33,6 +43,7 @@ import type {
   WeeklyReviewTarget,
 } from '../api';
 import {
+  ApiError,
   api,
   automationCandidates,
   automationKnowledgeHealth,
@@ -42,6 +53,70 @@ import {
   sourceLabels,
 } from '../api';
 import '../home.css';
+
+const autoWikiModeLabels: Record<AutoWikiMode, string> = {
+  auto_wiki: '全自动维护 Wiki',
+  note_only: '仅索引与自动笔记',
+  local_only: '仅本地归档',
+};
+const autoWikiActionLabels: Record<WikiMaintenanceOutcome['action'], string> = {
+  create: '新建主题',
+  update: '增量融合',
+  link: '补充来源',
+  noop: '无需变更',
+  deferred: '已暂缓',
+};
+const autoWikiStatusMeta: Record<
+  WikiMaintenanceStatus,
+  { label: string; tone: 'idle' | 'local' | 'pending' | 'partial' | 'ready' | 'failed' | 'empty' }
+> = {
+  idle: { label: '未开始', tone: 'idle' },
+  disabled_mode: { label: '未开启自动维护', tone: 'local' },
+  queued: { label: '维护中', tone: 'pending' },
+  running: { label: '维护中', tone: 'pending' },
+  ready: { label: '已自动维护', tone: 'ready' },
+  partial: { label: '部分维护 · 含暂缓项', tone: 'partial' },
+  deferred: { label: '已暂缓', tone: 'empty' },
+  failed: { label: '维护失败', tone: 'failed' },
+  rolled_back: { label: '已撤回', tone: 'local' },
+};
+const autoWikiDeferredReasons: Record<string, string> = {
+  human_content_protected: '人工内容受保护',
+  anchor_corrupt: '锚点异常',
+  dependency_deferred: '依赖项暂缓',
+  review_required: '归属或口径待核',
+  scope_or_definition_uncertain: '归属或口径待核',
+  insufficient_evidence: '证据不足',
+};
+const autoWikiDeferredLabel = (reason?: string) => (reason ? (autoWikiDeferredReasons[reason] ?? reason) : '暂缓处理');
+const isAutoWikiPolicyView = (value: unknown): value is WikiAutoPolicyView =>
+  Boolean(
+    value &&
+    typeof value === 'object' &&
+    'policy' in value &&
+    'writeToken' in value &&
+    typeof (value as WikiAutoPolicyView).writeToken === 'string' &&
+    (value as WikiAutoPolicyView).policy &&
+    typeof (value as WikiAutoPolicyView).policy.mode === 'string',
+  );
+const isOutcomeList = (value: unknown): value is { items: WikiMaintenanceOutcome[] } =>
+  Boolean(value && typeof value === 'object' && Array.isArray((value as { items?: unknown }).items));
+const formatAutoWikiRollbackConflict = (problem: unknown): string | null => {
+  if (!(problem instanceof ApiError) || problem.code !== 'ROLLBACK_CONFLICT') return null;
+  const pages = (problem.details as { pages?: unknown } | undefined)?.pages;
+  const titles = Array.isArray(pages)
+    ? pages
+        .map((page) =>
+          page && typeof page === 'object' && typeof (page as { title?: unknown }).title === 'string'
+            ? (page as { title: string }).title
+            : '',
+        )
+        .filter(Boolean)
+    : [];
+  return titles.length > 0
+    ? `无法撤回：以下页面已被人工修改，已保护人工内容未被覆盖：${titles.join('、')}。`
+    : problem.message || '无法撤回：目标页面已被人工修改，已保护人工内容未被覆盖。';
+};
 
 const actionKinds = { 'raw-task': '整理任务', draft: '待审草稿', workflow: '更新与综合', audit: 'Audit' };
 const actionStatuses = {
@@ -94,6 +169,7 @@ export const defaultHomeFilters: HomeFilterState = {
 export function HomePage({
   onQuickCapture,
   onOpenAutomation,
+  onOpenSettings,
   onOpenReminders,
   onOpenPipeline,
   onOpenNews,
@@ -103,6 +179,7 @@ export function HomePage({
   onOpenWiki,
   onOpenPrompt,
   onImport,
+  onAskWiki,
   onCreateWiki,
   onCreatePrompt,
   onGeneratePrompt,
@@ -125,6 +202,7 @@ export function HomePage({
 }: {
   onQuickCapture?: () => void;
   onOpenAutomation?: () => void;
+  onOpenSettings?: () => void;
   onOpenReminders?: () => void;
   onOpenPipeline?: (filter: CandidateFilter) => void;
   onOpenNews?: () => void;
@@ -134,6 +212,7 @@ export function HomePage({
   onOpenWiki: (id?: string) => void;
   onOpenPrompt: (id?: string) => void;
   onImport: () => void;
+  onAskWiki?: () => void;
   onCreateWiki: () => void;
   onCreatePrompt: () => void;
   onGeneratePrompt: () => void;
@@ -182,6 +261,106 @@ export function HomePage({
     }, 4000);
   }, [showPipeline]);
   const showAutomation = Boolean(onOpenAutomation);
+  const showAutoWiki = Boolean(onOpenAutomation || onOpenSettings);
+  const [autoPolicy, setAutoPolicy] = useState<WikiAutoPolicyView | null>(null);
+  const [recentAutoWiki, setRecentAutoWiki] = useState<WikiMaintenanceOutcome[]>([]);
+  const [deferredAutoWiki, setDeferredAutoWiki] = useState<WikiMaintenanceOutcome[]>([]);
+  const [autoWikiLoaded, setAutoWikiLoaded] = useState(false);
+  const [autoWikiLoading, setAutoWikiLoading] = useState(false);
+  const [autoWikiBusyId, setAutoWikiBusyId] = useState<string | null>(null);
+  const [autoWikiNotice, setAutoWikiNotice] = useState('');
+  const [autoWikiError, setAutoWikiError] = useState('');
+  const autoWikiController = useRef<AbortController | null>(null);
+  const autoWikiGeneration = useRef(0);
+  const autoWikiWriteGeneration = useRef(0);
+  const loadAutoWiki = async (clearNotice = false) => {
+    if (!showAutoWiki) return;
+    autoWikiController.current?.abort();
+    const controller = new AbortController();
+    autoWikiController.current = controller;
+    const generation = ++autoWikiGeneration.current;
+    setAutoWikiLoading(true);
+    if (clearNotice) {
+      setAutoWikiNotice('');
+      setAutoWikiError('');
+    }
+    try {
+      const [recentRes, deferredRes, policyRes] = await Promise.allSettled([
+        listRecentWikiMaintenance(10, controller.signal),
+        listDeferredWikiMaintenance(controller.signal),
+        getWikiAutoPolicy(controller.signal),
+      ]);
+      if (controller.signal.aborted || generation !== autoWikiGeneration.current) return;
+      let nonMissingError = '';
+      if (recentRes.status === 'fulfilled') {
+        setRecentAutoWiki(isOutcomeList(recentRes.value) ? recentRes.value.items : []);
+      } else if (!(recentRes.reason instanceof ApiError && recentRes.reason.status === 404)) {
+        nonMissingError = recentRes.reason instanceof Error ? recentRes.reason.message : '最近自动维护记录读取失败。';
+      }
+      if (deferredRes.status === 'fulfilled') {
+        setDeferredAutoWiki(isOutcomeList(deferredRes.value) ? deferredRes.value.items : []);
+      } else if (!(deferredRes.reason instanceof ApiError && deferredRes.reason.status === 404) && !nonMissingError) {
+        nonMissingError = deferredRes.reason instanceof Error ? deferredRes.reason.message : '暂缓异常读取失败。';
+      }
+      if (policyRes.status === 'fulfilled') {
+        setAutoPolicy(isAutoWikiPolicyView(policyRes.value) ? policyRes.value : null);
+      } else {
+        setAutoPolicy(null);
+      }
+      if (clearNotice || nonMissingError) setAutoWikiError(nonMissingError);
+      setAutoWikiLoaded(true);
+    } finally {
+      if (!controller.signal.aborted && generation === autoWikiGeneration.current) setAutoWikiLoading(false);
+    }
+  };
+  const handleAutoWikiRollback = async (item: WikiMaintenanceOutcome) => {
+    if (autoWikiBusyId) return;
+    const generation = ++autoWikiWriteGeneration.current;
+    setAutoWikiBusyId(item.operationId);
+    setAutoWikiNotice('');
+    setAutoWikiError('');
+    try {
+      let token = autoPolicy?.writeToken ?? '';
+      if (!token) {
+        const latest = await getWikiAutoPolicy();
+        if (generation !== autoWikiWriteGeneration.current) return;
+        if (isAutoWikiPolicyView(latest)) {
+          token = latest.writeToken;
+          setAutoPolicy(latest);
+        }
+      }
+      await rollbackWikiMaintenance(item.operationId, token);
+      if (generation !== autoWikiWriteGeneration.current) return;
+      setAutoWikiNotice(`已撤回「${item.rawTitle}」的本次自动写入。`);
+      await loadAutoWiki(false);
+    } catch (problem) {
+      if (generation !== autoWikiWriteGeneration.current) return;
+      const conflictMessage = formatAutoWikiRollbackConflict(problem);
+      if (conflictMessage) {
+        setAutoWikiError(conflictMessage);
+        await loadAutoWiki(false);
+      } else if (
+        problem instanceof ApiError &&
+        (problem.code === 'WIKI_AUTO_TOKEN_INVALID' || problem.status === 403)
+      ) {
+        setAutoWikiError('安全令牌已过期，已自动刷新，请重新点击撤回。');
+        await loadAutoWiki(false);
+      } else {
+        setAutoWikiError(problem instanceof Error ? problem.message : '撤回本次自动写入失败，请稍后重试。');
+      }
+    } finally {
+      if (generation === autoWikiWriteGeneration.current) setAutoWikiBusyId(null);
+    }
+  };
+  useEffect(() => {
+    if (!showAutoWiki) return;
+    void loadAutoWiki(true);
+    return () => {
+      autoWikiGeneration.current++;
+      autoWikiWriteGeneration.current++;
+      autoWikiController.current?.abort();
+    };
+  }, [showAutoWiki]);
   useEffect(() => {
     if (!showAutomation) return;
     const controller = new AbortController();
@@ -501,10 +680,15 @@ export function HomePage({
     <div className="page home-page">
       <div className="page-heading">
         <div>
-          <h1>工作台</h1>
+          <h1>今日工作</h1>
           <p className="subheading">从一件待处理的事开始。</p>
         </div>
         <div className="home-heading-actions">
+          {onAskWiki && (
+            <button type="button" className="secondary-button" onClick={onAskWiki}>
+              向 Wiki资料库提问
+            </button>
+          )}
           {onQuickCapture && (
             <button type="button" className="primary-button" onClick={onQuickCapture}>
               快速记一条
@@ -797,6 +981,180 @@ export function HomePage({
         </div>
       )}
       {onOpenNews && <NewsHome onOpen={onOpenNews} />}
+      {showAutoWiki &&
+        autoWikiLoaded &&
+        (autoPolicy || recentAutoWiki.length > 0 || deferredAutoWiki.length > 0 || autoWikiError) && (
+          <section className="panel home-auto-wiki" aria-labelledby="home-auto-wiki-heading">
+            <div className="panel-heading">
+              <div className="home-auto-wiki-title-group">
+                <h2 id="home-auto-wiki-heading">Wiki 自动维护动态</h2>
+                {autoPolicy && (
+                  <span className={`raw-index-badge ${autoPolicy.policy.mode === 'auto_wiki' ? 'ready' : 'local'}`}>
+                    {autoWikiModeLabels[autoPolicy.policy.mode]}
+                  </span>
+                )}
+              </div>
+              <div className="home-auto-wiki-head-actions">
+                {autoPolicy?.firstEnableRequired && onOpenSettings && (
+                  <button type="button" className="secondary-button" onClick={onOpenSettings}>
+                    前往设置启用
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="text-button"
+                  disabled={autoWikiLoading}
+                  onClick={() => void loadAutoWiki(true)}
+                >
+                  {autoWikiLoading ? '刷新中…' : '刷新'}
+                </button>
+              </div>
+            </div>
+            {autoPolicy?.firstEnableRequired && (
+              <p className="notice-warn home-auto-wiki-banner" role="status">
+                尚未完成首次启用确认，合规新资料暂不自动写入正式 Wiki。
+                {!onOpenSettings && '请在左侧「设置」中完成确认并切换模式。'}
+              </p>
+            )}
+            {autoWikiNotice && (
+              <p className="notice-ok home-auto-wiki-banner" role="status">
+                {autoWikiNotice}
+              </p>
+            )}
+            {autoWikiError && (
+              <p className="form-error home-auto-wiki-banner" role="alert">
+                {autoWikiError}
+              </p>
+            )}
+            {deferredAutoWiki.length > 0 && (
+              <div className="home-auto-wiki-deferred" aria-label="暂缓与待处理异常">
+                <div className="home-auto-wiki-subhead">
+                  <h3>暂缓与待处理异常</h3>
+                  <span className="raw-index-badge empty">{deferredAutoWiki.length} 项</span>
+                  <small>与历史人工待审草稿分开显示</small>
+                </div>
+                <ul className="home-auto-wiki-list">
+                  {deferredAutoWiki.map((item) => {
+                    const statusMeta = autoWikiStatusMeta[item.status] ?? autoWikiStatusMeta.deferred;
+                    const deferredActions = item.actions.filter(
+                      (change) => change.status === 'deferred' || change.action === 'deferred',
+                    );
+                    return (
+                      <li key={`deferred:${item.operationId}`} className="home-auto-wiki-item is-deferred">
+                        <div className="home-auto-wiki-item-head">
+                          <button
+                            type="button"
+                            className="text-button home-auto-wiki-raw-link"
+                            onClick={() => onOpenRaw(item.rawId)}
+                          >
+                            {item.rawTitle}
+                          </button>
+                          <span className={`raw-index-badge ${statusMeta.tone}`}>{statusMeta.label}</span>
+                        </div>
+                        <p className="home-auto-wiki-summary">{item.summary}</p>
+                        {item.conflictReason && (
+                          <p className="form-error home-auto-wiki-reason">{item.conflictReason}</p>
+                        )}
+                        {deferredActions.length > 0 && (
+                          <ul className="raw-wiki-deferred-list">
+                            {deferredActions.map((change) => (
+                              <li key={change.changeId}>
+                                <span className="raw-index-badge empty">
+                                  {autoWikiDeferredLabel(change.deferredReason)}
+                                </span>
+                                {change.suggestion && <span>{change.suggestion}</span>}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        <div className="home-auto-wiki-actions">
+                          <button type="button" className="secondary-button" onClick={() => onOpenRaw(item.rawId)}>
+                            查看原始资料
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+            <div className="home-auto-wiki-recent" aria-label="最近自动维护动态">
+              <div className="home-auto-wiki-subhead">
+                <h3>最近自动维护动态</h3>
+              </div>
+              {recentAutoWiki.length === 0 ? (
+                <p className="empty-recent">
+                  暂无自动维护记录。合规新资料自动维护后将显示在这里，不混入旧人工待审草稿。
+                </p>
+              ) : (
+                <ul className="home-auto-wiki-list">
+                  {recentAutoWiki.map((item) => {
+                    const isRolledBack = item.status === 'rolled_back' || Boolean(item.rolledBackAt);
+                    const statusMeta = autoWikiStatusMeta[item.status] ?? autoWikiStatusMeta.idle;
+                    const actionBadge = isRolledBack ? '已撤回' : autoWikiActionLabels[item.action];
+                    const canRollback = item.rollbackAvailable && !isRolledBack;
+                    return (
+                      <li key={item.operationId} className="home-auto-wiki-item">
+                        <div className="home-auto-wiki-item-head">
+                          <button
+                            type="button"
+                            className="text-button home-auto-wiki-raw-link"
+                            onClick={() => onOpenRaw(item.rawId)}
+                          >
+                            {item.rawTitle}
+                          </button>
+                          <div className="home-auto-wiki-badges">
+                            <span
+                              className={`raw-index-badge ${isRolledBack ? 'local' : item.action === 'deferred' ? 'empty' : 'ready'}`}
+                            >
+                              {actionBadge}
+                            </span>
+                            {!isRolledBack && item.status !== 'ready' && item.status !== 'deferred' && (
+                              <span className={`raw-index-badge ${statusMeta.tone}`}>{statusMeta.label}</span>
+                            )}
+                          </div>
+                        </div>
+                        <p className="home-auto-wiki-summary">
+                          {item.summary} · {dateText(item.completedAt ?? item.createdAt)}
+                        </p>
+                        {item.conflictReason && (
+                          <p className="form-error home-auto-wiki-reason">{item.conflictReason}</p>
+                        )}
+                        {item.targetPages.length > 0 && (
+                          <div className="home-auto-wiki-links">
+                            <span>目标 Wiki：</span>
+                            {item.targetPages.map((page) => (
+                              <button
+                                key={page.id}
+                                type="button"
+                                className="text-button raw-wiki-target-link"
+                                onClick={() => onOpenWiki(page.id)}
+                              >
+                                {page.title}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        {canRollback && (
+                          <div className="home-auto-wiki-actions">
+                            <button
+                              type="button"
+                              className="secondary-button"
+                              disabled={autoWikiBusyId !== null}
+                              onClick={() => void handleAutoWikiRollback(item)}
+                            >
+                              {autoWikiBusyId === item.operationId ? '撤回中…' : '撤回本次自动写入'}
+                            </button>
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </section>
+        )}
       <div className="home-workspace home-a-secondary">
         <section className="panel recent-panel">
           <div className="panel-heading">

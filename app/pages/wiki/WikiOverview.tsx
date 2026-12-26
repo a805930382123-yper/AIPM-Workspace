@@ -71,7 +71,7 @@ export function WikiOverview({
     openWiki,
     applyReview,
     refreshReviewPage,
-    switchSubView,
+    switchManageView,
   } = workspace;
   const selectedLearningEntry = selected && learning ? learning.itemLookup.get(selected.id) : undefined;
   const selectedLearningState =
@@ -90,6 +90,7 @@ export function WikiOverview({
           <button onClick={() => setError('')}>关闭</button>
         </div>
       )}
+      {workspace.listError && <div role="alert">{workspace.listError}</div>}
       {notice && (
         <div className="wiki-message success-message" role="status">
           {notice}
@@ -152,7 +153,7 @@ export function WikiOverview({
           }}
           onCompareMetric={onCompareMetric}
           onCreateForStep={startCreateForStep}
-          onGenerateFromRaw={() => switchSubView('raw-to-wiki')}
+          onGenerateFromRaw={() => switchManageView('raw-to-wiki')}
         />
       )}
       <div className="wiki-workspace">
@@ -287,7 +288,7 @@ export function WikiOverview({
               <span className="empty-symbol">▤</span>
               <b>从学习地图开始整理知识</b>
               <span>创建六类 Wiki 页面，并关联保存过的 Raw 来源。</span>
-              <button className="primary-button" onClick={() => switchSubView('raw-to-wiki')}>
+              <button className="primary-button" onClick={() => switchManageView('raw-to-wiki')}>
                 从 Raw 生成 Wiki 草稿
               </button>
               <button className="secondary-button" onClick={() => startCreate()}>

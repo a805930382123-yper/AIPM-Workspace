@@ -1,4 +1,4 @@
-import { assertRawNotMeeting } from '../services/meeting/source-policy.ts';
+import { assertRawNotMeeting, meetingOrigin } from '../services/meeting/source-policy.ts';
 import { SerialQueue } from '../services/storage/files.ts';
 import { meetingProjection } from '../services/search/meeting-metadata.ts';
 import { WorkspaceMetadata } from '../services/search/metadata.ts';
@@ -19,6 +19,11 @@ import { readWebImage } from '../services/raw/web-material.ts';
 import { registerRawPdfRoutes } from './raw-pdf.ts';
 import { PdfCleanupService } from '../services/raw/pdf-cleanup.ts';
 import { PdfPageService } from '../services/raw/pdf-pages.ts';
+import { MAX_PDF_PAGES_PER_REQUEST, RawIngestPipeline } from '../services/raw/ingest-pipeline.ts';
+import { registerRawPipelineRoutes, validateIngestOptions } from './raw-pipeline-api.ts';
+import { registerWikiAutoRoutes } from './wiki-auto-api.ts';
+import { registerWikiMapRoutes } from './wiki-map-api.ts';
+import { WikiAutoMaintenanceService } from '../services/wiki/auto-maintenance.ts';
 import { registerRawTranslationRoutes } from './raw-translations.ts';
 import { RawTranslationService } from '../services/raw/translations.ts';
 import { validateRaw, validateRawBodyUpdate, InputError } from './validation.ts';
@@ -27,6 +32,7 @@ import { WikiError, WikiStore } from '../services/wiki/store.ts';
 import { assertWikiSourcesAllowed } from '../services/wiki/source-lineage.ts';
 import { OpenAiEmbeddingProvider, resolveEmbeddingConfig } from '../services/search/embedding-provider.ts';
 import { WikiSearchIndexer } from '../services/search/indexer.ts';
+import { answerWikiRoots } from '../services/search/knowledge-retrieval.ts';
 import { DraftStore } from '../services/wiki/drafts.ts';
 import { WikiCommitService } from '../services/wiki/commits.ts';
 import { validateBaseRevision, validateWikiInput } from './wiki-validation.ts';
@@ -125,6 +131,7 @@ const assertSafeEmbeddingQuery = async (query: unknown) => {
     config.apiKey,
     ...(config.knownSecrets ?? []),
     local[LLM_ENV.apiKey] ?? '',
+    process.env.EMBEDDING_API_KEY ?? '',
     ...getRoutingSecrets(process.env, local),
   ];
   assertNoKnownSecret(query, secrets);
@@ -136,40 +143,47 @@ const store: RawStore = new RawStore(
   metadata,
 );
 const assetStore = new AssetStore(root);
-const wikiSearch: WikiSearchIndexer | undefined =
-  process.env.SEARCH_ENGINE === 'legacy_scan'
-    ? undefined
-    : new WikiSearchIndexer(root, {
-        provider: async () => {
-          if (!process.env.EMBEDDING_MODEL?.trim()) return null;
-          const main =
-            process.env.EMBEDDING_BASE_URL?.trim() && process.env.EMBEDDING_API_KEY?.trim()
-              ? undefined
-              : await loadConfig().catch(() => undefined);
-          const config = resolveEmbeddingConfig(process.env, main);
-          return config
-            ? new OpenAiEmbeddingProvider(config, async (usage, error) => {
-                console.info('[search-embedding-usage]', { ...usage, error });
-                await llmAttempts.append({
-                  callId: randomUUID(),
-                  fallback: false,
-                  tier: 'embedding',
-                  endpoint: 'embedding',
-                  label: 'Embedding',
-                  provider: usage.provider,
-                  model: usage.model,
-                  startedAt: new Date(Date.now() - usage.durationMs).toISOString(),
-                  latencyMs: Math.round(usage.durationMs),
-                  outcome: error ? 'failure' : 'success',
-                  errorCode: error,
-                  usage: { promptTokens: usage.promptTokens, totalTokens: usage.totalTokens },
-                });
-              })
-            : null;
-        },
-        authorize: (page) => assertWikiSourcesAllowed(wikiStore, store, page),
-        withSourceLock: (work) => wikiStore.withLock(work),
-      });
+const legacyWikiSearch = process.env.SEARCH_ENGINE === 'legacy_scan';
+const knowledgeIndex = new WikiSearchIndexer(
+  root,
+  {
+    provider: async () => {
+      if (!process.env.EMBEDDING_MODEL?.trim()) return null;
+      const main =
+        process.env.EMBEDDING_BASE_URL?.trim() && process.env.EMBEDDING_API_KEY?.trim()
+          ? undefined
+          : await loadConfig().catch(() => undefined);
+      const config = resolveEmbeddingConfig(process.env, main);
+      return config
+        ? new OpenAiEmbeddingProvider(config, async (usage, error) => {
+            console.info('[search-embedding-usage]', { ...usage, error });
+            await llmAttempts.append({
+              callId: randomUUID(),
+              fallback: false,
+              tier: 'embedding',
+              endpoint: 'embedding',
+              label: 'Embedding',
+              provider: usage.provider,
+              model: usage.model,
+              startedAt: new Date(Date.now() - usage.durationMs).toISOString(),
+              latencyMs: Math.round(usage.durationMs),
+              outcome: error ? 'failure' : 'success',
+              errorCode: error,
+              usage: { promptTokens: usage.promptTokens, totalTokens: usage.totalTokens },
+            });
+          })
+        : null;
+    },
+    authorize: async (page) => {
+      await answerWikiRoots(wikiStore, store, page);
+    },
+    withSourceLock: (work) => wikiStore.withLock(work),
+    authorizeRawOutbound: assertSafeEmbeddingQuery,
+  },
+  store,
+  legacyWikiSearch,
+);
+const wikiSearch = legacyWikiSearch ? undefined : knowledgeIndex;
 const wikiStore: WikiStore = new WikiStore(root, store, rulesDir, wikiSearch);
 const rawStates = new RawStateStore(root);
 const drafts = new DraftStore(root);
@@ -203,6 +217,25 @@ const providerFactory = async (): Promise<LlmProvider | undefined> => {
   const { routing } = await loadRouting();
   if (routing) return new ProviderRouter(routing, llmAttempts);
 };
+const pdf = new PdfPageService({ root, raws: store, assets: assetStore, provider: providerFactory });
+const wikiAuto = new WikiAutoMaintenanceService(wikiStore, store, providerFactory);
+const localOnlyImport = () =>
+  wikiAuto.policy.read().then(
+    ({ mode }) => mode === 'local_only',
+    () => true,
+  );
+const autoPdfPages = process.env.FMCG_SCANNED_PDF_AUTO_PAGES;
+const rawIngest = new RawIngestPipeline({
+  raws: store,
+  pdf,
+  provider: providerFactory,
+  wikiMaintenance: wikiAuto,
+  withSourceLock: (work) => wikiStore.withLock(work),
+  autoScannedPdfMaxPages:
+    autoPdfPages && /^\d+$/u.test(autoPdfPages) && Number(autoPdfPages) <= MAX_PDF_PAGES_PER_REQUEST
+      ? Number(autoPdfPages)
+      : undefined,
+});
 const media = new MediaVlmParserService(store, (work) => wikiStore.withLock(work));
 const runner = new ExtractionRunner({
   root,
@@ -230,7 +263,7 @@ const runner = new ExtractionRunner({
 await store.initialize();
 await assetStore.initialize();
 await wikiStore.initialize();
-await wikiSearch?.reconcileOnStartup();
+await knowledgeIndex.reconcileOnStartup();
 await rawStates.initialize();
 await drafts.initialize();
 await jobs.initialize();
@@ -312,6 +345,7 @@ const pipeline: NewsPipeline = new NewsPipeline({
   runner,
   wiki: wikiStore,
   states: rawStates,
+  ingest: rawIngest,
   scheduler: {
     canStartAuthorized: () => automation.canStartAuthorized(),
     runAuthorized: (...args) => automation.runAuthorized(...args),
@@ -463,10 +497,60 @@ app.post('/api/demo/import', async (req, res, next) => {
     next(error);
   }
 });
+const allowedRawListEntry = (raw: { origin?: unknown }) => {
+  if (raw.origin === undefined) return true;
+  const origin = meetingOrigin(raw);
+  return (
+    origin !== null &&
+    (origin.registered_confidentiality === 'Public' || origin.registered_confidentiality === 'Internal')
+  );
+};
 app.get('/api/raw', async (_req, res, next) => {
   try {
-    const items = _req.query.summary === 'true' ? await store.listSummaries() : await store.list();
-    res.json({ items });
+    const rawItems = _req.query.summary === 'true' ? await store.listSummaries() : await store.list();
+    res.json({ items: rawItems.filter(allowedRawListEntry) });
+  } catch (error) {
+    next(error);
+  }
+});
+app.get('/api/raw/index-status', async (req, res, next) => {
+  if (!workspaceReadBoundary(req, res)) return;
+  try {
+    res.json({ items: await store.searchIndex!.statuses() });
+  } catch (error) {
+    next(error);
+  }
+});
+app.get('/api/raw/:id/index-status', async (req, res, next) => {
+  if (!workspaceReadBoundary(req, res)) return;
+  try {
+    const status = await store.searchIndex!.status(req.params.id);
+    if (!status) throw new InputError('NOT_FOUND', '没有找到这条原始资料。', 404);
+    res.json(status);
+  } catch (error) {
+    next(error);
+  }
+});
+app.post('/api/raw/:id/index-rebuild', async (req, res, next) => {
+  if (!workspaceReadBoundary(req, res)) return;
+  try {
+    await wikiStore.withLock(async () => {
+      const index = store.searchIndex!;
+      if (!(await index.status(req.params.id))) throw new InputError('NOT_FOUND', '没有找到这条原始资料。', 404);
+      await index.changed(req.params.id, true, true);
+      res.json(await index.status(req.params.id));
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+app.post('/api/raw/:id/vector-permission', async (req, res, next) => {
+  if (!workspaceReadBoundary(req, res)) return;
+  try {
+    const { bodySha256, allow } = req.body ?? {};
+    if (typeof allow !== 'boolean' || typeof bodySha256 !== 'string' || !/^[a-f0-9]{64}$/iu.test(bodySha256))
+      throw new InputError('INVALID_RAW_VECTOR_PERMISSION', '请明确授权或撤权，并提供当前原文 SHA-256。');
+    res.json(await store.searchIndex!.vectorPermission(req.params.id, bodySha256, allow));
   } catch (error) {
     next(error);
   }
@@ -481,8 +565,25 @@ app.get('/api/raw/assets', async (req, res, next) => {
   }
 });
 const rawTranslations = new RawTranslationService({ root, raws: store, provider: providerFactory });
-registerRawImportRoute(app, { store, assets: assetStore, translations: rawTranslations });
-const pdf = new PdfPageService({ root, raws: store, assets: assetStore, provider: providerFactory });
+registerRawImportRoute(app, {
+  store,
+  assets: assetStore,
+  translations: rawTranslations,
+  ingest: rawIngest,
+  localOnlyImport,
+});
+registerRawPipelineRoutes(app, rawIngest);
+registerWikiAutoRoutes(app, wikiAuto);
+app.use('/api/wiki', (req, _res, next) => {
+  if (
+    ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) &&
+    req.body &&
+    (['authorizationMode', 'autoApproved', 'wikiMaintenanceMode'].some((key) => Object.hasOwn(req.body, key)) ||
+      req.body.mode === 'auto_wiki')
+  )
+    return next(new InputError('AUTO_WIKI_HTTP_FORBIDDEN', 'HTTP 写入不能自行声明 Wiki 自动维护授权。'));
+  next();
+});
 const pdfCleanup = new PdfCleanupService({
   root,
   pdf,
@@ -566,7 +667,15 @@ app.patch('/api/raw/:id/body', async (req, res, next) => {
   try {
     const id = req.params.id;
     const input = validateRawBodyUpdate(req.body);
-    const item = await wikiStore.withLock(() => store.updateBody(id, input, () => ensureRawIdle(id)));
+    const item = await wikiStore.withLock(async () => {
+      const updated = await store.updateBody(id, input, () => ensureRawIdle(id));
+      if (updated && updated.bodyRevision !== undefined && updated.bodyRevision > input.expectedBodyRevision) {
+        await rawIngest.supersede(id).catch(() => {
+          console.warn('[raw-ingest] Could not mark the previous note stale.', { rawId: id });
+        });
+      }
+      return updated;
+    });
     if (!item) throw new InputError('NOT_FOUND', '没有找到这条原始资料。', 404);
     res.json(item);
   } catch (error) {
@@ -582,6 +691,7 @@ app.delete('/api/raw/:id', async (req, res, next) => {
     }
     // Runs on the Wiki write queue so a Wiki save cannot validate this Raw as a source
     // while it is being deleted (and the other way round).
+    const warnings: string[] = [];
     const removed = await wikiStore.withLock(async () => {
       const references = await wikiStore.referencesToRaw(id);
       if (references.length) {
@@ -608,9 +718,11 @@ app.delete('/api/raw/:id', async (req, res, next) => {
       }
       const record = await store.delete(id);
       if (!record) throw new WikiError('NOT_FOUND', '没有找到这条原始资料。', 404);
+      await rawIngest.supersede(id, true).catch(() => {
+        warnings.push('来源笔记已解绑，后台记录未完全清理。');
+      });
       return record;
     });
-    const warnings: string[] = [];
     try {
       await meetingRawBridge.deleteRaw(removed.id);
     } catch {
@@ -634,13 +746,23 @@ app.delete('/api/raw/:id', async (req, res, next) => {
     next(error);
   }
 });
-app.post('/api/raw', async (req, res, next) => {
-  try {
-    res.status(201).json(await store.create(validateRaw(req.body)));
-  } catch (error) {
-    next(error);
-  }
-});
+const rawFields = multer({ limits: { fields: 20, parts: 20, fieldSize: 3 * 1024 * 1024 } }).none();
+app.post(
+  '/api/raw',
+  (req, res, next) => (req.is('multipart/form-data') ? rawFields(req, res, next) : next()),
+  async (req, res, next) => {
+    try {
+      const input = validateRaw(req.body);
+      const options = validateIngestOptions(req.body, Boolean(req.is('multipart/form-data')));
+      if (await localOnlyImport()) options.localOnly = true;
+      const raw = await store.create(input, options);
+      await rawIngest.registerSaved(raw, options);
+      res.status(201).json(raw);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
 app.get('/api/wiki/schema', async (_req, res, next) => {
   try {
     res.json({ ...(await wikiStore.schema()), ...(wikiFreshnessEnabled() ? { freshnessEnabled: true } : {}) });
@@ -742,6 +864,7 @@ app.post('/api/wiki', async (req, res, next) => {
     next(error);
   }
 });
+registerWikiMapRoutes(app, { root, wiki: wikiStore, raws: store });
 app.get('/api/wiki/:id/export', async (req, res, next) => {
   try {
     const result = await wikiStore.exportMarkdown(req.params.id);
@@ -941,7 +1064,7 @@ app.use((error: unknown, _req: express.Request, res: express.Response, _next: ex
     res.status(400).json({
       error: {
         code: 'INVALID_UPLOAD',
-        message: `上传请求格式不正确（${error.code}）：请使用 multipart/form-data，只上传一个字段名为 file 的文件。`,
+        message: `上传请求格式不正确（${error.code}）：请使用 multipart/form-data，单文件使用 file，批量使用 files。`,
       },
     });
     return;
@@ -972,6 +1095,8 @@ app.use((error: unknown, _req: express.Request, res: express.Response, _next: ex
   res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: '保存或读取失败，请重试。' } });
 });
 
+await wikiAuto.initialize();
+await rawIngest.initialize();
 const server = app.listen(port, host);
 await new Promise<void>((resolve, reject) => {
   server.once('listening', resolve);
@@ -983,7 +1108,11 @@ console.log(`FMCG AI PM Workspace API: http://${host}:${port} (data: ${root})`);
 
 const shutdown = async () => {
   pipeline.stop();
-  await Promise.all([automation.stop(), new Promise<void>((resolve) => server.close(() => resolve()))]);
+  await Promise.all([
+    rawIngest.stop(),
+    automation.stop(),
+    new Promise<void>((resolve) => server.close(() => resolve())),
+  ]);
   // Other workspace services may still be finishing accepted background work.
   // The process exit hook releases the metadata once those writers have drained.
 };

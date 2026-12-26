@@ -9,7 +9,10 @@ import { RawDetail } from './raw/RawDetail';
 import { SynthesisDialog } from './raw/SynthesisDialog';
 import { ImportDialog } from './raw/ImportDialog';
 import { DeleteDialog } from './raw/DeleteDialog';
+import { noteStatusMeta } from './raw/ImportResultPanels';
 export function RawPage({
+  embedded = false,
+  onBackToWiki,
   initialOriginal,
   initialCitation,
   items,
@@ -28,6 +31,8 @@ export function RawPage({
   selectionGeneration = 0,
   onOpenDraft,
   onOpenWorkflow,
+  onOpenWiki,
+  onOpenAsk,
   onRefresh,
 }: RawPageProps) {
   const {
@@ -52,6 +57,8 @@ export function RawPage({
     setSynthesisOpen,
     sourcePages,
     pendingWorkflows,
+    pipelineStatuses,
+    updatePipelineStatus,
     openSynthesis,
     dialogOpen,
     closeDialogs,
@@ -86,12 +93,19 @@ export function RawPage({
     if (openedId) recordRecentTarget('raw', openedId);
   }, [openedId]);
   return (
-    <div className="page raw-page">
+    <div className={embedded ? 'raw-page' : 'page raw-page'}>
       <div className="page-heading raw-heading">
-        <div>
-          <h1>Raw 原始资料</h1>
-          <p className="subheading">保存文章、报告与业务记录的原文。保存后不会被 AI 改写。</p>
-        </div>
+        {!embedded && (
+          <div>
+            <h1>Raw 原始资料</h1>
+            <p className="subheading">保存文章、报告与业务记录的原文。保存后不会被 AI 改写。</p>
+          </div>
+        )}
+        {onBackToWiki && (
+          <button className="text-button" onClick={onBackToWiki}>
+            返回 Wiki资料库上一视图
+          </button>
+        )}
         <div className="action-group">
           <button
             className="secondary-button"
@@ -197,6 +211,8 @@ export function RawPage({
             <div className="raw-list">
               {filteredItems.map((item) => {
                 const state = processing[item.id];
+                const pipeline = !item.origin ? pipelineStatuses[item.id] : undefined;
+                const pipelineBadge = pipeline ? noteStatusMeta(pipeline.noteStatus) : null;
                 return (
                   <button
                     key={item.id}
@@ -219,6 +235,21 @@ export function RawPage({
                         {state && state.status !== 'unprocessed'
                           ? ` · ${state.status === 'processing' ? '上次保存状态：' : ''}${rawStatusLabels[state.status]}`
                           : ''}
+                        {pipeline?.indexStatus?.ftsStatus === 'ready' ? ' · 已可问答' : ''}
+                        {pipelineBadge && pipeline?.noteStatus !== 'idle' ? ` · 笔记${pipelineBadge.label}` : ''}
+                        {pipeline?.wikiMaintenanceStatus === 'queued' || pipeline?.wikiMaintenanceStatus === 'running'
+                          ? ' · Wiki维护中'
+                          : pipeline?.wikiMaintenanceStatus === 'ready'
+                            ? ' · Wiki已维护'
+                            : pipeline?.wikiMaintenanceStatus === 'partial'
+                              ? ' · Wiki部分维护'
+                              : pipeline?.wikiMaintenanceStatus === 'deferred'
+                                ? ' · Wiki已暂缓'
+                                : pipeline?.wikiMaintenanceStatus === 'failed'
+                                  ? ' · Wiki维护失败'
+                                  : pipeline?.wikiMaintenanceStatus === 'rolled_back'
+                                    ? ' · Wiki已撤回'
+                                    : ''}
                       </small>
                     </span>
                   </button>
@@ -248,6 +279,9 @@ export function RawPage({
               onReimport={() => setReimport(selected)}
               onDelete={() => setDeletingItem(selected)}
               onOpenDraft={onOpenDraft}
+              onOpenWiki={onOpenWiki}
+              onOpenAsk={onOpenAsk}
+              onPipelineStatusChange={updatePipelineStatus}
               onBodySaved={
                 onBodySaved ??
                 (() => {
