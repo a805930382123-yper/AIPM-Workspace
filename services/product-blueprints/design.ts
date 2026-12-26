@@ -174,6 +174,7 @@ export function applyProposal(b: Blueprint, item: BlueprintProposal) {
       group = b.scenarios;
       break;
     case 'pain':
+      delete d.sourceRawIds;
       group = b.pains;
       break;
     case 'value':

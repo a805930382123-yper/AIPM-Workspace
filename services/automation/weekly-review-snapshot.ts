@@ -4,6 +4,7 @@ import type { NewsService } from '../news/service.ts';
 import { StorageError } from '../storage/files.ts';
 import { assertWikiSourcesAllowed } from '../wiki/source-lineage.ts';
 import type { WorkItemStore } from '../work-items/store.ts';
+import { workItemAllRawIds } from '../work-items/types.ts';
 import type { KnowledgeInspectionService } from '../llm/knowledge-inspections.ts';
 import { reminderDate, REMINDER_DAY, type RemindersStore } from './reminders.ts';
 import type { AutomationScheduler } from './scheduler.ts';
@@ -346,7 +347,7 @@ export async function buildWeeklyReviewSnapshot(
         if (wasCreated) created++;
         if (closedAt) closed++;
         if (!wasCreated && !closedAt) continue;
-        if ((await Promise.all(item.rawIds.map(permitRaw))).includes(false)) {
+        if ((await Promise.all(workItemAllRawIds(item).map(permitRaw))).includes(false)) {
           hidden++;
           continue;
         }
@@ -376,7 +377,7 @@ export async function buildWeeklyReviewSnapshot(
       metric('due', '当前到期与逾期事项', current.filter((item) => item.followUpOn && item.followUpOn <= today).length);
       let hidden = 0;
       for (const item of current) {
-        if ((await Promise.all(item.rawIds.map(permitRaw))).includes(false)) {
+        if ((await Promise.all(workItemAllRawIds(item).map(permitRaw))).includes(false)) {
           hidden++;
           continue;
         }

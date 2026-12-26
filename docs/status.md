@@ -3,11 +3,17 @@
 <!-- ENG03 inserted:start -->
 ## 当前状态摘要
 
-- **WK07 存量兼容、集成与交付 — Wiki 资料库 V2.0 全七批收官双路终验 PASS（2026-12-25，未提交）**：修复 `v6` 旧库升级自动触发 Wiki Embedding 回填（`2→0`）及 `/api/raw` + `WikiHub` 概览受限会议过滤（保 M04 13/13）；交付 `tests/wk07-upgrade-integration.test.ts` 与 [使用指南](wiki-v2-guide.md)，完成空根与真实 `v6` 升级旧根 S01–S15 六步脚本、116/125 文件备份新根恢复与删库重建、同机性能对照（`sqlite_fts` P95 `34.86 ms` vs `legacy_scan` `171.99 ms`，首页预览 `2,916 B`）。双路独立终验 PASS（17 套 148/148、独立探针 7/7、检索 10/10+10/10、LF 回放 8/8、Edge 双视口 16 全视图 `0px` 溢出，外部调用 0）；最终提交与后续合入待授权。[WK07 卡](handoffs/WK07-20261225-task.md) · [交付](reports/WK07-20261225-delivery.md) · [终验](reports/WK07-20261225-review.md) · [WK05 实测](reports/WK05-20261225-trial.md)
+- **WK07 存量兼容、集成与交付 — Wiki 资料库 V2.0 全七批收官双路终验 PASS（2026-12-25，`ce9cb28`）**：修复 `v6` 旧库升级自动触发 Wiki Embedding 回填（`2→0`）及 `/api/raw` + `WikiHub` 概览受限会议过滤（保 M04 13/13）；交付 `tests/wk07-upgrade-integration.test.ts` 与 [使用指南](wiki-v2-guide.md)，完成空根与真实 `v6` 升级旧根 S01–S15 六步脚本、116/125 文件备份新根恢复与删库重建、同机性能对照（`sqlite_fts` P95 `34.86 ms` vs `legacy_scan` `171.99 ms`，首页预览 `2,916 B`）。双路独立终验 PASS（17 套 148/148、独立探针 7/7、检索 10/10+10/10、LF 回放 8/8、Edge 双视口 16 全视图 `0px` 溢出，外部调用 0）；本次合并的独立验收待完成。[WK07 卡](handoffs/WK07-20261225-task.md) · [交付](reports/WK07-20261225-delivery.md) · [终验](reports/WK07-20261225-review.md) · [WK05 实测](reports/WK05-20261225-trial.md)
 
 - **WK05 & WK06 智能问答升级与动态知识地图（双路终验 PASS，`e87353d`）**：WK05 交付多轮会话持久化、三模式（`strict_kb`/`kb_first`/`enhanced_research`）、跨客户组合范围与收窄历史 fail-closed 隔离、SSRF 防护、D5 一步保存及 `gpt-6.1-terra` + 真实公网 HTTPS 抽测 PASS；WK06 交付 13→8 业务域、动态子主题、正反链图谱、保 ID 移动与受限零泄露（16 套 110/110、对抗 55/55）。[WK05](reports/WK05-20261225-review.md) · [WK06](reports/WK06-20261225-review.md)
 
 - **WK01–WK04 Wiki 资料库 V2.0 基础批次（全 PASS，`4973b21`/`11e2d7d`/`4697747`/`466ec0e`/`727fd01`）**：依次交付 SQLite v7 原文直答（WK01）、统一自动入库/来源笔记/30k+ 长文分段/D3 扫描 PDF 熔断（WK02）、D2 自动维护/人工保护/D4 双口径及 `gpt-6.1-terra` 小样本试用 PASS（WK03）、D1-方案 A 统一「Wiki资料库」与概览整合（WK04）。[路线图](batches/WIKI-V2-ROADMAP-20261223.md) · [WK01](reports/WK01-20261223-review.md) · [WK02](reports/WK02-20261224-review.md) · [WK03](reports/WK03-20261224-review.md) · [WK04](reports/WK04-20261225-review.md)
+
+- **LEARN01 示范学习路径（原批次 PASS，`d7bca4e`）**：渠道、门店、动销指标、缺货案例四步学习进度独立保存为 `state/learning-map/progress.json`，保留撤权清屏与守卫成功后的续读。在 V2 中从概览进入 Wiki 百科展开路径，缺口可进入管理生成草稿。[任务卡](handoffs/LEARN01-20261223-task.md) · [验收](reports/LEARN01-20261223-review.md)
+
+- **INSIGHT01 跨事项共性需求（原批次 PASS，`a02050d`）**：工作事项页保留「共性需求」工作台、人工选源、本地聚合、Raw 守卫血缘及构想跨页联动。[任务卡](handoffs/INSIGHT01-20261221-task.md) · [验收](reports/INSIGHT01-20261221-review.md)
+
+- **FMCG01 动销率双来源口径对比（原批次 PASS，`b4d1385`）**：保留人工指标证据字段、双源精确引用与守卫复核。V2 将口径对比放在 Wiki 顶栏右侧工具区，可由指标详情预填并续读缺货案例。[任务卡](handoffs/FMCG01-20261218-task.md) · [验收](reports/FMCG01-20261218-review.md)
 
 - **PB07 验证结果进入产品决策和 PRD 整体 PASS（2026-12-18）**：修复 `verificationQuotes()` 零匹配吐无关例句（仅保留 `score > 0` 并跳过受限 Raw，保留手工选 Raw 与侧边回源）；新增服务端托管验证决策接口 `POST /api/product-blueprints/:id/verifications/decision`（4 类人工判断、适用范围、3 类决策与理由，严禁 `PUT`/Studio 伪造改删或偷换已回填事实，绝不自动改 `value.confidence`/`pain.kind`/周任务，`app/api.ts` 保持 130 项导出）；以统一 `verificationRestricted()` 将主 Raw、工作事项独有 Raw `B` 与历史 `sourceRawIds` 受限同步传播至事实正文/引文与两份托管决策，队列内先验来源再判只读重放或 `409`；PRD 在原问题旁展示事实与决策（同事实不重复、已结案退出待确认、四态分原因回流），Markdown 兼容非受限旧构想且受限态含 `namesFor` 零泄露，`blueprint_meta` 升 `v3`；返修关闭清空 `links.workItemIds` 后快照漏记 `B` 缺陷（新快照固化 `verificationWorkItemIds`/`workRawIds` 并兜底两类存量旧快照）；验证面板上线 `1440×900` `2×2` 并排工作台（`390×844` 单列）与画布第 5 区联动；定向 88/88（PB07 15/15）、补测 13/13、全量 1,384/1,384、双视口 Edge 全通，真实模型请求 0。[任务卡](handoffs/PB07-20261218-task.md) · [施工报告](reports/PB07-20261218-builder.md) · [独立验收](reports/PB07-20261218-review.md)
 
@@ -27,48 +33,13 @@
 
 - **PB01–PB05 产品构想与周计划系列整体 PASS（2026-11-29～12-01）**：覆盖五区构想骨架（`bd5e1d3`，1,232/1,232）、跨产品个人周计划（`205df5c`，1,251/1,251）、提醒与周报接入（`4148757`，1,265/1,265）、AI 草稿辅助与门店试用（`33a94c9`，1,276/1,276）及假设验证/模板/阶段快照（`44e7c0e`，1,282/1,282），各批双视口 Edge、离线评测与 Windows Node 22/24 CI 均通过。[路线图](batches/PB-ROADMAP-20261128.md) · [PB01](reports/PB01-20261129-review.md) · [PB02](reports/PB02-20261129-review.md) · [PB03](reports/PB03-20261129-review.md) · [PB04](reports/PB04-20261130-review.md) · [PB04 试用](reports/PB04-20261130-trial.md) · [PB05](reports/PB05-20261201-review.md)。
 
-- **FE07 整体 PASS，ENG04 波次 2 前端页面拆分全部收官（2026-11-29）**。AutomationPage 从 955 行缩至 720 行，8 组读取逻辑与原实现等价。定向 41/41、全量 1,225/1,225、三条离线 eval 及双尺寸真实 Edge 验收通过。产品提交 `7e36f48` [Windows Node 22/24 CI](https://github.com/a805930382123-yper/AIPM-Workspace/actions/runs/46166179238) · [Round 2 签发](reports/FE07-20261129-review.md) · [任务卡](handoffs/FE07-20261129-task.md)。
+- **FE04–FE07 前端页面拆分收官 PASS（2026-11-28～29）**：Raw（`96e88ed`，1,210/1,210）、Wiki（`2434828`，1,214/1,214）、工作事项（`ddb2199`，1,223/1,223）与自动化（`7e36f48`，1,225/1,225）全拆收官，三离线 eval 与双尺寸 Edge 及 Windows Node 22/24 CI 全通。[FE04](reports/FE04-20261128-review.md) · [FE05](reports/FE05-20261128-review.md) · [FE06](reports/FE06-20261128-review.md) · [FE07](reports/FE07-20261129-review.md)
 
-- **FE06 工作事项页面拆分整体 PASS（2026-11-29）**。入口从 1,333 行缩至 172 行，分析面板源码与基线一致。两份新增测试先在原实现通过；定向 34/34、全量 1,223/1,223、三条离线 eval 和真实 Edge 双尺寸验收通过。产品提交 `ddb2199` [Windows Node 22/24 CI](https://github.com/a805930382123-yper/AIPM-Workspace/actions/runs/46163352565) · [Round 2 签发](reports/FE06-20261128-review.md) · [任务卡](handoffs/FE06-20261128-task.md)。
+- **BE01–BE05 后端核心拆分收官 PASS（2026-11-28）**：Wiki 提交（`83c4af4`）、草稿审阅（`20f5a78`，1,173/1,173）、知识工作流（1,177/1,177）、会议存储（`625d8b2`，1,187/1,187）与 PDF 清理（`d186a7c`，1,205/1,205）全部收官，三离线 eval 与双版本 CI 全通。[BE01](reports/BE01-20261128-review.md) · [BE02](reports/BE02-20261128-review.md) · [BE03](reports/BE03-20261128-review.md) · [BE04](reports/BE04-20261128-review.md) · [BE05](reports/BE05-20261128-review.md)
 
-- **FE05 Wiki 页面拆分整体 PASS（2026-11-28）**。入口从 2,029 行缩至 223 行，公开接口与五个视图保持兼容。定向 58/58、全量 1,214/1,214、三条离线 eval 和桌面/窄屏真实 Edge 验收通过。产品提交 `2434828` [Windows Node 22/24 CI](https://github.com/a805930382123-yper/AIPM-Workspace/actions/runs/46159033764) · [Round 2 签发](reports/FE05-20261128-review.md) · [任务卡](handoffs/FE05-20261128-task.md)。
+- **LLM-Wiki Batch 1A–3 & RAWOCR05–06 PASS（2026-11-26～28）**：1A（1,099/1,099）、1B（`74be77d`）、2A（1,139/1,139）、2B（`098fb5a`，1,151/1,151）、3-1（`59261d5`，1,153/1,153）、3-2（`ceff6cc`，1,156/1,156）、3-3（`f99edfe`，1,163/1,163）与 RAWOCR05–06（`8f4e7ba`/`17ab0bc`）全部签收。[1A](reports/1A-4-review.md) · [1B](reports/1B-final-review.md) · [2A](reports/2A-3-review.md) · [2B](reports/2B-3-review.md) · [3-1](reports/3-1-review.md) · [3-2](reports/3-2-review.md) · [3-3](reports/3-3-review.md) · [RAWOCR06](reports/RAWOCR06-review.md)
 
-- **FE04 Raw 页面拆分整体 PASS（2026-11-28）**。入口从 2,513 行减至 289 行，保留 3 项公开导出。17 份定向回归 85/85、全量 1,210/1,210、三条离线 eval 和真实 Edge 桌面/窄屏验收通过。产品提交 `96e88ed` [Windows Node 22/24 CI](https://github.com/a805930382123-yper/AIPM-Workspace/actions/runs/46155209728) · [Round 2 签发](reports/FE04-20261128-review.md) · [任务卡](handoffs/FE04-20261128-task.md)。
-
-- **BE05 整体 PASS，波次 3 后端核心 BE01–BE05 五批全部收官（2026-11-28）。** PDF 清理拆为 7 个无环模块，8 段提示词逐字节一致；定向 78/78、全量 1,205/1,205、三条离线 eval 通过，全仓告警 754 → 750。`d186a7c` [Windows Node 22/24 CI](https://github.com/a805930382123-yper/AIPM-Workspace/actions/runs/46151190883) · [Round 2 签发](reports/BE05-20261128-review.md) · [任务卡](handoffs/BE05-20261128-task.md)。
-
-- **BE04 PASS**。会议存储拆为 6 个模块，全量 1,187/1,187，`625d8b2` 双版本 CI 通过。[签发与 CI](reports/BE04-20261128-review.md)。
-
-- **BE03 PASS**。知识工作流拆为 7 个模块，全量 1,177/1,177，KB02 两项与基线等价。[签发与 CI](reports/BE03-20261128-review.md)。
-
-- **BE02 整体 PASS（2026-11-28）**。草稿存储与审阅拆为 7 个无环模块，全仓 1,173/1,173。PA01 八项历史失败与基线一致。产品提交 `20f5a78` 的 Windows Node 22/24 CI 通过。[Round 2 独立签发](reports/BE02-20261128-review.md) · [产品 CI](https://github.com/a805930382123-yper/AIPM-Workspace/actions/runs/46133059890)。
-
-- **LLM-Wiki 3-3 与 Batch 3 整体 PASS（2026-11-28）**。Wiki 列表、分类和首页 Wiki 统计读取可重建索引，沿用当前来源权限；索引失效时回退 Markdown。冻结 25 问的 100 条对照与 3-2 一致，本轮补充 5 问全部通过。全仓 1,163/1,163，产品提交 `f99edfe` 的 Windows Node 22/24 CI 通过。[整批独立验收](reports/3-3-review.md) · [逐题评测](reports/3-3-eval.md) · [产品 CI](https://github.com/a805930382123-yper/AIPM-Workspace/actions/runs/46128912910)。
-
-- **LLM-Wiki 3-2 PASS（2026-11-28）**。跨模型检查点续跑、草稿人工提示、主备健康与离线操作验收通过，两项回归已关闭。`ceff6cc`，1,156/1,156，CI 通过；[验收](reports/3-2-review.md) · [任务卡](handoffs/LLMWIKI-3-2.md) · [CI](https://github.com/a805930382123-yper/AIPM-Workspace/actions/runs/46030737982)。
-
-- **LLM-Wiki 3-1 PASS（2026-11-27）**。主备 Provider、重轻分档与独立 Embedding 接入，分端账本记录尝试。`59261d5`，1,153/1,153。[验收](reports/3-1-review.md) · [任务卡](handoffs/LLMWIKI-3-1.md) · [施工](reports/3-1-builder.md)。
-
-- **LLM-Wiki Batch 2B 整体 PASS（2026-11-27）**。关系反链、一跳检索、普通 Raw 草稿向量查重签收。`098fb5a`，1,151/1,151。[任务卡](handoffs/LLMWIKI-2B-3.md) · [施工](reports/2B-3-builder.md) · [验收](reports/2B-3-review.md)
-
-- **LLM-Wiki 2B-2 / 2B-1 PASS（2026-11-27）**。`dbd7b4d`（1,148/1,148）实现有界一跳邻页检索与关闭开关（[2B-2](reports/2B-2-review.md) · [施工](reports/2B-2-builder.md) · [卡](handoffs/LLMWIKI-2B-2.md)）；`4263606` 实现 Wiki 反链与离线回退，冻结 25 问双路 50 行一致（[2B-1](reports/2B-1-review.md) · [施工](reports/2B-1-builder.md) · [卡](handoffs/LLMWIKI-2B-1.md)）。
-
-- **LLM-Wiki Batch 2A 整体 PASS（2026-11-26）**。2A-3 复核工作台贯通 Raw/提醒/人工处理，冻结 25 问双路 50/50 一致，1,139/1,139（[2A-3](reports/2A-3-review.md) · [施工](reports/2A-3-builder.md) · [卡](handoffs/LLMWIKI-2A-3.md)）；`2A-2`（[验收](reports/2A-2-review.md)）与 `2A-1` 1,136/1,136（[验收](reports/2A-1-review.md) · [施工](reports/2A-1-builder.md) · [卡](handoffs/LLMWIKI-2A-1.md)）均通过。
-
-- **LLM-Wiki Batch 1B 整体 PASS（2026-11-26）**。`74be77d`，阈值 0.42 下真实 Hybrid A/B/C/D 为 7/7、4/5、5/5、3/3，E 误召回 4/5，B1 命中、E2 空，长页 9/9、纯向量引文 20/20，基准与回滚达标。[实测](../evals/reports/batch-1b-final-live.md) · [终验](reports/1B-final-review.md) · 历史：[1B-1](reports/1B-1-review.md) · [1B-2](reports/1B-2-review.md) · [1B-3](reports/1B-3-review.md) · [实测](../evals/reports/batch-1b-real.md) · [0.36](../evals/reports/batch-1b-real-036.md) · [返修](reports/1B-fts-repair-review.md)。
-
-- **RAWOCR05–06 微信图片处理（PASS）**：执行链路（`8f4e7ba`）与筛选精读（`17ab0bc`）通过独立验收，正文图 1–2 精读、推广图 3–6 跳过，原文与六图哈希一致。[卡](handoffs/RAWOCR05-runtime-task.md) · [一轮](reports/RAWOCR05-review.md) · [整单](reports/RAWOCR06-review.md)
-
-- **LLM-Wiki Batch 1A（PASS）**：A/B/C/D 7/7、3/5、5/5、3/3，E 4/5；长页 9/9，千页建库 1,584.05 ms、P95 32.29 ms，1,099/1,099；B1/B4 漏检与 4 负样本留档。[卡](handoffs/LLMWIKI-1A-4.md) · [快照](../evals/reports/batch-1a-baseline.md) · [验收](reports/1A-4-review.md)
-
-- 工作台结项（`aff5b32`，109 项通过，[交付矩阵](delivery-matrix.md) · [复核](reports/CLOSE01-review.md)）。LLM-Wiki Batch 3、FE03、BE01、[BE02](handoffs/BE02-20261128-task.md) 已签收。
-- **工程批次结论**：
-  - **BE01 PASS**。正式 Wiki 提交拆为 5 个模块，保留事务、锁与恢复语义。`83c4af4` [Windows Node 22/24 CI](https://github.com/a805930382123-yper/AIPM-Workspace/actions/runs/46039895051) · [独立验收](reports/BE01-20261128-review.md)。
-  - **FE03 PASS**。Prompt 与草稿页入口 315/458 行，1,143/1,143。[验收](reports/FE03-review.md) · [卡](handoffs/FE03-task.md)。
-  - **FE02 PASS**。Inbox 与会议页拆为 8 模块，定向 44/44。[验收](reports/FE02-20261125-review.md)。
-  - **ENG05 PASS**。6 条规则恢复 error，告警 770 → 761。[验收](reports/ENG05-20261124-review.md)。
-  - **FE01 PASS**。API 分域、轻路由与异步 Hook 已验收，1,062/1,062。[验收](reports/FE01-20261123-review.md)。
-  - **`CLOSE01`（2026-11-23，PASS）**：63 A + 46 R 核对通过，恢复门禁通过（[复核](reports/CLOSE01-review.md)）。
+- **早期结项与工程整固 PASS（2026-11-23～25）**：工作台结项 `CLOSE01`（`aff5b32`，109 项，[矩阵](delivery-matrix.md) · [复核](reports/CLOSE01-review.md)）、FE01（1,062/1,062，[验收](reports/FE01-20261123-review.md)）、ENG05（[验收](reports/ENG05-20261124-review.md)）、FE02（[验收](reports/FE02-20261125-review.md)）、FE03（1,143/1,143，[验收](reports/FE03-review.md)）。
 - **维护与业务待办**：[拆分清单](reports/ENG04-20261122-split-plan.md)后续波次待用户决策。`tests/prompt-ai-http.mjs` B08 mock 漂移与 `docs-archive-check` 基线既有 `architecture:8` 10 B 漂移留档；62 页 PDF 草稿待决定入库，正式写入须人工确认。
 - **规范与归档索引**：[证据规范](evidence-policy.md) · [2026-10](archive/status-2026-10.md) · [2026-11 初](archive/status-2026-11a.md) · [2026-11 中](archive/status-2026-11b.md)
 

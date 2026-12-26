@@ -14,6 +14,7 @@ import {
 } from '../storage/files.ts';
 import { isUuid } from '../storage/record-validators.ts';
 import { basisReviewUnavailable, WorkBasisReviews, workAnalysisSendInput } from './basis-review.ts';
+import { assertWorkSourceAccess } from './source-access.ts';
 import type {
   WorkAnalysis,
   WorkAnalysisOutput,
@@ -303,6 +304,7 @@ export class WorkAnalysisRuns {
       },
       raws,
       providerFactory,
+      async (itemId) => (await getItem(itemId)).guardRawIds ?? [],
     );
   }
 
@@ -328,6 +330,12 @@ export class WorkAnalysisRuns {
       } else {
         runs.push(value);
       }
+    }
+    if (item.guardRawIds?.length) {
+      const historyIds = records.flatMap(
+        ({ value }) => value.sourceRawIds ?? value.input.sources.map(({ rawId }) => rawId),
+      );
+      await assertWorkSourceAccess(this.raws, [...new Set([...item.guardRawIds, ...historyIds])]);
     }
     return runs.sort((a, b) => b.startedAt.localeCompare(a.startedAt) || a.id.localeCompare(b.id));
   }
@@ -393,6 +401,7 @@ export class WorkAnalysisRuns {
     this.active.set(itemId, id);
     try {
       const item = await this.getItem(itemId);
+      if (item.guardRawIds?.length) await assertWorkSourceAccess(this.raws, item.guardRawIds);
       if (item.kind !== 'product_analysis') throw new StorageError('WORK_ANALYSIS_KIND', '请选择产品分析事项。', 400);
       if (item.revision !== value.baseRevision)
         throw new StorageError('REVISION_CONFLICT', '事项版本已更新，请重新读取后发起分析。', 409);
@@ -476,7 +485,12 @@ export class WorkAnalysisRuns {
         status: 'running',
         provider: { name: provider.name, model: provider.model },
         input,
-        ...(version2 ? { outputVersion: 2, sourceRawIds: [...new Set([...value.rawIds, ...inheritedRawIds])] } : {}),
+        ...(version2
+          ? {
+              outputVersion: 2,
+              sourceRawIds: [...new Set([...value.rawIds, ...inheritedRawIds, ...(item.guardRawIds ?? [])])],
+            }
+          : {}),
       };
       // Use the existing file budget and leave room for the bounded response and its JSON indentation.
       if (

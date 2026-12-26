@@ -1,7 +1,7 @@
 import { api } from './client';
 
 export type SearchKind = 'raw' | 'wiki' | 'prompt' | 'work' | 'blueprint' | 'week' | 'meeting';
-export type SearchSource = { kind: SearchKind; id: string; quote?: string; start?: number };
+export type SearchSource = { kind: SearchKind; id: string; quote?: string; start?: number; disableNavigate?: boolean };
 export type SearchHit = Pick<SearchSource, 'kind' | 'id'> & { title: string };
 
 export const searchWorkspace = (signal: AbortSignal) => api<SearchHit[]>('/api/workspace/search-summary', { signal });

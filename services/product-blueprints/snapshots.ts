@@ -7,6 +7,7 @@ import { isUuid } from '../storage/record-validators.ts';
 import { assertWikiSourcesAllowed } from '../wiki/source-lineage.ts';
 import type { WikiStore } from '../wiki/store.ts';
 import { WorkItemStore } from '../work-items/store.ts';
+import { workItemAllRawIds } from '../work-items/types.ts';
 import { isRecord } from './ai-input.ts';
 import { exportBlueprint } from './export.ts';
 import {
@@ -16,7 +17,7 @@ import {
   type BlueprintSnapshotSummary,
 } from './snapshot-types.ts';
 import type { ProductBlueprintStore } from './store.ts';
-import type { BlueprintDetail, SourceDisplay } from './types.ts';
+import { blueprintGuardRawIds, type BlueprintDetail, type SourceDisplay } from './types.ts';
 
 type SnapshotSources = Record<keyof BlueprintDetail['sources'], string[]>;
 type StoredSnapshot = BlueprintSnapshotSummary & {
@@ -122,6 +123,7 @@ export class BlueprintSnapshotStore {
     );
     const workItemIds = new Set(verificationWorkItemIds);
     if (legacy) {
+      for (const rawId of blueprintGuardRawIds(blueprint)) rawIds.add(rawId);
       for (const id of snapshot.sources.workItems) workItemIds.add(id);
       for (const entry of verifications) {
         if (entry.sourceRestricted || entry.decision?.redacted) return { ...meta, available: false };
@@ -132,7 +134,7 @@ export class BlueprintSnapshotStore {
       try {
         const item = await this.work.get(id);
         if (verificationWorkItemIds.has(id) && item.kind !== 'product_analysis') return { ...meta, available: false };
-        for (const rawId of item.rawIds) rawIds.add(rawId);
+        for (const rawId of workItemAllRawIds(item)) rawIds.add(rawId);
       } catch (error) {
         // A removed verification item still has its original Raw sources saved in the new snapshot.
         if (legacy || !(error instanceof StorageError && error.code === 'WORK_ITEM_NOT_FOUND'))
@@ -203,13 +205,16 @@ export class BlueprintSnapshotStore {
 
     const verifications = blueprint.verifications ?? [];
     const verificationWorkItemIds = new Set(verifications.map(({ workItemId }) => workItemId));
-    const workRawIds = new Set(verifications.flatMap(({ decision }) => decision?.sourceRawIds ?? []));
+    const workRawIds = new Set([
+      ...blueprintGuardRawIds(blueprint),
+      ...verifications.flatMap(({ decision }) => decision?.sourceRawIds ?? []),
+    ]);
     for (const id of new Set([...sources.workItems.map(({ id }) => id), ...verificationWorkItemIds])) {
       const item = await this.work.get(id).catch(() => {
         throw unavailable();
       });
       if (verificationWorkItemIds.has(id) && item.kind !== 'product_analysis') throw unavailable();
-      for (const rawId of item.rawIds) workRawIds.add(rawId);
+      for (const rawId of workItemAllRawIds(item)) workRawIds.add(rawId);
     }
     for (const rawId of workRawIds) if (!(await this.rawAllowed(rawId))) throw unavailable();
 

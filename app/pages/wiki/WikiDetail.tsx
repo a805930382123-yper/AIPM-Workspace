@@ -21,6 +21,8 @@ export function WikiDetail({
   onChanged,
   onReviewed,
   onReviewOutdated,
+  onCompareMetric,
+  learningState,
   initialAudit,
 }: {
   citation?: AnswerCitation | null;
@@ -36,6 +38,10 @@ export function WikiDetail({
   onChanged: () => void;
   onReviewed: (wiki: Wiki) => void;
   onReviewOutdated: () => Promise<void>;
+  /** FMCG01: metric pages offer a one-click prefill of this page as 口径 A in the comparison workbench. */
+  onCompareMetric?: () => void;
+  /** LEARN01: optional learning-path completion toggle when this page belongs to a path step. */
+  learningState?: { learned: boolean; busy: boolean; onToggle: () => void };
 }) {
   const [reading, setReading] = useState(true);
   const links = item.links ?? [];
@@ -90,6 +96,22 @@ export function WikiDetail({
           <button className="secondary-button" onClick={onEdit}>
             编辑
           </button>
+          {learningState && (
+            <button
+              type="button"
+              className={`secondary-button wiki-learning-toggle ${learningState.learned ? 'learned' : ''}`}
+              aria-pressed={learningState.learned}
+              disabled={learningState.busy}
+              onClick={learningState.onToggle}
+            >
+              {learningState.learned ? '已学 · 取消' : '标为已学'}
+            </button>
+          )}
+          {item.type === 'metric' && onCompareMetric && (
+            <button className="secondary-button wiki-metric-compare-entry" onClick={onCompareMetric}>
+              口径对比
+            </button>
+          )}
           <button className="danger-quiet" onClick={onDelete} disabled={busy}>
             删除
           </button>

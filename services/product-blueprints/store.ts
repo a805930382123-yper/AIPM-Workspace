@@ -7,12 +7,13 @@ import { assertRawNotMeeting, SourcePolicyError } from '../meeting/source-policy
 import type { RawStore, RawRecord } from '../raw/store.ts';
 import type { WikiStore } from '../wiki/store.ts';
 import { assertWikiSourcesAllowed } from '../wiki/source-lineage.ts';
+import { workItemAllRawIds } from '../work-items/types.ts';
 import type { WorkItemStore } from '../work-items/store.ts';
 import { isUuid } from '../storage/record-validators.ts';
 import { readJsonRecord, scanProjectedRecords, SerialQueue, StorageError, writeJsonAtomic } from '../storage/files.ts';
 import { assertFormalWriteAllowed } from '../automation/context.ts';
 import { applyProposal, hasVerificationFields, remapDesign, validateDesign } from './design.ts';
-import type { BlueprintProposal } from './types.ts';
+import { blueprintGuardRawIds, type BlueprintProposal } from './types.ts';
 import { checksFor } from './checks.ts';
 import type { BlueprintAiReceipt } from './ai-types.ts';
 import type { WeeklyPlanSources } from '../weekly-plans/types.ts';
@@ -233,6 +234,10 @@ function redactDecision<T extends { scope?: string; rationale: string; redacted?
   return projected;
 }
 
+function validGuardIds(value: unknown) {
+  return value === undefined || (Array.isArray(value) && value.every(isUuid) && new Set(value).size === value.length);
+}
+
 function validStored(value: unknown, id: string): value is Blueprint {
   try {
     const b = structuredClone(value) as Blueprint;
@@ -277,6 +282,7 @@ function validStored(value: unknown, id: string): value is Blueprint {
           !isUuid(source.id) ||
           seen.has(source.id) ||
           !isUuid(entry.workItemId) ||
+          !validGuardIds(entry.sourceRawIds) ||
           Object.hasOwn(entry, 'sourceRestricted')
         )
           return false;
@@ -338,7 +344,7 @@ function validStored(value: unknown, id: string): value is Blueprint {
       b.decisions?.some(
         (d) => Object.hasOwn(d, 'redacted') || (hasVerificationFields(d) && !managedIds.includes(d.id)),
       ) ||
-      b.pains.some((p) => Object.hasOwn(p, 'evidenceRedacted'))
+      b.pains.some((p) => Object.hasOwn(p, 'evidenceRedacted') || !validGuardIds(p.sourceRawIds))
     )
       return false;
     validate(b);
@@ -351,12 +357,12 @@ function validStored(value: unknown, id: string): value is Blueprint {
 
 export class ProductBlueprintStore {
   private readonly dir: string;
-  private readonly queue = new SerialQueue();
+  readonly queue = new SerialQueue();
   constructor(
     private readonly root: string,
     private readonly raws: Pick<RawStore, 'get' | 'list'> & Partial<Pick<RawStore, 'listSummaries'>>,
     private readonly wiki: Pick<WikiStore, 'get' | 'list'> & Partial<Pick<WikiStore, 'visibleCatalog'>>,
-    private readonly work: Pick<WorkItemStore, 'get' | 'list'>,
+    private readonly work: Pick<WorkItemStore, 'get' | 'list'> & Partial<Pick<WorkItemStore, 'getStored'>>,
     private readonly metadata?: WorkspaceMetadata,
   ) {
     this.dir = path.join(root, 'product-blueprints');
@@ -381,6 +387,37 @@ export class ProductBlueprintStore {
     await writeJsonAtomic(this.file(b.id), b);
     this.metadata?.invalidate('blueprint_meta');
   }
+  // Called by the insight transaction while holding the blueprint and work-item queues.
+  async prepareInsightLink(
+    id: string,
+    baseRevision: number,
+    updatedAt: string,
+    businessRawIds: string[],
+    workItemIds: string[],
+    verification?: { pain: Blueprint['pains'][number]; entry: BlueprintVerification },
+  ) {
+    const blueprint = await this.revision(id, baseRevision);
+    await this.checkStudioSources(blueprint);
+    blueprint.links.rawIds = [...new Set([...blueprint.links.rawIds, ...businessRawIds])];
+    blueprint.links.workItemIds = [
+      ...new Set([
+        ...blueprint.links.workItemIds,
+        ...workItemIds,
+        ...(verification ? [verification.entry.workItemId] : []),
+      ]),
+    ];
+    if (verification) {
+      blueprint.pains.push(verification.pain);
+      (blueprint.verifications ??= []).push(verification.entry);
+    }
+    blueprint.revision++;
+    blueprint.updatedAt = updatedAt;
+    validate(blueprint);
+    this.assertSize(blueprint);
+    if (!validStored(blueprint, id)) invalid('构想验证的数据结构无效。');
+    return { blueprint, commit: () => this.save(blueprint) };
+  }
+
   private scanBlueprints() {
     const load = () =>
       scanProjectedRecords(
@@ -404,6 +441,7 @@ export class ProductBlueprintStore {
               lineageRawIds: [
                 ...new Set([
                   ...b.links.rawIds,
+                  ...blueprintGuardRawIds(b),
                   ...(b.verifications ?? []).flatMap(({ decision }) => decision?.sourceRawIds ?? []),
                   ...b.pains.flatMap(({ evidence }) => (evidence ? [evidence.rawId] : [])),
                 ]),
@@ -413,21 +451,20 @@ export class ProductBlueprintStore {
               ],
             };
           };
-          return this.metadata?.project('blueprint_meta', file, stamp + ':v3', project) ?? project();
+          return this.metadata?.project('blueprint_meta', file, stamp, project) ?? project();
         },
       );
     return this.metadata?.list('blueprint_meta', [this.dir], load) ?? load();
   }
-  private async checkStudioSources(b: { batchAdoptions?: { sources?: Blueprint['links'] }[] }) {
-    const sources = b.batchAdoptions?.flatMap((r) => (r.sources ? [r.sources] : []));
-    if (!sources?.length) return;
-    const rawIds = new Set(sources.flatMap((s) => s.rawIds));
-    for (const id of new Set(sources.flatMap((s) => s.workItemIds))) {
-      const work = await this.work.get(id);
-      for (const rawId of work.rawIds) rawIds.add(rawId);
+  private async checkStudioSources({ batchAdoptions }: { batchAdoptions?: { sources?: Blueprint['links'] }[] }) {
+    const sources = batchAdoptions?.flatMap((r) => (r.sources ? [r.sources] : []));
+    const rawIds = new Set(sources?.flatMap((s) => s.rawIds));
+    for (const id of new Set(sources?.flatMap((s) => s.workItemIds))) {
+      const work = await this.workForLineage(id);
+      for (const rawId of workItemAllRawIds(work)) rawIds.add(rawId);
     }
     for (const id of rawIds) if (!(await this.raw(id)).raw) throw new SourcePolicyError('构想草稿的原文依据不可用。');
-    for (const id of new Set(sources.flatMap((s) => s.wikiIds)))
+    for (const id of new Set(sources?.flatMap((s) => s.wikiIds)))
       if (!(await this.wikiDisplay(id)).available) throw new SourcePolicyError('构想草稿的 Wiki 依据不可用。');
   }
   async list() {
@@ -494,9 +531,14 @@ export class ProductBlueprintStore {
     }
     return { id, available: false };
   }
+  private workForLineage(id: string) {
+    return this.work.getStored?.(id) ?? this.work.get(id);
+  }
+
   private async workDisplay(id: string): Promise<SourceDisplay> {
     try {
-      const item = await this.work.get(id);
+      const item = await this.workForLineage(id);
+      for (const rawId of workItemAllRawIds(item)) if (!(await this.raw(rawId)).raw) return { id, available: false };
       return { id, available: true, title: item.title };
     } catch (error) {
       if (error instanceof StorageError && error.status === 404) return { id, available: false };
@@ -562,11 +604,14 @@ export class ProductBlueprintStore {
     entry: BlueprintVerification,
     readRaw = (id: string) => this.raw(id),
   ) {
-    const item = await this.work.get(entry.workItemId).catch(() => undefined);
+    const item = await this.workForLineage(entry.workItemId).catch(() => undefined);
     const fact = b.pains.find((p) => p.id === entry.result?.painId && p.kind === 'fact');
     const sourceRawIds = [
       ...new Set([
-        ...(item?.rawIds ?? []),
+        ...(item ? workItemAllRawIds(item) : []),
+        ...(entry.sourceRawIds ?? []),
+        ...(b.pains.find((pain) => entry.source.kind === 'pain' && entry.source.id === pain.id)?.sourceRawIds ?? []),
+        ...(fact?.sourceRawIds ?? []),
         ...(fact?.evidence ? [fact.evidence.rawId] : []),
         ...(entry.decision?.sourceRawIds ?? []),
       ]),
@@ -575,6 +620,11 @@ export class ProductBlueprintStore {
       item?.kind !== 'product_analysis' || (await Promise.all(sourceRawIds.map(readRaw))).some(({ raw }) => !raw);
     return { restricted, item, fact, sourceRawIds };
   }
+  private async painSourcesAvailable(pain: Blueprint['pains'][number]) {
+    for (const id of pain.sourceRawIds ?? []) if (!(await this.raw(id)).raw) return false;
+    return true;
+  }
+
   private async detail(b: Blueprint): Promise<BlueprintDetail> {
     await this.checkStudioSources(b);
     const { rawMap, sources } = await this.sourceInfo(b);
@@ -603,7 +653,13 @@ export class ProductBlueprintStore {
     sources.workItems = sources.workItems.map((item) =>
       restrictedWork.has(item.id) ? { id: item.id, available: false } : item,
     );
-    for (const p of projected.pains)
+    for (const p of projected.pains) {
+      if (!(await this.painSourcesAvailable(p))) {
+        p.text = '';
+        p.evidenceRedacted = true;
+        if (p.evidence) p.evidence = { rawId: p.evidence.rawId };
+        invalidEvidence.add(p.id);
+      }
       if (p.kind === 'fact' && p.evidence) {
         const source = rawMap.get(p.evidence.rawId);
         if (
@@ -619,6 +675,7 @@ export class ProductBlueprintStore {
           p.evidenceRedacted = true;
         }
       }
+    }
     return { blueprint: projected, checks: checksFor(b, invalidEvidence), sources };
   }
   async listPendingVerifications(): Promise<VerificationCandidate[]> {
@@ -656,7 +713,11 @@ export class ProductBlueprintStore {
     const b = await this.current(id);
     if (checkLinks) {
       for (const adoption of b.batchAdoptions ?? []) if (adoption.sources) await checkLinks(adoption.sources);
-    } else await this.checkStudioSources(b);
+    } else {
+      await this.checkStudioSources(b);
+      for (const id of blueprintGuardRawIds(b))
+        if (!(await this.raw(id)).raw) throw new SourcePolicyError('构想验证来源不可用。');
+    }
     return b;
   }
   async aiAdoptions(id: string): Promise<BlueprintAiReceipt[]> {
@@ -812,19 +873,26 @@ export class ProductBlueprintStore {
       const b = await this.current(id);
       await this.checkStudioSources(b);
       const existing = b.verifications?.find((entry) => entry.source.kind === kind && entry.source.id === sourceId);
+      if (existing && (await this.verificationRestricted(b, existing)).restricted)
+        throw new SourcePolicyError('验证来源不可用。');
       if (existing && b.links.workItemIds.includes(existing.workItemId)) return this.detail(b);
 
       this.assertRevision(b, v.baseRevision);
       const value =
         kind === 'value' ? b.values.find((row) => row.id === sourceId && row.confidence === 'assumed') : undefined;
       const pain = kind === 'pain' ? b.pains.find((row) => row.id === sourceId && row.kind === 'question') : undefined;
+      if (pain && !(await this.painSourcesAvailable(pain))) throw new SourcePolicyError('验证来源不可用。');
       const question = value?.advantage ?? pain?.text;
       if (!question?.trim()) invalid('请选择有内容的已保存价值假设或待验证痛点。');
 
       // A stable ID lets a retry find the same item if linking fails after the item is written.
       const hash = createHash('sha256').update(`blueprint-verification:${b.id}:${kind}:${sourceId}`).digest('hex');
       const workItemId = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-8${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
-      const verification: BlueprintVerification = existing ?? { source, workItemId };
+      const verification: BlueprintVerification = existing ?? {
+        source,
+        workItemId,
+        ...(pain?.sourceRawIds ? { sourceRawIds: pain.sourceRawIds } : {}),
+      };
       if (!b.links.workItemIds.includes(verification.workItemId)) b.links.workItemIds.push(verification.workItemId);
       if (!existing) (b.verifications ??= []).push(verification);
       b.revision++;
@@ -837,7 +905,11 @@ export class ProductBlueprintStore {
       const goal = `${label}：${question}${value ? `\n验证方式：${value.validation}` : ''}`;
       const item = await work.create(
         { kind: 'product_analysis', title: `验证${label}：${question.trim()}`.slice(0, 200), goal },
-        { id: verification.workItemId, rawIds: raws.flatMap(({ raw }) => (raw ? [raw.id] : [])) },
+        {
+          id: verification.workItemId,
+          rawIds: raws.flatMap(({ raw }) => (raw ? [raw.id] : [])),
+          guardRawIds: pain?.sourceRawIds,
+        },
       );
       if (item.kind !== 'product_analysis') invalid('关联事项类型无效。');
       const detail = await this.detail(b);
@@ -864,6 +936,7 @@ export class ProductBlueprintStore {
         (row) => row.workItemId === workItemId && row.source.kind === source.kind && row.source.id === source.id,
       );
       if (!entry || !b.links.workItemIds.includes(workItemId)) invalid('请选择此构想关联的假设验证事项。');
+      if ((await this.verificationRestricted(b, entry)).restricted) invalid('验证来源不可用。');
       if (!entry.result || v.baseRevision !== entry.result.blueprintRevision - 1)
         this.assertRevision(b, v.baseRevision);
 
@@ -1164,9 +1237,21 @@ export class ProductBlueprintStore {
     if (remaining.size) invalid('验证决策不能手动删除。');
     for (const receipt of b.batchAdoptions ?? [])
       if (receipt.key && !receipt.targetId) receipt.targetId = idMap[receipt.key] ?? receipt.key;
+    for (const before of old.pains)
+      if (before.sourceRawIds?.length && !b.pains.some((pain) => pain.id === before.id))
+        invalid('带有验证来源的痛点不能手动移除。');
     for (const p of b.pains) {
       const before = old.pains.find((x) => x.id === p.id);
       const entry = old.verifications?.find((row) => row.result?.painId === p.id);
+      if (before?.sourceRawIds) p.sourceRawIds = before.sourceRawIds;
+      else delete p.sourceRawIds;
+      if (p.evidenceRedacted && before?.sourceRawIds?.length) {
+        if (p.kind !== before.kind || p.text !== '' || (await this.painSourcesAvailable(before)))
+          invalid('受限条目的依据状态已变化，请重新读取。');
+        p.text = before.text;
+        p.evidence = before.evidence;
+        delete p.evidenceRedacted;
+      }
       if (p.evidenceRedacted) {
         if (
           !before?.evidence ||

@@ -26,6 +26,17 @@ export const TEMPLATE_SECTIONS = {
     { key: 'metrics', label: '相关指标' },
     { key: 'related_knowledge', label: '相关知识' },
   ],
+  // FMCG01: aligned with rules/page-templates.yaml `metric`; human evidence only (never aiContent).
+  metric: [
+    { key: 'definition', label: '定义' },
+    { key: 'business_meaning', label: '业务含义' },
+    { key: 'formula', label: '计算方式' },
+    { key: 'scope', label: '适用范围' },
+    { key: 'data_source', label: '数据来源' },
+    { key: 'interpretation', label: '如何解读' },
+    { key: 'common_mistakes', label: '常见误区' },
+    { key: 'related_metrics', label: '相关指标' },
+  ],
 } as const;
 export type TemplateFieldKey = (typeof TEMPLATE_SECTIONS)[keyof typeof TEMPLATE_SECTIONS][number]['key'];
 export type AiFieldContent = { text: string; factIds: string[]; evidenceIds: string[]; humanEdited?: true };
@@ -43,6 +54,16 @@ export type TemplateFieldSnapshot = {
 export type MergedTemplateFields = TemplateFieldSnapshot & { title: string };
 export type InputTemplateFields = TemplateFieldSnapshot & { mergedTemplateFields?: MergedTemplateFields[] };
 export function templateSections(type: string): ReadonlyArray<{ key: TemplateFieldKey; label: string }> {
+  return type === 'concept'
+    ? TEMPLATE_SECTIONS.concept
+    : type === 'business_process'
+      ? TEMPLATE_SECTIONS.business_process
+      : type === 'metric'
+        ? TEMPLATE_SECTIONS.metric
+        : [];
+}
+/** AI planning whitelist: `metric` accepts human evidence only, so it and every other type return `[]`. */
+export function aiTemplateSections(type: string): ReadonlyArray<{ key: TemplateFieldKey; label: string }> {
   return type === 'concept'
     ? TEMPLATE_SECTIONS.concept
     : type === 'business_process'
@@ -86,6 +107,8 @@ export function validTemplateFields(value: unknown, type: string): value is Temp
       typeof field === 'object' &&
       !Array.isArray(field) &&
       Object.keys(field).every((k) => k === 'evidenceIds' || k === 'humanText' || k === 'aiContent') &&
+      // FMCG01: metric fields are human evidence only; AI planning must never populate them.
+      (type !== 'metric' || field.aiContent === undefined) &&
       Array.isArray(field.evidenceIds) &&
       field.evidenceIds.every((id: unknown) => typeof id === 'string' && !!id) &&
       new Set(field.evidenceIds).size === field.evidenceIds.length &&
@@ -177,7 +200,7 @@ export function validMergedTemplateFields(value: unknown): value is MergedTempla
       Array.isArray(group) ||
       typeof group.title !== 'string' ||
       !group.title.trim() ||
-      !['concept', 'business_process'].includes(group.pageType) ||
+      !['concept', 'business_process', 'metric'].includes(group.pageType) ||
       Object.hasOwn(group, 'mergedTemplateFields')
     )
       return false;

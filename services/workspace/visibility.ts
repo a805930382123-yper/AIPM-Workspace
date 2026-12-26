@@ -1,6 +1,7 @@
 import { assertRawNotMeeting, isMeetingRestricted } from '../meeting/source-policy.ts';
 import type { ProductBlueprintStore } from '../product-blueprints/store.ts';
-import type { Blueprint } from '../product-blueprints/types.ts';
+import { workItemAllRawIds } from '../work-items/types.ts';
+import { blueprintGuardRawIds, type Blueprint } from '../product-blueprints/types.ts';
 import type { RawStore } from '../raw/store.ts';
 import type { WikiStore, WikiRecord } from '../wiki/store.ts';
 import type { WorkItemStore } from '../work-items/store.ts';
@@ -73,7 +74,7 @@ export function workspaceVisibility(stores: Stores) {
     const links = async (refs: Blueprint['links']) => {
       for (const id of new Set(refs.rawIds)) await raw(id);
       for (const id of new Set(refs.wikiIds)) await wikiId(id);
-      for (const id of new Set(refs.workItemIds)) await work((await stores.work.get(id)).rawIds);
+      for (const id of new Set(refs.workItemIds)) await work(workItemAllRawIds(await stores.work.getStored(id)));
     };
     const check = () => restricted;
     return { rawPolicy, wiki, wikiId, work, links, check };
@@ -199,10 +200,10 @@ export function workspaceVisibility(stores: Stores) {
       ),
     work: (id: string) =>
       inspect(
-        () => stores.work.get(id),
-        async ({ rawIds }) => {
+        () => stores.work.getStored(id),
+        async (item) => {
           const check = lineage();
-          await check.work(rawIds);
+          await check.work(workItemAllRawIds(item));
           return check.check();
         },
       ),
@@ -222,6 +223,7 @@ export function workspaceVisibility(stores: Stores) {
           await check.links({
             rawIds: [
               ...b.links.rawIds,
+              ...blueprintGuardRawIds(b),
               ...b.pains.flatMap(({ evidence }) => (evidence ? [evidence.rawId] : [])),
               ...(b.verifications ?? []).flatMap(({ decision }) => decision?.sourceRawIds ?? []),
             ],

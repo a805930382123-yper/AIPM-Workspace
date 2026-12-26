@@ -17,6 +17,7 @@ import {
   isExtractionDraft,
 } from './record-validators.ts';
 import { validStoredDraft } from '../prompt-ai/service.ts';
+import { isLearningProgressRecord } from '../wiki/learning-map.ts';
 import { withJobFileAccess } from './job-file-access.ts';
 import { isRawPipelineState, rawPipelineDirectory } from '../raw/ingest-pipeline.ts';
 import { isStoredNote, rawNoteDirectory } from '../raw/notes.ts';
@@ -35,6 +36,7 @@ const directories = [
   ['wiki-auto-commits', autoCommitDirectory],
   ['wiki-taxonomy', 'state'],
   ['knowledge-conversations', knowledgeConversationDirectory],
+  ['learning-map', 'state/learning-map'],
   ['raw-state', 'state/raw-processing'],
   ['jobs', 'state/extraction-jobs'],
   ['workflows', 'drafts/knowledge-workflows'],
@@ -82,6 +84,7 @@ function validShape(kind: string, v: unknown, id: string) {
   if (kind === 'workflows') return isWorkflow(x);
   if (kind === 'drafts') return isExtractionDraft(v, id);
   if (kind === 'wiki') return wikiRecord(x);
+  if (kind === 'learning-map') return id === 'progress' && isLearningProgressRecord(v);
   return true;
 }
 export class RecoveryRegistry {

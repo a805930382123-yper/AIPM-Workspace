@@ -121,6 +121,7 @@ export function exportPrd({ blueprint: b, checks, sources }: BlueprintDetail): s
   for (const p of b.pains) {
     if (mountedFacts.has(p.id)) continue;
     if (p.kind === 'fact') lines.push(...evidence(p, factEvidenceState(b, p, checks), false));
+    else if (p.evidenceRedacted) lines.push('- 待确认：来源受限或不可用。');
     else lines.push('- ' + (p.kind === 'inference' ? '推断' : '待确认') + '：' + prose(p.text));
     lines.push(...verificationLines(p.id));
   }
@@ -194,7 +195,7 @@ export function exportPrd({ blueprint: b, checks, sources }: BlueprintDetail): s
   }
   const questions = new Map<string, string>();
   for (const q of b.seed?.researchQuestions ?? []) questions.set(q, '');
-  for (const p of b.pains) if (p.kind === 'question') questions.set(p.text, '');
+  for (const p of b.pains) if (p.kind === 'question' && !p.evidenceRedacted) questions.set(p.text, '');
   const resolved = new Set<string>();
   const unresolved = new Set<string>();
   for (const { entry, question, state } of verifications) {

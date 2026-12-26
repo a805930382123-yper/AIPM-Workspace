@@ -331,6 +331,21 @@ export class RawStore {
     }
   }
 
+  async scanIds(): Promise<string[]> {
+    const ids = new Set<string>();
+    for (const folder of new Set(Object.values(folderFor))) {
+      const names = await readdir(path.join(this.root, 'knowledge', 'raw', folder)).catch((error) => {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        return [];
+      });
+      for (const name of names) {
+        const id = path.basename(name, '.md');
+        if (name.endsWith('.md') && rawIdPattern.test(id)) ids.add(id);
+      }
+    }
+    return [...ids];
+  }
+
   async list(options: { strictScan?: boolean } = {}): Promise<RawRecord[]> {
     const items: RawRecord[] = [];
     for (const folder of new Set(Object.values(folderFor))) {

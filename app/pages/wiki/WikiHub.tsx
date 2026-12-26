@@ -28,6 +28,8 @@ export type WikiHubProps = {
   onOpenWiki: (id: string) => void;
   onSelectCategory: (id: string) => void;
   onOpenMap: () => void;
+  learningSummary?: { completedSteps: number; totalSteps: number };
+  onOpenLearningPath?: () => void;
   onOpenAnswer: (id: string) => void;
 };
 
@@ -496,9 +498,23 @@ export function WikiHub(props: WikiHubProps) {
           <section className="panel wiki-hub-card">
             <div className="wiki-hub-card-head">
               <h2>知识主题</h2>
-              <button type="button" className="text-button" onClick={props.onOpenMap}>
-                查看地图 →
-              </button>
+              <div className="wiki-hub-topic-actions">
+                {props.onOpenLearningPath && (
+                  <button type="button" className="text-button" onClick={props.onOpenLearningPath}>
+                    示范学习路径
+                    {props.learningSummary &&
+                      ' · 已完成 ' +
+                        props.learningSummary.completedSteps +
+                        '/' +
+                        props.learningSummary.totalSteps +
+                        ' 步'}
+                    {' →'}
+                  </button>
+                )}
+                <button type="button" className="text-button" onClick={props.onOpenMap}>
+                  查看地图 →
+                </button>
+              </div>
             </div>
             {props.topics.length > 0 ? (
               <div className="wiki-hub-topic-grid">

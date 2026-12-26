@@ -6,6 +6,7 @@ import { assertRawNotMeeting } from '../meeting/source-policy.ts';
 import type { RawStore } from '../raw/store.ts';
 import { listJsonRecords, StorageError, writeJsonAtomic } from '../storage/files.ts';
 import { isUuid } from '../storage/record-validators.ts';
+import { assertWorkSourceAccess } from './source-access.ts';
 import type { WorkAnalysisRun, WorkBasisCheck, WorkBasisReview } from './types.ts';
 
 const MAX_REQUEST_BYTES = 512 * 1024;
@@ -150,6 +151,7 @@ export class WorkBasisReviews {
     private readonly getRun: (itemId: string, runId: string) => Promise<WorkAnalysisRun | undefined>,
     private readonly raws: Pick<RawStore, 'get'>,
     private readonly providerFactory: () => Promise<LlmProvider | undefined>,
+    private readonly getGuardRawIds: (itemId: string) => Promise<string[]> = async () => [],
   ) {}
 
   private directory(itemId: string, runId: string) {
@@ -195,11 +197,15 @@ export class WorkBasisReviews {
     const reviewId = randomUUID();
     this.active.set(key, reviewId);
     try {
+      const guardRawIds = await this.getGuardRawIds(itemId);
+      if (guardRawIds.length) await assertWorkSourceAccess(this.raws, guardRawIds);
       const run = await this.getRun(itemId, runId);
       if (!run) throw new StorageError('WORK_ANALYSIS_RUN_NOT_FOUND', '没有找到该事项的分析轮次。', 404);
       if (run.status !== 'completed')
         throw new StorageError('WORK_ANALYSIS_RUN_INCOMPLETE', '只能检查已完成的分析轮次。', 409);
 
+      const sourceIds = run.sourceRawIds ?? run.input.sources.map((source) => source.rawId);
+      if (guardRawIds.length) await assertWorkSourceAccess(this.raws, sourceIds);
       let latest: WorkBasisReview | undefined;
       try {
         latest = await this.latest(run);
@@ -217,8 +223,7 @@ export class WorkBasisReviews {
         throw new StorageError('WORK_BASIS_REVIEW_RETRY_CONFLICT', '复核状态已更新，请查看最新的分析记录。', 409);
       }
 
-      const sourceIds = run.sourceRawIds ?? run.input.sources.map((source) => source.rawId);
-      for (const rawId of sourceIds) {
+      for (const rawId of guardRawIds.length ? [] : sourceIds) {
         const raw = await this.raws.get(rawId).catch(() => {
           throw new StorageError(
             'WORK_BASIS_REVIEW_SOURCE_UNAVAILABLE',

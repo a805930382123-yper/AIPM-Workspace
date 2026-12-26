@@ -2,7 +2,7 @@ import { buildKnowledgeAtoms } from './knowledge-atoms.ts';
 import type { CheckpointChunk, KnowledgePlan } from './checkpoints.ts';
 import type { EvidenceLocator } from './locators.ts';
 import { LlmError } from './provider.ts';
-import { templateSections, type TemplateFieldKey } from '../wiki/template-fields.ts';
+import { aiTemplateSections, templateSections, type TemplateFieldKey } from '../wiki/template-fields.ts';
 
 // Content-neutral, exact Raw context for the already validated planning records.
 // Source positions link overlapping records without removing either ID.
@@ -151,7 +151,7 @@ export function expandKnowledgePlan(plan: KnowledgeWirePlan, input: KnowledgePla
     const fields: NonNullable<KnowledgePlan['pages'][number]['templateFields']> = {};
     for (const [key, field] of Object.entries(templateFields ?? {})) {
       if (
-        !templateSections(page.type).some((section) => section.key === key) ||
+        !aiTemplateSections(page.type).some((section) => section.key === key) ||
         new Set(field.factUnitIds).size !== field.factUnitIds.length ||
         field.factUnitIds.some((id) => !factUnitIds.includes(id))
       )
@@ -194,7 +194,7 @@ export function projectKnowledgePlan(plan: KnowledgePlan, input: KnowledgePlanni
       const fields: NonNullable<KnowledgeWirePlan['pages'][number]['templateFields']> = {};
       for (const [key, field] of Object.entries(page.templateFields ?? {})) {
         if (
-          !templateSections(page.type).some((section) => section.key === key) ||
+          !aiTemplateSections(page.type).some((section) => section.key === key) ||
           !field.factIds.length ||
           new Set(field.factIds).size !== field.factIds.length ||
           field.factIds.some((id) => !page.factIds.includes(id))

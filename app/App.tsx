@@ -815,6 +815,7 @@ function Workspace() {
                     key={navigationGeneration}
                     initialId={workItemTarget?.id ?? null}
                     initialFocusMaterials={workItemTarget?.focusMaterials}
+                    onOpenBlueprint={openBlueprint}
                     raws={raws}
                     onOpenRaw={openRawOriginal}
                     onChanged={() => setWorkItemsRevision((value) => value + 1)}

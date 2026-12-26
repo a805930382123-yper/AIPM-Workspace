@@ -10,6 +10,8 @@ import { currentWeek, validWeekKey } from '../weekly-plans/week.ts';
 import type { WeeklyPlanStore } from '../weekly-plans/store.ts';
 import { assertWikiSourcesAllowed } from '../wiki/source-lineage.ts';
 import type { WorkItemStore } from '../work-items/store.ts';
+import { isWorkSourceRestricted } from '../work-items/source-access.ts';
+import { workItemAllRawIds } from '../work-items/types.ts';
 import type { WorkAnalysisRuns } from '../work-items/analysis-runs.ts';
 import { homeActions } from './actions.ts';
 import {
@@ -40,10 +42,15 @@ async function visibleWork(deps: HomeTodayDeps, id: string) {
   try {
     const item = await deps.workItems?.get(id);
     if (!item) return;
-    for (const id of item.rawIds) assertRawNotMeeting(await deps.raws.get(id));
+    for (const id of workItemAllRawIds(item)) assertRawNotMeeting(await deps.raws.get(id));
     return item;
   } catch (error) {
-    if (!(error instanceof SourcePolicyError) && !(error instanceof StorageError && error.status === 404)) throw error;
+    if (
+      !(error instanceof SourcePolicyError) &&
+      !isWorkSourceRestricted(error) &&
+      !(error instanceof StorageError && error.status === 404)
+    )
+      throw error;
   }
 }
 

@@ -562,7 +562,7 @@ test('WK04 WikiMapView 真实分类上限与 WikiManagePanel 四工具及维护�
       onRollback={(id) => manageEvents.push('rollback:' + id)}
       lint={{ result: null, busy: false, error: '', editingDisabled: false, onRun: noop, onEdit: noop }}
       inspection={{ items: [], currentWikiId: null, onOpenWiki: noop, onOpenRaw: noop, onOpenDraft: noop }}
-      generator={{ workspace: {} as never, onImport: noop }}
+      generator={{ workspace: { raws: [] } as never, onImport: noop }}
       pendingDrafts={[{ id: uuid(802), rawId: uuid(1), rawTitle: '经销商周报', title: '旧草稿标题', updatedAt: now }]}
       pendingWorkflows={[pendingWorkflow]}
       onOpenDraft={(id) => manageEvents.push('draft:' + id)}
@@ -591,6 +591,14 @@ test('WK04 WikiMapView 真实分类上限与 WikiManagePanel 四工具及维护�
   assert.ok(manageEvents.includes('retry:' + uuid(55)));
 });
 
+const emptyLearningMap = {
+  revision: 0,
+  steps: [],
+  summary: { completedSteps: 0, totalSteps: 4, learnedCount: 0, totalVisibleCount: 0 },
+  resumeTarget: null,
+  stockoutTarget: null,
+};
+
 test('WK04 WikiPage 默认概览仅拉取轻量摘要且显式目标不被恢复键劫持', async (t) => {
   const originalFetch = globalThis.fetch;
   const requestedUrls: string[] = [];
@@ -610,6 +618,7 @@ test('WK04 WikiPage 默认概览仅拉取轻量摘要且显式目标不被恢复
         categoryCounts: { channel: 1 },
       });
     }
+    if (parsed.pathname === '/api/wiki-learning-map') return json(emptyLearningMap);
     if (parsed.pathname === '/api/wiki/schema') return json(sampleSchema);
     if (parsed.pathname === '/api/wiki/auto-maintenance/recent') return json({ items: [] });
     if (parsed.pathname === '/api/wiki/auto-maintenance/deferred') return json({ items: [] });
@@ -752,6 +761,8 @@ test('WK04-A02 自动维护收敛后刷新一次，概览统计和主题篇数�
             : [makeWikiSummary(1, 'channel'), makeWikiSummary(2, 'supply')],
           categoryCounts: running ? { channel: 2 } : { channel: 2, supply: 2 },
         });
+      case '/api/wiki-learning-map':
+        return json(emptyLearningMap);
       case '/api/wiki/schema':
         return json(sampleSchema);
       case '/api/wiki/auto-maintenance/recent?limit=6':
@@ -854,6 +865,8 @@ test('WK04 R2-01 App 异步更新顶层统计后，各摘要只读取一次', as
         });
       case '/api/wiki?summary=true':
         return json({ items: [], categoryCounts: running ? { channel: 3 } : { channel: 3, supply: 1 } });
+      case '/api/wiki-learning-map':
+        return json(emptyLearningMap);
       case '/api/wiki/schema':
         return json(sampleSchema);
       case '/api/raw/pipeline':
@@ -944,6 +957,7 @@ async function mountWithDelayedModel(t: TestContext, initialTier: LlmAvailabilit
       return json(answer);
     }
     if (path.startsWith('/api/knowledge/answers/')) return json(answer);
+    if (path === '/api/wiki-learning-map') return json(emptyLearningMap);
     if (path === '/api/wiki?summary=true') return json({ items: [], categoryCounts: {} });
     return json({ items: [], latestSuccessfulId: null });
   });

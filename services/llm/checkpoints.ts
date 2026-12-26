@@ -8,7 +8,7 @@ import { LlmError } from './provider.ts';
 import { FROZEN_BUDGETS } from './rules.ts';
 import { validCoverageDiagnostic, type CoverageDiagnostic } from './knowledge-atoms.ts';
 import { MAX_EVIDENCE_LOCATORS_PER_CHUNK } from './locators.ts';
-import { templateSections, type TemplateFieldKey } from '../wiki/template-fields.ts';
+import { aiTemplateSections, type TemplateFieldKey } from '../wiki/template-fields.ts';
 import { validDeepState, type DeepState } from './knowledge-deep.ts';
 import type { RetrievedKnowledgeContext } from './knowledge-maintenance.ts';
 import { validCompletedModels, type CompletedBlockModels } from './checkpoint-models.ts';
@@ -374,7 +374,7 @@ const validCheckpoint = (value: unknown, id: string): value is ExtractionCheckpo
         (!isObject(page.templateFields) ||
           Object.entries(page.templateFields).some(
             ([key, field]) =>
-              !templateSections(page.type).some((section) => section.key === key) ||
+              !aiTemplateSections(page.type).some((section) => section.key === key) ||
               !isObject(field) ||
               !hasKeys(field, ['text', 'factIds']) ||
               !isText(field.text, 4000) ||

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { recordRecentTarget } from './home/recentTargets';
 import { SlidingIndicator } from '../motion';
 import {
@@ -29,13 +29,16 @@ import type { KnowledgeAnswerSummary } from '../../services/llm/knowledge-answer
 import { startVisibilityPolling } from '../hooks/visibilityPolling';
 import '../wiki.css';
 import { useWikiWorkspace } from './wiki/useWikiWorkspace';
+import { useWikiLearningMap } from './wiki/useWikiLearningMap';
 import { WikiOverview } from './wiki/WikiOverview';
 import { WikiDeleteDialog } from './wiki/WikiDeleteDialog';
 import { WikiHub, type WikiHubImport } from './wiki/WikiHub';
 import { WikiMapView } from './wiki/WikiMapView';
 import { WikiManagePanel } from './wiki/WikiManagePanel';
-import { wikiViews, type WikiCheckEntry, type WikiRouteEntry } from './wiki/wikiShared';
+import { wikiViews, type WikiCheckEntry, type WikiRouteEntry, type WikiSubView } from './wiki/wikiShared';
 import type { RawPageProps } from './raw/useRawSelection';
+import { WikiMetricCompare, type MetricComparePrefill } from './wiki/WikiMetricCompare';
+import type { LearningStepId } from '../../services/wiki/learning-map';
 
 export type { WikiCheckEntry } from './wiki/wikiShared';
 
@@ -89,12 +92,42 @@ export function WikiPage({
   summary?: WikiSummarySource;
   rawPageProps?: RawPageProps;
 }) {
+  const learning = useWikiLearningMap();
+  const { recordLastRead, refresh: refreshLearningMap } = learning;
+  const learningRefreshRef = useRef(refreshLearningMap);
+  const onChangedRef = useRef(onChanged);
+  useEffect(() => {
+    learningRefreshRef.current = refreshLearningMap;
+    onChangedRef.current = onChanged;
+  }, [refreshLearningMap, onChanged]);
+  const handleWikiChanged = useCallback(() => {
+    onChangedRef.current();
+    void learningRefreshRef.current();
+  }, []);
+  const pendingLastReadRef = useRef<{ stepId: LearningStepId; wikiId: string; afterLoadSeq: number } | null>(null);
+  const handleDetailLoadError = useCallback(() => {
+    pendingLastReadRef.current = null;
+  }, []);
+  const stockoutBridgeGenRef = useRef(0);
+  const stockoutAbortRef = useRef<AbortController | null>(null);
+  const [stockoutBusy, setStockoutBusy] = useState(false);
+  const cancelStockoutRead = useCallback(() => {
+    stockoutBridgeGenRef.current += 1;
+    stockoutAbortRef.current?.abort();
+    stockoutAbortRef.current = null;
+  }, []);
+  const cancelStockoutContinuation = useCallback(() => {
+    cancelStockoutRead();
+    setStockoutBusy(false);
+  }, [cancelStockoutRead]);
   const workspace = useWikiWorkspace({
     entry,
     onViewChange,
     rawSummaries: summary?.raws,
     summaryRevision: summary?.revision,
-    onChanged,
+    onChanged: handleWikiChanged,
+    onDetailLoadError: handleDetailLoadError,
+    onNavigation: cancelStockoutContinuation,
     initialOpenId,
     initialCheck,
     onInitialAuditHandled,
@@ -117,6 +150,7 @@ export function WikiPage({
     reviewChange,
     items,
     selectedId,
+    detailLoadSeq,
     lintResult,
     lintBusy,
     lintError,
@@ -134,15 +168,31 @@ export function WikiPage({
     chooseItem,
     categoryCounts,
   } = workspace;
-  const openedId = activeSubView === 'overview' && workspace.selected?.id === selectedId ? selectedId : null;
+  const detailLoadSeqRef = useRef(detailLoadSeq);
+  useEffect(() => {
+    detailLoadSeqRef.current = detailLoadSeq;
+  }, [detailLoadSeq]);
+  const openedId =
+    activeSubView === 'overview' && !workspace.form && workspace.selected?.id === selectedId ? selectedId : null;
+  const [stockoutHint, setStockoutHint] = useState('');
+
+  useLayoutEffect(() => {
+    setStockoutBusy(false);
+    return cancelStockoutRead;
+  }, [activeSubView, entry, initialCheck, initialOpenId, navigationGeneration, cancelStockoutRead]);
+
   useEffect(() => {
     if (openedId) recordRecentTarget('wiki', openedId);
   }, [openedId]);
 
+  const [hasOpenedOverview, setHasOpenedOverview] = useState(activeSubView === 'overview');
+  useEffect(() => {
+    if (activeSubView === 'overview') setHasOpenedOverview(true);
+  }, [activeSubView]);
   const showHub = activeSubView === 'hub';
   const showMaintenance = activeSubView === 'manage' && manageView === 'overview';
   const showSummaries = showHub || showMaintenance;
-  const raws = summary?.raws ?? emptyRaws;
+  const raws = summary ? workspace.raws : emptyRaws;
   const [recent, setRecent] = useState<WikiMaintenanceOutcome[]>([]);
   const [deferred, setDeferred] = useState<WikiMaintenanceOutcome[]>([]);
   const [answers, setAnswers] = useState<KnowledgeAnswerSummary[]>([]);
@@ -157,6 +207,7 @@ export function WikiPage({
   const refreshLocalOverview = () => {
     refreshMetadata();
     workspace.retryList();
+    void refreshLearningMap();
   };
   const refreshOverview = () => {
     refreshLocalOverview();
@@ -181,7 +232,8 @@ export function WikiPage({
     setSettledSummaryRevision(null);
     // The parent can queue its revision update before its promise settles.
     if (summary?.revision === settledSummaryRevision) refreshLocalOverview();
-  }, [refreshLocalOverview, settledSummaryRevision, summary?.revision]);
+    else void refreshLearningMap();
+  }, [refreshLearningMap, refreshLocalOverview, settledSummaryRevision, summary?.revision]);
   useEffect(() => {
     if (!showSummaries) return;
     const controller = new AbortController();
@@ -253,7 +305,7 @@ export function WikiPage({
         const { writeToken } = await getWikiAutoPolicy();
         await rollbackWikiMaintenance(id, writeToken);
         setMaintenanceNotice('已撤回本次自动写入。');
-        onChanged();
+        handleWikiChanged();
       }
     } catch (error) {
       setMaintenanceError(error instanceof Error ? error.message : '维护操作失败，请刷新后重试。');
@@ -374,8 +426,102 @@ export function WikiPage({
     switchSubView('overview');
   };
   const checkEntry = initialCheck ?? entry?.check;
-  const selectedMainTab = activeSubView === 'manage' ? 'hub' : activeSubView;
+  const selectedMainTab = wikiViews.some(({ key }) => key === activeSubView) ? activeSubView : 'hub';
 
+  // Persist lastRead only after a fresh GET /api/wiki/:id succeeded (detailLoadSeq > afterLoadSeq)
+  // and the page is still the active selection in overview without an open editor; otherwise drop immediately.
+  useEffect(() => {
+    const pending = pendingLastReadRef.current;
+    if (!pending) return;
+    if (activeSubView !== 'overview' || workspace.form !== null) {
+      pendingLastReadRef.current = null;
+      return;
+    }
+    if (selectedId && selectedId !== pending.wikiId) {
+      pendingLastReadRef.current = null;
+      return;
+    }
+    if (openedId && openedId === pending.wikiId && detailLoadSeq > pending.afterLoadSeq) {
+      pendingLastReadRef.current = null;
+      void recordLastRead(pending.stepId, pending.wikiId);
+    }
+  }, [openedId, selectedId, activeSubView, workspace.form, detailLoadSeq, recordLastRead]);
+
+  // FMCG01: the 口径对比 workbench mounts lazily on first use and then stays mounted so manual framing survives tab switches.
+  const [hasOpenedMetricCompare, setHasOpenedMetricCompare] = useState(activeSubView === 'metric-compare');
+  useEffect(() => {
+    if (activeSubView === 'metric-compare') setHasOpenedMetricCompare(true);
+  }, [activeSubView]);
+  const [metricPrefill, setMetricPrefill] = useState<MetricComparePrefill | null>(null);
+  const prefillNonce = useRef(0);
+
+  useEffect(() => {
+    const onSourceRevoked = () => {
+      cancelStockoutContinuation();
+      pendingLastReadRef.current = null;
+      setMetricPrefill(null);
+      setStockoutHint('');
+    };
+    window.addEventListener('workspace-source-revoked', onSourceRevoked);
+    return () => window.removeEventListener('workspace-source-revoked', onSourceRevoked);
+  }, [cancelStockoutContinuation]);
+
+  const selectView = (view: WikiSubView) => {
+    if (view !== 'overview') pendingLastReadRef.current = null;
+    switchSubView(view);
+  };
+  const compareMetric = (item: { id: string; title: string }) => {
+    pendingLastReadRef.current = null;
+    prefillNonce.current += 1;
+    setMetricPrefill({ id: item.id, title: item.title, nonce: prefillNonce.current });
+    selectView('metric-compare');
+  };
+  const openLearningItem = (stepId: LearningStepId, wikiId: string) => {
+    setStockoutHint('');
+    pendingLastReadRef.current = { stepId, wikiId, afterLoadSeq: detailLoadSeqRef.current };
+    openWiki(wikiId, undefined, { forceReload: true });
+  };
+  const continueStockoutCase = async () => {
+    cancelStockoutRead();
+    const controller = new AbortController();
+    stockoutAbortRef.current = controller;
+    const gen = stockoutBridgeGenRef.current;
+    setStockoutBusy(true);
+    try {
+      const latest = await learning.refresh(controller.signal);
+      if (gen !== stockoutBridgeGenRef.current || controller.signal.aborted) return;
+      stockoutAbortRef.current = null;
+      if (latest?.stockoutTarget) {
+        setStockoutHint('');
+        pendingLastReadRef.current = {
+          stepId: 'stockout-case',
+          wikiId: latest.stockoutTarget.wikiId,
+          afterLoadSeq: detailLoadSeqRef.current,
+        };
+        openWiki(latest.stockoutTarget.wikiId, undefined, { forceReload: true, focusDetail: false });
+        learning.focusStep('stockout-case');
+      } else if (latest) {
+        pendingLastReadRef.current = null;
+        switchSubView('overview');
+        learning.focusStep('stockout-case');
+        setStockoutHint('当前“缺货案例”步骤暂无可读材料，可按需补充第一篇案例');
+      } else {
+        pendingLastReadRef.current = null;
+        switchSubView('overview');
+        learning.setExpanded(true);
+      }
+    } finally {
+      if (gen === stockoutBridgeGenRef.current) setStockoutBusy(false);
+    }
+  };
+  const handleReviewed = useCallback(
+    (page: Parameters<typeof applyReview>[0]) => {
+      applyReview(page);
+      void learningRefreshRef.current();
+    },
+    [applyReview],
+  );
+  const consumePrefill = useCallback(() => setMetricPrefill(null), []);
   return (
     <div className="page wiki-page">
       <div className="page-heading wiki-heading">
@@ -400,7 +546,7 @@ export function WikiPage({
                         : -1;
               if (next < 0) return;
               event.preventDefault();
-              switchSubView(wikiViews[next].key);
+              selectView(wikiViews[next].key);
               event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
             }}
           >
@@ -413,7 +559,7 @@ export function WikiPage({
                 aria-selected={activeSubView === key}
                 aria-controls={'wiki-view-' + key}
                 tabIndex={selectedMainTab === key ? 0 : -1}
-                onClick={() => switchSubView(key)}
+                onClick={() => selectView(key)}
               >
                 {activeSubView === key && <SlidingIndicator layoutId="wiki-view" />}
                 <span className="tab-label">{label}</span>
@@ -421,18 +567,30 @@ export function WikiPage({
             ))}
           </div>
           <div className="wiki-create-action">
-            <button
-              type="button"
-              className="secondary-button"
-              aria-pressed={activeSubView === 'manage'}
-              onClick={() => switchSubView('manage')}
-            >
-              管理
-            </button>
+            <div className="wiki-utility-actions" role="group" aria-label="Wiki 工具">
+              <button
+                type="button"
+                id="wiki-tab-metric-compare"
+                className="secondary-button"
+                aria-controls="wiki-view-metric-compare"
+                aria-pressed={activeSubView === 'metric-compare'}
+                onClick={() => selectView('metric-compare')}
+              >
+                口径对比
+              </button>
+              <button
+                type="button"
+                className="secondary-button"
+                aria-pressed={activeSubView === 'manage'}
+                onClick={() => selectView('manage')}
+              >
+                管理
+              </button>
+            </div>
             <button type="button" className="secondary-button" onClick={openImport}>
               <span aria-hidden="true">＋</span> 导入资料
             </button>
-            <button className="secondary-button" onClick={startCreate}>
+            <button className="secondary-button" onClick={() => startCreate()}>
               <span aria-hidden="true">＋</span> 手动创建 Wiki
             </button>
           </div>
@@ -510,6 +668,11 @@ export function WikiPage({
             onOpenRaw={onOpenRaw}
             onOpenWiki={openWiki}
             onSelectCategory={selectCategory}
+            learningSummary={learning.map?.summary}
+            onOpenLearningPath={() => {
+              switchSubView('overview');
+              learning.setExpanded(true);
+            }}
             onOpenMap={() => switchSubView('map')}
             onOpenAnswer={(answerId) => {
               setExternalQuestion(null);
@@ -527,7 +690,7 @@ export function WikiPage({
             onOpenRaw={onOpenRaw}
             onOpenDraft={(id) => onOpenDraft?.(id)}
             reviewChange={reviewChange}
-            onReviewed={applyReview}
+            onReviewed={handleReviewed}
             onChanged={refreshOverview}
             availableRaws={raws.filter((raw) => raw.origin === undefined)}
             availableWikis={items}
@@ -545,14 +708,20 @@ export function WikiPage({
         aria-labelledby="wiki-tab-overview"
         hidden={activeSubView !== 'overview'}
       >
-        {activeSubView === 'overview' && (
+        {(hasOpenedOverview || activeSubView === 'overview') && (
           <WikiOverview
             workspace={workspace}
-            onOpenRaw={onOpenRaw}
-            onChanged={onChanged}
-            initialAudit={initialAudit}
-            onOpenDraft={onOpenDraft}
+            learning={learning}
+            stockoutHint={stockoutHint}
+            onClearStockoutHint={() => setStockoutHint('')}
+            onOpenLearningItem={openLearningItem}
             onOpenWorkflow={onOpenWorkflow}
+            onOpenDraft={onOpenDraft}
+            onOpenRaw={onOpenRaw}
+            onChanged={handleWikiChanged}
+            onReviewed={handleReviewed}
+            initialAudit={initialAudit}
+            onCompareMetric={compareMetric}
           />
         )}
       </div>
@@ -584,58 +753,72 @@ export function WikiPage({
           </>
         )}
       </div>
-      {activeSubView === 'manage' && (
-        <WikiManagePanel
-          view={manageView}
-          onViewChange={switchManageView}
-          focusedView={checkEntry?.view}
-          focusRef={initialCheckTab}
-          policy={policy}
-          recent={recent}
-          deferred={deferred}
-          pipeline={pipeline}
-          additionalRetries={raws.filter(
-            (raw) =>
-              pipeline[raw.id]?.availableActions.includes('retry_wiki_maintenance') &&
-              !recent.some(({ rawId }) => rawId === raw.id) &&
-              !deferred.some(({ rawId }) => rawId === raw.id),
-          )}
-          loading={metadataLoading}
-          errors={[...metadataErrors, maintenanceError, pipelineError, workspace.extractError].filter(Boolean)}
-          notice={maintenanceNotice}
-          busyId={maintenanceBusy}
-          onReload={refreshMetadata}
-          onOpenSettings={onOpenSettings}
-          onOpenRaw={onOpenRaw}
-          onOpenWiki={openWiki}
-          onRetryMaintenance={(id) => void runMaintenanceAction(id, 'retry')}
-          onRollback={(id) => void runMaintenanceAction(id, 'rollback')}
-          onOpenReview={schema?.freshnessEnabled ? () => setReviewOpen(true) : undefined}
-          lint={{
-            result: lintResult,
-            busy: lintBusy,
-            error: lintError,
-            editingDisabled: busy,
-            onRun: () => void runLint(),
-            onEdit: openLintEditor,
-          }}
-          inspection={{
-            items,
-            currentWikiId: selectedId,
-            initialInspectionId,
-            onOpenWiki: openWiki,
-            onOpenRaw,
-            onOpenDraft: (id) => onOpenDraft?.(id),
-          }}
-          generator={{ workspace, onImport: openImport }}
-          pendingDrafts={workspace.pendingDrafts}
-          pendingWorkflows={workspace.pendingWorkflows}
-          onOpenDraft={onOpenDraft}
-          onOpenWorkflow={onOpenWorkflow}
-        />
-      )}
+      <WikiManagePanel
+        active={activeSubView === 'manage'}
+        view={manageView}
+        onViewChange={switchManageView}
+        focusedView={checkEntry?.view}
+        focusRef={initialCheckTab}
+        policy={policy}
+        recent={recent}
+        deferred={deferred}
+        pipeline={pipeline}
+        additionalRetries={raws.filter(
+          (raw) =>
+            pipeline[raw.id]?.availableActions.includes('retry_wiki_maintenance') &&
+            !recent.some(({ rawId }) => rawId === raw.id) &&
+            !deferred.some(({ rawId }) => rawId === raw.id),
+        )}
+        loading={metadataLoading}
+        errors={[...metadataErrors, maintenanceError, pipelineError, workspace.extractError].filter(Boolean)}
+        notice={maintenanceNotice}
+        busyId={maintenanceBusy}
+        onReload={refreshMetadata}
+        onOpenSettings={onOpenSettings}
+        onOpenRaw={onOpenRaw}
+        onOpenWiki={openWiki}
+        onRetryMaintenance={(id) => void runMaintenanceAction(id, 'retry')}
+        onRollback={(id) => void runMaintenanceAction(id, 'rollback')}
+        onOpenReview={schema?.freshnessEnabled ? () => setReviewOpen(true) : undefined}
+        lint={{
+          result: lintResult,
+          busy: lintBusy,
+          error: lintError,
+          editingDisabled: busy,
+          onRun: () => void runLint(),
+          onEdit: openLintEditor,
+        }}
+        inspection={{
+          items,
+          currentWikiId: selectedId,
+          initialInspectionId,
+          onOpenWiki: openWiki,
+          onOpenRaw,
+          onOpenDraft: (id) => onOpenDraft?.(id),
+        }}
+        generator={{ workspace, onImport: openImport }}
+        pendingDrafts={workspace.pendingDrafts}
+        pendingWorkflows={workspace.pendingWorkflows}
+        onOpenDraft={onOpenDraft}
+        onOpenWorkflow={onOpenWorkflow}
+      />
+      <div
+        role="region"
+        id="wiki-view-metric-compare"
+        aria-labelledby="wiki-tab-metric-compare"
+        hidden={activeSubView !== 'metric-compare'}
+      >
+        {(hasOpenedMetricCompare || activeSubView === 'metric-compare') && (
+          <WikiMetricCompare
+            prefill={metricPrefill}
+            onPrefillConsumed={consumePrefill}
+            onContinueStockoutCase={() => void continueStockoutCase()}
+            stockoutBusy={stockoutBusy}
+          />
+        )}
+      </div>
       {schema?.freshnessEnabled && reviewOpen && (
-        <WikiReviewDrawer onClose={() => setReviewOpen(false)} onOpenWiki={openWiki} onReviewed={applyReview} />
+        <WikiReviewDrawer onClose={() => setReviewOpen(false)} onOpenWiki={openWiki} onReviewed={handleReviewed} />
       )}
       {deleteTarget && (
         <WikiDeleteDialog

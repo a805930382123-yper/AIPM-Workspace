@@ -152,18 +152,26 @@ export function InspectorDrawer({ onNavigate }: { onNavigate?: (source: Source) 
         close();
       }
     };
+    const clearGuardedPreview = () => {
+      if (!source?.disableNavigate) return;
+      setDoc(null);
+      setError('');
+      close();
+    };
     const openSearch = (e: Event) => startSearch((e as CustomEvent<HTMLElement>).detail);
     document.addEventListener('focusin', focusIn);
     window.addEventListener('workspace-inspect', open);
+    window.addEventListener('workspace-inspect-clear', clearGuardedPreview);
     window.addEventListener('workspace-search', openSearch);
     window.addEventListener('keydown', shortcut);
     return () => {
       document.removeEventListener('focusin', focusIn);
       window.removeEventListener('workspace-inspect', open);
+      window.removeEventListener('workspace-inspect-clear', clearGuardedPreview);
       window.removeEventListener('workspace-search', openSearch);
       window.removeEventListener('keydown', shortcut);
     };
-  }, [mode]);
+  }, [mode, source]);
   useEffect(() => {
     if (!search || indexStatus !== 'loading') return;
     const controller = new AbortController();
@@ -189,7 +197,13 @@ export function InspectorDrawer({ onNavigate }: { onNavigate?: (source: Source) 
       (e: unknown) => {
         if (controller.signal.aborted) return;
         const revoked = e instanceof ApiError && [403, 404, 409].includes(e.status);
-        if (revoked) setHits((rows) => rows.filter((x) => x.kind !== source.kind || x.id !== source.id));
+        if (revoked) {
+          setHits((rows) => rows.filter((x) => x.kind !== source.kind || x.id !== source.id));
+          // FMCG01: loaded consumers (metric 口径 comparison) clear and re-verify everything tied to this source.
+          window.dispatchEvent(
+            new window.CustomEvent('workspace-source-revoked', { detail: { kind: source.kind, id: source.id } }),
+          );
+        }
         setError(revoked ? '来源已受限、缺失或发生变化。' : '无法读取来源，请重试。');
       },
     );
@@ -302,7 +316,7 @@ export function InspectorDrawer({ onNavigate }: { onNavigate?: (source: Source) 
                 返回搜索结果
               </button>
             )}
-            {source && onNavigate && !error && (
+            {source && !source.disableNavigate && onNavigate && !error && (
               <button
                 type="button"
                 disabled={doc === null}

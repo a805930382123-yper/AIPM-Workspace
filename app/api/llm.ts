@@ -376,14 +376,14 @@ export const startInspection = (input: {
   retry?: boolean;
 }) => api<KnowledgeInspection>('/api/knowledge/inspections', { method: 'POST', body: JSON.stringify(input) });
 
-export const currentInspection = () => api<KnowledgeInspection | null>('/api/knowledge/inspections/current');
-
+export const currentInspection = (signal?: AbortSignal) =>
+  api<KnowledgeInspection | null>(inspectionPath('current'), { signal });
 export const getInspection = (id: string, signal?: AbortSignal) =>
   api<KnowledgeInspection>(inspectionPath(id), { signal });
-
-export const inspectionEvidence = (id: string, findingId: string, evidenceId: string) =>
+export const inspectionEvidence = (id: string, findingId: string, evidenceId: string, signal?: AbortSignal) =>
   api<AnswerCitation>(
     inspectionPath(id) + '/findings/' + encodeURIComponent(findingId) + '/evidence/' + encodeURIComponent(evidenceId),
+    { signal },
   );
 
 export const decideInspection = (

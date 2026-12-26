@@ -168,6 +168,7 @@ export class RemindersStore {
     private readonly notifier: DesktopNotifier,
     private readonly clock = Date.now,
     private readonly deliveryTimeoutMs = 5000,
+    private readonly isWorkSourceVisible?: (id: string) => Promise<boolean>,
   ) {
     this.file = path.join(root, 'state', 'automation', 'reminders.json');
   }
@@ -182,14 +183,27 @@ export class RemindersStore {
     return writeJsonAtomic(this.file, state);
   }
 
-  private view(state: StoredReminders, includeResolved = false): ReminderView {
-    const items = state.items
+  private async view(state: StoredReminders, includeResolved = false): Promise<ReminderView> {
+    const visible = [];
+    const allowed = new Map<string, boolean>();
+    for (const item of state.items) {
+      if (this.isWorkSourceVisible && item.itemKind !== 'weekly_task') {
+        let canRead = allowed.get(item.itemId);
+        if (canRead === undefined) {
+          canRead = await this.isWorkSourceVisible(item.itemId);
+          allowed.set(item.itemId, canRead);
+        }
+        if (!canRead) continue;
+      }
+      visible.push(item);
+    }
+    const items = visible
       .filter((item) => includeResolved || item.status !== 'resolved')
       .sort(
         (a, b) =>
           priority(a) - priority(b) || b.lastDetectedAt.localeCompare(a.lastDetectedAt) || a.id.localeCompare(b.id),
       );
-    return { ...state, items, unreadCount: state.items.filter((item) => item.status === 'unread').length };
+    return { ...state, items, unreadCount: visible.filter((item) => item.status === 'unread').length };
   }
 
   async read(includeResolved = false): Promise<ReminderView> {
@@ -227,6 +241,13 @@ export class RemindersStore {
       const state = await this.stored();
       const item = state.items.find((entry) => entry.id === id && entry.status !== 'resolved');
       if (!item) throw new StorageError('AUTOMATION_REMINDER_NOT_FOUND', '没有找到这条有效提醒。', 404);
+      if (
+        this.isWorkSourceVisible &&
+        item.itemKind !== 'weekly_task' &&
+        !(await this.isWorkSourceVisible(item.itemId))
+      ) {
+        throw new StorageError('SOURCE_RESTRICTED', '关联来源受限或不可验证，无法操作该提醒。', 403);
+      }
       item.status = action === 'snooze' ? 'snoozed' : 'acknowledged';
       item.snoozedUntil = snoozedUntil;
       await this.save(state);

@@ -7,6 +7,7 @@ import { WikiRawGenerator } from './WikiRawGenerator';
 import { wikiManageViews, type WikiManageView } from './wikiShared';
 
 export type WikiManagePanelProps = {
+  active?: boolean;
   view: WikiManageView;
   onViewChange: (view: WikiManageView) => void;
   focusedView?: WikiManageView;
@@ -172,11 +173,13 @@ function MaintenanceItemCard({
 }
 
 export function WikiManagePanel(props: WikiManagePanelProps) {
+  const active = props.active ?? true;
+  const activeView = active ? props.view : undefined;
   const hasDeferredOrRetry = props.deferred.length > 0 || props.additionalRetries.length > 0;
   const hasLegacyPending = props.pendingDrafts.length > 0 || props.pendingWorkflows.length > 0;
 
   return (
-    <section className="wiki-manage-panel" aria-label="资料库管理">
+    <section className="wiki-manage-panel" aria-label="资料库管理" hidden={!active}>
       <div
         className="wiki-view-tabs wiki-manage-tabs"
         role="tablist"
@@ -206,7 +209,7 @@ export function WikiManagePanel(props: WikiManagePanelProps) {
             role="tab"
             id={'wiki-manage-tab-' + key}
             aria-selected={props.view === key}
-            aria-controls="wiki-manage-tool"
+            aria-controls={key === 'raw-to-wiki' ? 'wiki-view-raw-to-wiki' : 'wiki-manage-tool'}
             tabIndex={props.view === key ? 0 : -1}
             key={key}
             ref={props.focusedView === key ? props.focusRef : undefined}
@@ -221,15 +224,15 @@ export function WikiManagePanel(props: WikiManagePanelProps) {
         className="wiki-manage-content"
         role="tabpanel"
         id="wiki-manage-tool"
+        hidden={!active || activeView === 'raw-to-wiki'}
         aria-labelledby={'wiki-manage-tab-' + props.view}
       >
-        {props.view === 'lint' && <WikiLintPanel {...props.lint} />}
-        {props.view === 'active-check' && (
+        {activeView === 'lint' && <WikiLintPanel {...props.lint} />}
+        {activeView === 'active-check' && (
           <WikiInspectionPanel key={props.inspection.initialInspectionId} {...props.inspection} />
         )}
-        {props.view === 'raw-to-wiki' && <WikiRawGenerator {...props.generator} />}
 
-        {props.view === 'overview' && (
+        {activeView === 'overview' && (
           <div className="wiki-manage-overview">
             <section className="panel wiki-manage-card">
               <div className="wiki-manage-card-head">
@@ -425,6 +428,15 @@ export function WikiManagePanel(props: WikiManagePanelProps) {
             </section>
           </div>
         )}
+      </div>
+      <div
+        className="wiki-manage-content"
+        role="tabpanel"
+        id="wiki-view-raw-to-wiki"
+        aria-labelledby="wiki-manage-tab-raw-to-wiki"
+        hidden={activeView !== 'raw-to-wiki'}
+      >
+        <WikiRawGenerator {...props.generator} />
       </div>
     </section>
   );

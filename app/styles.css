@@ -3047,3 +3047,95 @@ a:focus-visible {
     align-self: auto;
   }
 }
+
+.work-insights {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.work-insights .work-section {
+  min-width: 0;
+}
+
+.insight-source-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.insight-source-list {
+  max-height: 270px;
+  overflow: auto;
+  padding-inline-end: 8px;
+}
+
+.insight-work-source,
+.insight-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.insight-work-source .insight-source-row {
+  flex: 1 1 160px;
+}
+
+.insight-source-row {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  min-width: 0;
+  gap: 8px;
+}
+
+.insight-source-row input {
+  flex: none;
+}
+
+.insight-source-row small {
+  display: block;
+  color: var(--muted);
+}
+
+.insight-card {
+  border-top: 1px solid var(--line);
+  padding-block: 12px;
+  min-width: 0;
+}
+
+.insight-form,
+.insight-form label {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+
+.insight-form label.insight-source-row {
+  display: flex;
+}
+
+.insight-form textarea,
+.insight-form select,
+.insight-form input:not([type='checkbox']),
+.insight-actions select {
+  min-width: 0;
+  width: 100%;
+}
+
+.insight-feedback p {
+  white-space: pre-wrap;
+}
+
+@media (max-width: 800px) {
+  .insight-source-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .insight-source-list {
+    max-height: 210px;
+  }
+}

@@ -88,6 +88,7 @@ test('PERF01 Home requests four Wiki previews and resumes polling even while an 
   );
   assert.ok(urls.includes('/api/wiki?summary=true&limit=4'));
   assert.ok(!urls.includes('/api/wiki'));
+  assert.equal(urls.filter((url) => url.startsWith('/api/wiki-learning-map')).length, 0);
   await tick(60_000);
   assert.equal(count(), 0);
   await visibility(false);
