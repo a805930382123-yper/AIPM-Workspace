@@ -32,6 +32,7 @@ export function RawPage({
   onOpenDraft,
   onOpenWorkflow,
   onOpenWiki,
+  onOpenSpace,
   onOpenAsk,
   onRefresh,
 }: RawPageProps) {
@@ -280,6 +281,7 @@ export function RawPage({
               onDelete={() => setDeletingItem(selected)}
               onOpenDraft={onOpenDraft}
               onOpenWiki={onOpenWiki}
+              onOpenSpace={onOpenSpace}
               onOpenAsk={onOpenAsk}
               onPipelineStatusChange={updatePipelineStatus}
               onBodySaved={

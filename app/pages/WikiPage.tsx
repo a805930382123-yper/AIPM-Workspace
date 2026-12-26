@@ -69,6 +69,7 @@ export function WikiPage({
   onOpenDraft,
   onOpenWorkflow,
   onOpenSettings,
+  onOpenSpace,
   onImport,
   summary,
   rawPageProps,
@@ -88,6 +89,7 @@ export function WikiPage({
   onOpenDraft?: (id: string) => void;
   onOpenWorkflow?: (id: string) => void;
   onOpenSettings?: () => void;
+  onOpenSpace?: (id: string) => void;
   onImport?: () => void;
   summary?: WikiSummarySource;
   rawPageProps?: RawPageProps;
@@ -722,6 +724,7 @@ export function WikiPage({
             onReviewed={handleReviewed}
             initialAudit={initialAudit}
             onCompareMetric={compareMetric}
+            onOpenSpace={activeSubView === 'overview' ? onOpenSpace : undefined}
           />
         )}
       </div>
@@ -730,6 +733,7 @@ export function WikiPage({
           <Suspense fallback={<p role="status">正在读取原始资料…</p>}>
             <EmbeddedRawPage
               {...rawPageProps}
+              onOpenSpace={onOpenSpace}
               embedded
               onBackToWiki={entry?.returnToWiki ? () => window.history.back() : undefined}
               onOpenAsk={(raw) => sendQuestion('请基于《' + raw.title + '》这份资料，', false)}

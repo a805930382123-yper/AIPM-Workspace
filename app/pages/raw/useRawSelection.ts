@@ -37,6 +37,7 @@ export type RawPageProps = {
   onOpenDraft: (draftId: string) => void;
   onOpenWorkflow?: (id: string) => void;
   onOpenWiki?: (wikiId: string) => void;
+  onOpenSpace?: (id: string) => void;
   onOpenAsk?: (raw: Raw) => void;
   onRefresh: () => Promise<void>;
 };

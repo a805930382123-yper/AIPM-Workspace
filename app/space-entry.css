@@ -1,0 +1,120 @@
+.home-space-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 18px;
+}
+
+.home-space-entry form {
+  display: flex;
+  gap: 8px;
+  margin: 10px 0 0;
+}
+
+.home-space-entry input {
+  flex: 1;
+  min-width: 0;
+  min-height: 38px;
+  padding: 6px 9px;
+  border: 1px solid var(--focus-edge);
+  border-radius: 7px;
+}
+
+.home-space-entry ul {
+  margin: 7px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.home-space-entry li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  border-bottom: 1px solid var(--focus-edge);
+  padding-block: 5px;
+}
+
+.home-space-entry a {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--focus-accent);
+}
+
+.home-space-entry time {
+  color: var(--focus-muted);
+  font-size: 12px;
+}
+
+.home-space-entry .form-error,
+.home-space-entry .home-focus-empty {
+  margin-top: 7px;
+}
+
+.space-source-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 12px;
+  min-width: 0;
+}
+
+.space-source-actions > .text-button {
+  min-height: 32px;
+}
+
+.space-source-picker {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+  min-width: 0;
+}
+
+.space-source-picker label {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.space-source-picker select {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 34px;
+}
+
+.space-source-error {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
+
+.home-planner-focus .space-source-actions.is-compact {
+  flex-shrink: 0;
+}
+
+.home-planner-focus .space-source-actions.is-compact:has(.space-source-error) {
+  width: min(9rem, 38%);
+}
+
+.home-planner-pool li .space-source-actions > .text-button {
+  grid-column: auto;
+  grid-row: auto;
+}
+
+.home-planner-pool li > .space-source-actions {
+  grid-column: 1 / -1;
+}
+
+.home-space-entry :is(a, input, button):focus-visible,
+.space-source-actions :is(button, select):focus-visible {
+  outline: 2px solid var(--focus-accent, #176654);
+  outline-offset: 2px;
+}
+
+@media (max-width: 680px) {
+  .home-space-entry {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -28,6 +28,7 @@ import { isWikiTaxonomy, wikiTaxonomyFile } from '../wiki/category-taxonomy.ts';
 import { isKnowledgeConversation, knowledgeConversationDirectory } from '../llm/knowledge-conversations.ts';
 import { isPlannerRecord, plannerDirectory, plannerFilename } from '../planner/validation.ts';
 import { isPersonalRecord, personalWeeklyDirectory } from '../planner/personal-record.ts';
+import { isWorkspaceRecord, workspaceDirectory } from '../workspaces/record.ts';
 export type RecoveryIssue = { id: string; kind: string; reason: 'read' | 'parse' | 'shape' | 'directory' };
 const directories = [
   ['wiki', 'knowledge/wiki'],
@@ -40,6 +41,7 @@ const directories = [
   ['knowledge-conversations', knowledgeConversationDirectory],
   ['planner', plannerDirectory],
   ['personal-weekly', personalWeeklyDirectory],
+  ['workspaces', workspaceDirectory],
   ['learning-map', 'state/learning-map'],
   ['raw-state', 'state/raw-processing'],
   ['jobs', 'state/extraction-jobs'],
@@ -84,6 +86,7 @@ function validShape(kind: string, v: unknown, id: string) {
   if (kind === 'knowledge-conversations') return isKnowledgeConversation(v, id);
   if (kind === 'planner') return id + '.json' === plannerFilename && isPlannerRecord(v);
   if (kind === 'personal-weekly') return isPersonalRecord(v, id);
+  if (kind === 'workspaces') return isWorkspaceRecord(v, id);
   if (kind === 'commits') return isCommitManifest(x);
   if (kind === 'workflow-commits') return isWorkflowManifest(x);
   if (kind === 'prompt-drafts') return validStoredDraft(v, id);
@@ -123,7 +126,11 @@ export class RecoveryRegistry {
         for await (const entry of iterator) {
           const plannerAlias =
             kind === 'planner' && entry.name !== plannerFilename && entry.name.toLowerCase() === plannerFilename;
-          if (!entry.name.endsWith('.json') && !plannerAlias) continue;
+          const workspaceAlias =
+            kind === 'workspaces' &&
+            entry.name.toLowerCase().endsWith('.json') &&
+            entry.name !== entry.name.toLowerCase();
+          if (!entry.name.endsWith('.json') && !plannerAlias && !workspaceAlias) continue;
           if (kind === 'wiki-taxonomy' && entry.name !== path.basename(wikiTaxonomyFile)) continue;
           if (totalFiles >= JSON_SCAN_BUDGET.files) {
             partial = true;
@@ -175,7 +182,12 @@ export class RecoveryRegistry {
                       : kind === 'prompt-drafts' || kind === 'workflows' || kind === 'drafts'
                         ? record.id
                         : undefined;
-              if (plannerAlias || (identity !== undefined && identity !== stem) || !validShape(kind, value, stem))
+              if (
+                plannerAlias ||
+                workspaceAlias ||
+                (identity !== undefined && identity !== stem) ||
+                !validShape(kind, value, stem)
+              )
                 this.put(file, kind, 'shape');
               else {
                 active.delete(key);

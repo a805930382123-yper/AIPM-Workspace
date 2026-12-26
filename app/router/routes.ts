@@ -1,5 +1,15 @@
 export type AppPage =
-  'news' | 'home' | 'wiki' | 'raw' | 'prompt' | 'settings' | 'meeting' | 'work' | 'automation' | 'blueprint';
+  | 'news'
+  | 'home'
+  | 'wiki'
+  | 'raw'
+  | 'prompt'
+  | 'settings'
+  | 'meeting'
+  | 'work'
+  | 'automation'
+  | 'blueprint'
+  | 'workspace';
 
 export type AppRouteDefinition = {
   page: AppPage;
@@ -35,6 +45,7 @@ export const APP_ROUTES: Record<AppPage, AppRouteDefinition> = {
     ownedQueryKeys: ['blueprint', 'blueprintTab', 'blueprintSection', 'week'],
   },
   automation: { page: 'automation', title: '自动化', ownedQueryKeys: [] },
+  workspace: { page: 'workspace', title: '工作空间', ownedQueryKeys: ['space'] },
 };
 
 export function isAppPage(value: unknown): value is AppPage {
@@ -87,6 +98,7 @@ export function parseLocation(
   historyState?: unknown,
 ): AppPage {
   const query = new URLSearchParams(locationLike?.search ?? '');
+  if (readSpaceId(query)) return 'workspace';
   if (query.get('blueprintTab') === 'weekly' || (query.get('blueprintSection') === 'ai' && query.has('blueprint')))
     return 'blueprint';
   if (query.get('meeting') && (query.get('minuteItem') || query.get('minuteView') === 'merged')) return 'meeting';
@@ -95,6 +107,12 @@ export function parseLocation(
     if (isAppPage(candidate)) return candidate;
   }
   return 'home';
+}
+
+export function readSpaceId(query: URLSearchParams): string | undefined {
+  const id = query.get('space');
+  if (id && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id))
+    return id.toLowerCase();
 }
 
 export function readLocationSearch(): string {

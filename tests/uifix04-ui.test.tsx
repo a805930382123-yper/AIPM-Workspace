@@ -721,6 +721,7 @@ test('U4-03 & U4-04: 会议本地纪要默认展开、弹窗焦点与 Escape/遮
   );
   globalThis.fetch = (async (input: unknown) => {
     const url = String(input);
+    if (url === '/api/workspaces') return jsonResponse({ items: [], warnings: [] });
     if (url === '/api/raw?summary=true') return jsonResponse({ items: [] });
     if (url === '/api/stats')
       return jsonResponse({

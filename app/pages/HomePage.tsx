@@ -19,6 +19,8 @@ import {
 } from '../api/wiki';
 import { pruneRecentTargets, readRecentTargets } from './home/recentTargets';
 import { HomeCalendarSection } from './home/HomeCalendarSection';
+import { defaultHomeFilters, type HomeFilterState } from './home/homeFilters';
+import { HomeSpaceSection } from './home/HomeSpaceSection';
 import {
   countTodayCategories,
   matchesTodayCategory,
@@ -157,18 +159,7 @@ const recentLabels: Record<RecentKind, string> = {
   'weekly-plan': '周计划',
   prompt: 'Prompt',
 };
-export type HomeFilterState = {
-  deferred: boolean;
-  category: TodayCategory;
-  pipelineReview: boolean;
-  activity: '最近知识' | '操作日志' | '最近导入';
-};
-export const defaultHomeFilters: HomeFilterState = {
-  deferred: false,
-  category: 'all',
-  pipelineReview: false,
-  activity: '最近知识',
-};
+export { defaultHomeFilters, type HomeFilterState } from './home/homeFilters';
 
 export function HomePage({
   onQuickCapture,
@@ -203,6 +194,7 @@ export function HomePage({
   onOpenWorkItem,
   workItemsRevision,
   onOpenWeeklyPlan,
+  onOpenSpace,
 }: {
   onQuickCapture?: () => void;
   onOpenAutomation?: () => void;
@@ -237,6 +229,7 @@ export function HomePage({
   onOpenWorkItem?: (id: string) => void;
   workItemsRevision?: number;
   onOpenWeeklyPlan?: (weekKey?: string) => void;
+  onOpenSpace?: (id: string) => void;
 }) {
   const [recentWiki, setRecentWiki] = useState<WikiSummary[] | null>(null);
   const [wikiError, setWikiError] = useState('');
@@ -776,6 +769,8 @@ export function HomePage({
         sourceErrors={sourceErrors}
         onOpenWorkItem={onOpenWorkItem}
         onOpenWeeklyPlan={onOpenWeeklyPlan}
+        onOpenSpace={onOpenSpace}
+        afterFocus={onOpenSpace && !todayAccessDenied && <HomeSpaceSection onOpen={onOpenSpace} />}
         refreshKey={plannerRefresh}
         accessDenied={todayAccessDenied}
         onAccessDenied={denyTodayAccess}

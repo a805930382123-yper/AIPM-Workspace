@@ -20,6 +20,7 @@ import {
   type NewsTranslationState,
 } from './NewsReading';
 import { hasSourceFailure, SourceDiagnosticsSidebar } from './NewsSources';
+import { SpaceSourceActions } from '../components/SpaceSourceActions';
 import '../news.css';
 import { useToday, labels, statusLabel, type View } from './NewsHome';
 export { NewsHome } from './NewsHome';
@@ -106,12 +107,14 @@ export function NewsPage({
   onOpenRaw = () => {},
   onOpenDraft = () => {},
   onOpenWiki = () => {},
+  onOpenSpace,
   onBack,
 }: {
   onRawChanged?: () => void | Promise<void>;
   onOpenRaw?: (id: string) => void;
   onOpenDraft?: (id: string) => void;
   onOpenWiki?: (id: string) => void;
+  onOpenSpace?: (id: string) => void;
   onBack?: () => void;
 }) {
   const { view, error, setView, setError, refresh } = useToday(false);
@@ -332,7 +335,7 @@ export function NewsPage({
       ? view?.fallbacks.ai
       : undefined;
   const displayedAi = fallback?.section ?? ai;
-  const aiEditionDate = fallback?.date ?? readingDate;
+  const aiEditionDate = fallback?.date ?? shown?.date ?? readingDate;
   const aiGroups = useMemo(() => groupAiItems(displayedAi), [displayedAi]);
   const counts = {
     fmcg: fmcgItems.length + recent.length,
@@ -379,6 +382,13 @@ export function NewsPage({
         onRetryTranslation={() => void requestTranslations(date, [item.id], true)}
         actions={
           <>
+            {onOpenSpace && date && (
+              <SpaceSourceActions
+                key={key}
+                source={{ kind: 'news', id: item.id, date, section: name }}
+                onOpen={onOpenSpace}
+              />
+            )}
             {entry?.status === 'saved' ? (
               <>
                 <span>已保存 Raw{entry.material ? ` · ${newsMaterialLabels[entry.material.kind]}` : ''}</span>
@@ -577,7 +587,9 @@ export function NewsPage({
                 oldEdition={Boolean(selected && fmcg && !fmcg.contentVersion)}
                 legacy={shown?.legacyFmcg}
                 empty={empty}
-                renderItem={(item, options) => itemCard(item, 'fmcg', options?.recentDate ?? readingDate, options)}
+                renderItem={(item, options) =>
+                  itemCard(item, 'fmcg', options?.recentDate ?? shown?.date ?? readingDate, options)
+                }
               />
             ) : (
               <>

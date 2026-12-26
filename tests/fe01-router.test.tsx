@@ -39,13 +39,20 @@ test('routes pure helpers handle query stripping, hash building, and parseLocati
   assert.equal(routes.getPageTitle('meeting'), '会议档案');
   assert.equal(routes.getPageTitle('wiki'), 'Wiki资料库');
 
-  assert.deepEqual(routes.getForeignQueryKeys('meeting'), ['blueprint', 'blueprintTab', 'blueprintSection', 'week']);
+  assert.deepEqual(routes.getForeignQueryKeys('meeting'), [
+    'blueprint',
+    'blueprintTab',
+    'blueprintSection',
+    'week',
+    'space',
+  ]);
   assert.deepEqual(routes.getForeignQueryKeys('wiki'), [
     ...routes.MEETING_QUERY_KEYS,
     'blueprint',
     'blueprintTab',
     'blueprintSection',
     'week',
+    'space',
   ]);
 
   const meetingSearch = '?meeting=m1&mq=q&mt=t&mg=g&mc=c&mp=p&ml=Sensitive&mo=asc&keep=yes';

@@ -352,6 +352,22 @@ function analyzeEntities(text: string) {
 function entityClues(text: string) {
   return analyzeEntities(text).found;
 }
+export function explicitCustomerClues(text: string) {
+  const normalized = text.normalize('NFKC');
+  const names = new Set<string>();
+  const add = (kind: string, label: string) => {
+    const name = normalizeScopeText(label);
+    if (name && (kind === '客户' || kind === '经销商')) names.add(name);
+  };
+  for (const [, kind, quoted, label, code, ordinal] of normalized.matchAll(suffixEntity)) {
+    add(kind, quoted ?? label ?? code ?? ordinal);
+  }
+  for (const [, kind, org] of normalized.matchAll(chineseOrgAfterKind)) {
+    if (!genericOrgNames.has(org)) add(kind, org);
+  }
+  for (const [, code, kind] of normalized.matchAll(prefixEntity)) add(kind, code);
+  return names;
+}
 function hasUnresolvedEntity(text: string) {
   return analyzeEntities(text).unresolved;
 }
@@ -368,7 +384,7 @@ function mentions(text: string, key: string, boundaries: () => Set<number>) {
   return false;
 }
 
-async function storedScope(raws: RawStore, rawId: string) {
+export async function storedScope(raws: Pick<RawStore, 'root'>, rawId: string) {
   return readJsonRecord(
     raws.root,
     path.join(raws.root, 'state', 'knowledge-scope', rawId + '.json'),

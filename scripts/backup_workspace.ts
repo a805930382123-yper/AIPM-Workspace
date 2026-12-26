@@ -9,6 +9,7 @@ import { autoPolicyDirectory } from '../services/wiki/auto-maintenance-policy.ts
 import { autoBlockDirectory } from '../services/wiki/auto-blocks.ts';
 import { autoCommitDirectory, isAutoCommit } from '../services/wiki/auto-commit.ts';
 import { knowledgeConversationDirectory } from '../services/llm/knowledge-conversations.ts';
+import { workspaceDirectory } from '../services/workspaces/record.ts';
 import { newsCandidateDirectory, pauseRestoredNewsDay } from '../services/automation/pipeline/service.ts';
 
 const FORMAT = 'fmcg-workspace-backup';
@@ -51,6 +52,7 @@ const excludedState = (file: string) =>
       autoBlockDirectory,
       autoCommitDirectory,
       knowledgeConversationDirectory,
+      workspaceDirectory,
     ].some((dir) => file.startsWith(dir + '/')));
 
 async function walk(root: string): Promise<string[]> {

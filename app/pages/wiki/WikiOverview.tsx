@@ -5,6 +5,7 @@ import type { WikiLearningPathState } from './useWikiLearningMap';
 import { WikiLearningPath } from './WikiLearningPath';
 import { WikiEditor } from './WikiEditor';
 import { WikiDetail } from './WikiDetail';
+import { SpaceSourceActions } from '../../components/SpaceSourceActions';
 import { statusLabels, typeLabel } from './wikiShared';
 
 export function WikiOverview({
@@ -20,6 +21,7 @@ export function WikiOverview({
   onReviewed,
   initialAudit,
   onCompareMetric,
+  onOpenSpace,
 }: {
   workspace: WikiWorkspace;
   learning?: WikiLearningPathState;
@@ -34,6 +36,7 @@ export function WikiOverview({
   initialAudit?: { wikiId: string; auditId: string; revision: number; wikiRevision: number } | null;
   /** FMCG01: opens the 口径对比 workbench with this metric page prefilled as 口径 A. */
   onCompareMetric?: (item: { id: string; title: string }) => void;
+  onOpenSpace?: (id: string) => void;
 }) {
   const {
     error,
@@ -282,6 +285,11 @@ export function WikiOverview({
                 onCompareMetric ? () => onCompareMetric({ id: selected.id, title: selected.title }) : undefined
               }
               learningState={selectedLearningState}
+              spaceActions={
+                onOpenSpace && (
+                  <SpaceSourceActions source={{ kind: 'wiki', id: selected.id }} onOpen={onOpenSpace} disabled={busy} />
+                )
+              }
             />
           ) : (
             <div className="detail-empty">

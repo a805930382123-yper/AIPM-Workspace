@@ -1,8 +1,8 @@
 import { assertRawNotMeeting, isMeetingRestricted } from '../meeting/source-policy.ts';
 import type { ProductBlueprintStore } from '../product-blueprints/store.ts';
-import { workItemAllRawIds } from '../work-items/types.ts';
+import { workItemAllRawIds, type WorkItem } from '../work-items/types.ts';
 import { blueprintGuardRawIds, type Blueprint } from '../product-blueprints/types.ts';
-import type { RawStore } from '../raw/store.ts';
+import type { RawRecord, RawStore } from '../raw/store.ts';
 import type { WikiStore, WikiRecord } from '../wiki/store.ts';
 import type { WorkItemStore } from '../work-items/store.ts';
 import type { MeetingStore } from '../meeting/store.ts';
@@ -20,6 +20,11 @@ type Stores = {
   blueprints: ProductBlueprintStore;
   meetings: MeetingStore;
   prompts: PromptStore;
+};
+export type VisibilityLineageObserver = {
+  raw(record: RawRecord, root: string, id: string): Promise<void>;
+  wiki(record: WikiRecord, id: string): void;
+  work(record: WorkItem): void;
 };
 
 export function workspaceVisibility(stores: Stores) {
@@ -41,22 +46,37 @@ export function workspaceVisibility(stores: Stores) {
     }
   }
 
-  function lineage() {
+  function lineage(observer?: VisibilityLineageObserver) {
     let restricted = false;
     const rawPolicy = (record: unknown) => {
       if (isMeetingRestricted(record)) restricted = true;
       else assertRawNotMeeting(record);
     };
-    const raw = async (id: string) => rawPolicy(await stores.raws.get(id));
-    const wiki = async (page: WikiRecord) => {
+    const checkRaw = async (record: RawRecord, id: string) => {
+      rawPolicy(record);
+      if (observer && !isMeetingRestricted(record)) await observer.raw(record, stores.raws.root, id);
+    };
+    const raw = async (id: string) => {
+      const record = await stores.raws.get(id);
+      if (!record) throw new Error('Raw source unavailable');
+      await checkRaw(record, id);
+    };
+    const wiki = async (page: WikiRecord, id: string) => {
+      observer?.wiki(page, id);
       // Continue traversing after a verified restriction so missing and malformed roots still fail integrity checks.
       await assertWikiSourcesAllowed(
-        stores.wiki,
+        {
+          async get(id) {
+            const record = await stores.wiki.get(id);
+            if (record) observer?.wiki(record, id);
+            return record;
+          },
+        },
         {
           async get(id) {
             const record = await stores.raws.get(id);
             if (!record) return;
-            rawPolicy(record);
+            await checkRaw(record, id);
             return { ...record, origin: undefined };
           },
         },
@@ -66,18 +86,22 @@ export function workspaceVisibility(stores: Stores) {
     const wikiId = async (id: string) => {
       const page = await stores.wiki.get(id);
       if (!page) throw new Error('Wiki source unavailable');
-      await wiki(page);
+      await wiki(page, id);
     };
     const work = async (ids: string[]) => {
       for (const id of new Set(ids)) await raw(id);
     };
+    const workItem = async (item: WorkItem) => {
+      observer?.work(item);
+      await work(workItemAllRawIds(item));
+    };
     const links = async (refs: Blueprint['links']) => {
       for (const id of new Set(refs.rawIds)) await raw(id);
       for (const id of new Set(refs.wikiIds)) await wikiId(id);
-      for (const id of new Set(refs.workItemIds)) await work(workItemAllRawIds(await stores.work.getStored(id)));
+      for (const id of new Set(refs.workItemIds)) await workItem(await stores.work.getStored(id));
     };
     const check = () => restricted;
-    return { rawPolicy, wiki, wikiId, work, links, check };
+    return { checkRaw, wiki, wikiId, workItem, links, check };
   }
 
   async function weeklySources() {
@@ -180,35 +204,35 @@ export function workspaceVisibility(stores: Stores) {
 
   return {
     weeklySources,
-    raw: (id: string) =>
+    raw: (id: string, observer?: VisibilityLineageObserver) =>
       inspect(
         () => stores.raws.get(id),
         async (record) => {
-          const check = lineage();
-          check.rawPolicy(record);
+          const check = lineage(observer);
+          await check.checkRaw(record, id);
           return check.check();
         },
       ),
-    wiki: (id: string) =>
+    wiki: (id: string, observer?: VisibilityLineageObserver) =>
       inspect(
         () => stores.wiki.get(id),
         async (page) => {
-          const check = lineage();
-          await check.wiki(page);
+          const check = lineage(observer);
+          await check.wiki(page, id);
           return check.check();
         },
       ),
-    work: (id: string) =>
+    work: (id: string, observer?: VisibilityLineageObserver) =>
       inspect(
         () => stores.work.getStored(id),
         async (item) => {
-          const check = lineage();
-          await check.work(workItemAllRawIds(item));
+          const check = lineage(observer);
+          await check.workItem(item);
           return check.check();
         },
       ),
-    blueprint: (id: string) => {
-      const check = lineage();
+    blueprint: (id: string, observer?: VisibilityLineageObserver) => {
+      const check = lineage(observer);
       // Resolve the target before checking dependencies so a missing dependency cannot be mistaken for a missing target.
       return inspect(
         () =>

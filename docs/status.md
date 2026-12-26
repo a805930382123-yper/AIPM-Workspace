@@ -3,7 +3,9 @@
 <!-- ENG03 inserted:start -->
 ## 当前状态摘要
 
-- **P1c 企微文本导入与个人周报（2026-12-26）**　模拟样例、备份往返、1626/1626 和三组回放通过。真实格式待核对，常驻实例未切换。首次确认导入前建议备份。P2 待授权。[任务卡](handoffs/P1c-20261226-task.md) · [使用与回退](reports/P1c-20261226-delivery.md) · [验收](reports/P1c-20261226-review.md) · [路线图](reference/workspace-v2/03-transition.md)
+- **P2 一句话工作空间（2026-12-26）**　讨论、手稿、八类引用和 Markdown 导出已验收。整仓 1655/1655，三组回放通过。模型仅做本机回环验证，常驻实例未切换。P3 待授权。[任务卡](handoffs/P2-20261226-task.md) · [使用与回退](reports/P2-20261226-delivery.md) · [验收](reports/P2-20261226-review.md) · [路线图](reference/workspace-v2/03-transition.md)
+
+- **P1c 企微文本导入与个人周报（2026-12-26）**　模拟样例、备份往返、1626/1626 和三组回放通过。首次确认导入前建议备份，真实格式待核对。[任务卡](handoffs/P1c-20261226-task.md) · [使用与回退](reports/P1c-20261226-delivery.md) · [验收](reports/P1c-20261226-review.md)
 
 - **P1b 个人排期与每日手排（2026-12-26）**　个人日历和周任务排日通过验收，1598/1598。[任务卡](handoffs/P1b-20261226-task.md) · [交接](reports/P1b-20261226-delivery.md) · [验收](reports/P1b-20261226-review.md)
 
@@ -11,7 +13,7 @@
 
 - **P1a 首页总览与只读日历（2026-12-26）**　总览、日周月视图、分源重试和资讯初载只读通过。原合流问题见 WKFIX01。[任务卡](handoffs/P1a-20261226-task.md) · [交接](reports/P1a-20261226-delivery.md) · [验收](reports/P1a-20261226-review.md)
 
-- **WK07 存量兼容、集成与交付 — Wiki 资料库 V2.0 全七批收官双路终验 PASS（2026-12-25，`ce9cb28`）**：修复 `v6` 旧库升级自动触发 Wiki Embedding 回填（`2→0`）及 `/api/raw` + `WikiHub` 概览受限会议过滤（保 M04 13/13）；交付 `tests/wk07-upgrade-integration.test.ts` 与 [使用指南](wiki-v2-guide.md)，完成空根与真实 `v6` 升级旧根 S01–S15 六步脚本、116/125 文件备份新根恢复与删库重建、同机性能对照（`sqlite_fts` P95 `34.86 ms` vs `legacy_scan` `171.99 ms`，首页预览 `2,916 B`）。双路独立终验 PASS（17 套 148/148、独立探针 7/7、检索 10/10+10/10、LF 回放 8/8、Edge 双视口 16 全视图 `0px` 溢出，外部调用 0）；本次合并的独立验收待完成。[WK07 卡](handoffs/WK07-20261225-task.md) · [交付](reports/WK07-20261225-delivery.md) · [终验](reports/WK07-20261225-review.md) · [WK05 实测](reports/WK05-20261225-trial.md)
+- **WK07 Wiki 资料库 V2.0 兼容与集成（2026-12-25，`ce9cb28`）**　七批终验通过。旧库升级自动向量回填 2→0，受限会议过滤通过。新旧根 S01–S15、备份恢复、删库重建、性能对照与双视口均已验。合流后回归见 WKFIX01。[WK07 卡](handoffs/WK07-20261225-task.md) · [交付](reports/WK07-20261225-delivery.md) · [终验](reports/WK07-20261225-review.md) · [WK05 实测](reports/WK05-20261225-trial.md)
 
 - **WK05 & WK06 智能问答升级与动态知识地图（双路终验 PASS，`e87353d`）**：WK05 交付多轮会话持久化、三模式（`strict_kb`/`kb_first`/`enhanced_research`）、跨客户组合范围与收窄历史 fail-closed 隔离、SSRF 防护、D5 一步保存及 `gpt-6.1-terra` + 真实公网 HTTPS 抽测 PASS；WK06 交付 13→8 业务域、动态子主题、正反链图谱、保 ID 移动与受限零泄露（16 套 110/110、对抗 55/55）。[WK05](reports/WK05-20261225-review.md) · [WK06](reports/WK06-20261225-review.md)
 

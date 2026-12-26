@@ -1,5 +1,6 @@
 import { PdfPages } from '../../PdfPages';
 import { RawWebContent } from '../../components/RawWebContent';
+import { SpaceSourceActions } from '../../components/SpaceSourceActions';
 import { api, bytesText, dateText, formatLabels, pdfOriginalPageUrl, rawStatusLabels, sourceLabels } from '../../api';
 import { useRawDetail } from './useRawDetail';
 import type { RawDetailProps } from './useRawDetail';
@@ -53,11 +54,12 @@ export function RawDetail({
   onDelete,
   onOpenDraft,
   onOpenWiki,
+  onOpenSpace,
   onStorageReconciled,
   onBodySaved,
   onOpenAsk,
   onPipelineStatusChange,
-}: RawDetailProps) {
+}: RawDetailProps & { onOpenSpace?: (id: string) => void }) {
   const {
     modelDisabled,
     editing,
@@ -176,6 +178,9 @@ export function RawDetail({
           </button>
         </div>
       </div>
+      {onOpenSpace && !editing && !storageBlocked && (
+        <SpaceSourceActions source={{ kind: 'raw', id: item.id }} onOpen={onOpenSpace} />
+      )}
       {!meetingOnly && (
         <div className="raw-detail-tabs" role="tablist" aria-label="资料视图">
           <button

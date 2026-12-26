@@ -15,6 +15,7 @@ import {
 import { plannerBase, useHomePlanner, type PlannerBase } from './useHomePlanner';
 import { PersonalWeeklyPreview } from './PersonalWeeklyPreview';
 import { HomeDialog } from './HomeDialog';
+import { SpaceSourceActions } from '../../components/SpaceSourceActions';
 import './homeCalendar.css';
 
 const WecomImport = lazy(() => import('./WecomImport').then(({ WecomImport }) => ({ default: WecomImport })));
@@ -88,6 +89,8 @@ export function HomeCalendarSection({
   onAccessDenied,
   onRefreshAccess,
   onWeeklyChanged,
+  onOpenSpace,
+  afterFocus,
 }: {
   today: TodayResponse | null;
   todayError: string;
@@ -101,6 +104,8 @@ export function HomeCalendarSection({
   onAccessDenied?: () => void;
   onRefreshAccess?: () => void;
   onWeeklyChanged?: () => void;
+  onOpenSpace?: (id: string) => void;
+  afterFocus?: ReactNode;
 }) {
   const [mode, setMode] = useState<CalendarMode>('week');
   const [selection, setSelection] = useState<string | null>(null);
@@ -263,6 +268,20 @@ export function HomeCalendarSection({
     setDragged(undefined);
     setDropDate(undefined);
   };
+
+  const enterSpace = (item: PlannerItem | PlannerWeekly) =>
+    onOpenSpace && (
+      <SpaceSourceActions
+        compactTitle={item.title}
+        disabled={busy}
+        onOpen={onOpenSpace}
+        source={
+          'source' in item && item.source === 'local'
+            ? { kind: 'local', id: item.id }
+            : { kind: 'weekly', id: item.id.replace(/^weekly:/, '') }
+        }
+      />
+    );
 
   const renderFollowUps = (date: string, compact = false) => {
     const items = byDate.get(date);
@@ -966,6 +985,7 @@ export function HomeCalendarSection({
                     {item.date < todayKey && ' · 已逾期'}
                   </small>
                 </button>
+                {enterSpace(item)}
                 {open.length > 1 && (
                   <div className="home-planner-order">
                     <button
@@ -1008,6 +1028,7 @@ export function HomeCalendarSection({
                     {item.source === 'weekly' && ' · 周任务'}
                     {item.imported && ' · 企微导入'}
                   </small>
+                  {enterSpace(item)}
                 </li>
               ))}
             </ul>
@@ -1034,6 +1055,7 @@ export function HomeCalendarSection({
                         >
                           排日
                         </button>
+                        {enterSpace(item)}
                       </li>
                     ))}
                   </ul>
@@ -1065,6 +1087,7 @@ export function HomeCalendarSection({
           )}
         </details>
       </section>
+      {afterFocus}
     </div>
   );
 }

@@ -148,6 +148,15 @@ export class PlannerStore {
     return this.weeklyPlans.plannerSnapshot().catch(() => null);
   }
 
+  async getLocal(id: string) {
+    const { entries } = await this.read();
+    const entry = entries.find((item) => item.id === id);
+    if (entry?.title !== undefined) {
+      const { title, kind, date, time, completedAt } = entry;
+      return { title, kind, date, time, completedAt };
+    }
+  }
+
   async localCompletions(): Promise<
     Array<{ id: string; title: string; kind: 'task' | 'meeting'; completedAt: string }>
   > {

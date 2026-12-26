@@ -17,7 +17,7 @@ import { api, extractionJob, rawProcessing } from './api';
 import { useLatestAsync } from './hooks/useLatestAsync';
 import { parseLocation, type AppPage } from './router/routes';
 import { useAppRoute, type AppRouteTarget } from './router/useAppRoute';
-import { defaultHomeFilters, HomePage } from './pages/HomePage';
+import { defaultHomeFilters } from './pages/home/homeFilters';
 import type { WorkspaceTab } from './pages/product-blueprint/BlueprintWorkspace';
 import type { WikiCheckEntry, WikiRouteEntry } from './pages/wiki/wikiShared';
 import { startVisibilityPolling } from './hooks/visibilityPolling';
@@ -52,6 +52,8 @@ const AutomationPage = lazy(loadAutomationPage);
 const loadProductBlueprintPage = () =>
   import('./pages/ProductBlueprintPage').then((module) => ({ default: module.ProductBlueprintPage }));
 const ProductBlueprintPage = lazy(loadProductBlueprintPage);
+const HomePage = lazy(() => import('./pages/HomePage').then(({ HomePage }) => ({ default: HomePage })));
+const WorkspacePage = lazy(() => import('./pages/WorkspacePage'));
 
 // A lazy destination installs its listeners after the chunk loads.
 function RouteAction({ onMount }: { onMount: () => void }) {
@@ -83,6 +85,7 @@ function Workspace() {
   const {
     page: routePage,
     pageTitle,
+    spaceId,
     navigationGeneration,
     getNavigationGeneration,
     navigate: navigateRoute,
@@ -393,6 +396,9 @@ function Workspace() {
       void refresh(preferredRawId, preferredRawId !== undefined);
     return true;
   };
+  const openSpace = (id?: string) => {
+    if (page !== 'workspace' || spaceId !== id) nav('workspace', undefined, { spaceId: id });
+  };
   const openWikiCheck = (entry: WikiCheckEntry) =>
     nav('wiki', undefined, undefined, false, { view: 'manage', check: entry });
   const openWikiLint = () => openWikiCheck({ view: 'lint' });
@@ -545,14 +551,14 @@ function Workspace() {
     [bumpRawSelectionGeneration, commitRawSelection, raws],
   );
   const currentBreadcrumb = workflowId ? '更新与综合审阅' : reviewDraftId ? 'AI 知识整理预览' : pageTitle;
-  const canBreadcrumbBack = Boolean(workflowId || reviewDraftId || page === 'news');
+  const canBreadcrumbBack = Boolean(workflowId || reviewDraftId || page === 'news' || page === 'workspace');
   const handleBreadcrumbBack = () => {
     if (workflowId || reviewDraftId) {
       if (!confirmLeave()) return;
       setDirty(false);
       if (workflowId) setWorkflowId(null);
       else setReviewDraftId(null);
-    } else if (page === 'news') nav('home');
+    } else if (page === 'news' || page === 'workspace') nav('home');
   };
   const draftBackLabel =
     page === 'home' ? '返回工作台' : page === 'automation' ? '返回自动化' : page === 'wiki' ? '返回知识库' : '返回 Raw';
@@ -582,6 +588,16 @@ function Workspace() {
             {page === 'home' && <SlidingIndicator layoutId="workspace-sidebar-pill" className="nav-item-pill" />}
             <Icon name="home" />
             <span className="nav-label">今日工作</span>
+          </button>
+          <button
+            type="button"
+            className={`nav-item ${page === 'workspace' ? 'active' : ''}`}
+            aria-current={page === 'workspace' ? 'page' : undefined}
+            onClick={() => openSpace()}
+          >
+            {page === 'workspace' && <SlidingIndicator layoutId="workspace-sidebar-pill" className="nav-item-pill" />}
+            <Icon name="file" />
+            <span className="nav-label">工作空间</span>
           </button>
           <button
             onMouseEnter={() => void loadWorkItemsPage().catch(() => {})}
@@ -661,7 +677,7 @@ function Workspace() {
           <div className="breadcrumb">
             {canBreadcrumbBack ? (
               <button type="button" className="text-button breadcrumb-back" onClick={handleBreadcrumbBack}>
-                工作空间
+                {page === 'workspace' ? '今日工作' : '工作空间'}
               </button>
             ) : (
               '工作空间'
@@ -732,6 +748,7 @@ function Workspace() {
               <>
                 {page === 'home' && (
                   <HomePage
+                    onOpenSpace={openSpace}
                     onOpenWeeklyPlan={openWeeklyPlan}
                     initialWeekKey={weeklyReviewWeekKey}
                     reviewRequest={weeklyReviewRequest}
@@ -782,6 +799,14 @@ function Workspace() {
                     onGenerateFromRaw={() => openWikiTool('manage')}
                   />
                 )}
+                {page === 'workspace' && (
+                  <WorkspacePage
+                    spaceId={spaceId}
+                    onOpen={openSpace}
+                    onNew={() => openSpace()}
+                    onSettings={() => nav('settings')}
+                  />
+                )}
                 {page === 'automation' && (
                   <AutomationPage
                     initialTab={automationTabEntry}
@@ -803,6 +828,7 @@ function Workspace() {
                 )}
                 {page === 'news' && (
                   <NewsPage
+                    onOpenSpace={openSpace}
                     onBack={() => nav('home')}
                     onRawChanged={refresh}
                     onOpenDraft={setReviewDraftId}
@@ -834,6 +860,7 @@ function Workspace() {
                 )}
                 {page === 'wiki' && (
                   <WikiPage
+                    onOpenSpace={openSpace}
                     entry={wikiEntry}
                     onViewChange={persistWikiView}
                     onInitialAuditHandled={() => setPendingAudit(null)}

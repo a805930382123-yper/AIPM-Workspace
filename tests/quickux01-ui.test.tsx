@@ -456,6 +456,7 @@ test('全局及首页入口、Alt+N 门禁、焦点还原和保存后首页刷�
   document.body.appendChild(external);
   globalThis.fetch = async (input, init) => {
     const url = String(input);
+    if (url === '/api/workspaces') return Response.json({ items: [], warnings: [] });
     if (url === '/api/raw' && init?.method === 'POST') {
       items.push(savedRaw);
       return Response.json(savedRaw, { status: 201 });

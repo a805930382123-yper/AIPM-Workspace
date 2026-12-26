@@ -1,5 +1,5 @@
 import { inspectSource } from '../../components/InspectorDrawer';
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import type { AnswerCitation } from '../../../services/wiki/question-input';
 import type { RawSummary, Wiki, WikiSchema } from '../../api';
 import { dateText, sourceLabels } from '../../api';
@@ -24,6 +24,7 @@ export function WikiDetail({
   onCompareMetric,
   learningState,
   initialAudit,
+  spaceActions,
 }: {
   citation?: AnswerCitation | null;
   initialAudit?: { wikiId: string; auditId: string; revision: number; wikiRevision: number } | null;
@@ -31,6 +32,7 @@ export function WikiDetail({
   schema: WikiSchema | null;
   raws: RawSummary[];
   busy: boolean;
+  spaceActions?: ReactNode;
   onEdit: () => void;
   onDelete: () => void;
   onOpenRaw: (id: string) => void;
@@ -121,6 +123,7 @@ export function WikiDetail({
         {item.title}
         {item.isDemo && <span className="demo-badge">演示数据</span>}
       </h2>
+      {spaceActions}
       {item.isDemo && <p className="demo-notice">【演示数据】该知识页尚未核验，来源与内容仅用于教学示例。</p>}
       <div className="wiki-submeta">
         {item.aliases.length > 0 && <span>别名：{item.aliases.join('、')}</span>}
