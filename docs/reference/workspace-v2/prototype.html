@@ -1,0 +1,1278 @@
+<!doctype html>
+<!-- 离线交互原型。哪种布局最适合从日程进入工作？?variant=A 周历 / B 日程 / C 焦点 -->
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>AI PM 工作台 2.0 交互原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f5f7f9;
+      color: #193345;
+      font:
+        14px/1.65 'Segoe UI',
+        'Microsoft YaHei',
+        sans-serif;
+      --accent: #006e69;
+      --line: #dde5ea;
+      --ink: #102f42;
+    }
+    button,
+    input,
+    textarea,
+    select {
+      font: inherit;
+      color: inherit;
+    }
+    button,
+    a {
+      cursor: pointer;
+      border: none;
+      background: none;
+      padding: 6px 10px;
+      border-radius: 7px;
+      text-decoration: none;
+      color: inherit;
+      transition: background 0.14s;
+    }
+    button:hover,
+    a:hover,
+    .seg {
+      background: #edf2f5;
+    }
+    button:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+    :focus-visible {
+      outline: 3px solid #ed9344;
+      outline-offset: 1px;
+    }
+    .primary,
+    .primary:hover {
+      background: var(--accent);
+      color: white;
+      padding: 8px 16px;
+    }
+    .primary:hover {
+      background: #005652;
+    }
+    nav {
+      background: var(--ink);
+      color: #c2d7e1;
+      width: 205px;
+      position: fixed;
+      inset: 0 auto 0 0;
+      padding: 30px 15px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .brand,
+    nav a,
+    .row,
+    .tools,
+    .tabs,
+    .task,
+    .strip,
+    .navs {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand {
+      font-size: 18px;
+      font-weight: 650;
+      color: white;
+      margin: 0 9px 34px;
+    }
+    .logo {
+      background: #8ae2c8;
+      color: #133644;
+      border-radius: 10px;
+      padding: 6px;
+      display: flex;
+    }
+    nav a {
+      padding: 12px 15px;
+      font-size: 15px;
+    }
+    nav a:hover,
+    nav .on {
+      color: white;
+      background: #275066;
+    }
+    nav .on {
+      box-shadow: inset 3px 0 #87dec6;
+    }
+    nav footer {
+      margin-top: auto;
+      font-size: 12px;
+      color: #b6ccd7;
+      padding: 12px;
+    }
+    svg {
+      flex: none;
+      vertical-align: middle;
+    }
+    main {
+      margin-left: 205px;
+      padding: 0 clamp(18px, 3vw, 60px) 100px;
+      max-width: 1750px;
+    }
+    .row {
+      justify-content: space-between;
+      flex-wrap: wrap;
+    }
+    .tools,
+    .tabs,
+    .navs {
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .top {
+      min-height: 74px;
+    }
+    .muted,
+    small {
+      color: #587083;
+    }
+    small {
+      font-size: 12px;
+    }
+    h1,
+    h2,
+    h3,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: 26px;
+      line-height: 1.4;
+      letter-spacing: -0.5px;
+    }
+    h2 {
+      font-size: 18px;
+    }
+    h3 {
+      font-size: 15px;
+    }
+    p {
+      margin: 8px 0;
+    }
+    b {
+      font-weight: 600;
+    }
+    .cover {
+      background: #dff1ee;
+      position: relative;
+      overflow: hidden;
+      border-radius: 15px;
+      padding: 24px 30px;
+      margin-bottom: 20px;
+    }
+    .cover svg {
+      position: absolute;
+      right: 0;
+      bottom: 0;
+      height: 100%;
+      max-width: 50%;
+    }
+    .cover div {
+      position: relative;
+    }
+    .cover p {
+      color: #355961;
+      margin-bottom: 0;
+    }
+    .box {
+      background: white;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 20px 22px;
+      min-width: 0;
+    }
+    .stack > * + * {
+      margin-top: 16px;
+    }
+    .split {
+      display: grid;
+      grid-template-columns: 1.45fr 1fr;
+      gap: 18px;
+      margin-top: 18px;
+    }
+    .split > * {
+      min-width: 0;
+    }
+    .seg {
+      border-radius: 8px;
+      padding: 3px;
+      display: inline-flex;
+    }
+    .seg button {
+      padding: 3px 13px;
+    }
+    .seg .on {
+      background: white;
+      box-shadow: 0 1px 3px #1232;
+      color: var(--accent);
+      font-weight: bold;
+    }
+    .outline,
+    input,
+    textarea,
+    select {
+      background: white;
+      border: 1px solid #cfdce2;
+      border-radius: 8px;
+      padding: 7px 10px;
+    }
+    .link {
+      color: var(--accent);
+      font-weight: 600;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      margin-top: 17px;
+      border-top: 1px solid var(--line);
+    }
+    .day {
+      min-height: 151px;
+      padding: 9px 6px;
+      border-right: 1px solid var(--line);
+      min-width: 0;
+    }
+    .day:nth-child(7n) {
+      border-right: 0;
+    }
+    .day:nth-child(7n),
+    .day:nth-child(7n-1) {
+      background: #f8fafb;
+    }
+    .day.today {
+      background: #effaf6;
+    }
+    .day > button:first-child {
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 1px 6px 8px;
+      font-size: 12px;
+      color: #526c79;
+    }
+    .day strong {
+      font-size: 15px;
+      min-width: 26px;
+      line-height: 26px;
+    }
+    .today strong {
+      background: var(--accent);
+      border-radius: 50%;
+      color: white;
+    }
+    .event {
+      display: block;
+      text-align: left;
+      width: 100%;
+      background: #dbf3ed;
+      color: #12635b;
+      border-left: 3px solid #329484;
+      border-radius: 4px;
+      padding: 6px 7px;
+      margin: 4px 0;
+      font-size: 13px;
+      overflow-wrap: anywhere;
+    }
+    .event.meet {
+      background: #e6edff;
+      border-color: #718ee1;
+      color: #334f9c;
+    }
+    .event.odd {
+      background: #fff2dd;
+      border-color: #d99a40;
+      color: #8a540e;
+    }
+    .done {
+      text-decoration: line-through;
+      color: #687d88;
+      background: #f1f4f5;
+      border-color: #bfcbd1;
+    }
+    .month .day {
+      border-bottom: 1px solid var(--line);
+      min-height: 106px;
+    }
+    .single {
+      grid-template-columns: 1fr;
+    }
+    .single .day {
+      border: 0;
+      min-height: 300px;
+    }
+    .single .event {
+      padding: 15px;
+    }
+    @media (min-width: 761px) {
+      body:not(.B) main > .top + .box > .week .day {
+        min-height: 325px;
+      }
+    }
+    .fade {
+      opacity: 0.55;
+    }
+    .task,
+    .item {
+      padding: 13px 0;
+      border-bottom: 1px solid #e6ecef;
+    }
+    .task:last-child,
+    .item:last-child {
+      border: 0;
+    }
+    .task button {
+      padding: 3px 5px;
+    }
+    .task input {
+      width: 18px;
+      height: 18px;
+      accent-color: var(--accent);
+    }
+    .grow {
+      flex: 1;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .left {
+      text-align: left;
+    }
+    .item {
+      width: 100%;
+      border-radius: 0;
+      text-align: left;
+      display: block;
+    }
+    .item small,
+    .grow small {
+      display: block;
+      margin-top: 4px;
+    }
+    .panel {
+      margin-top: 18px;
+    }
+    .pill {
+      background: #e2f4ef;
+      color: #14685f;
+      font-size: 12px;
+      border-radius: 6px;
+      padding: 3px 8px;
+    }
+    .tabs {
+      margin: 14px 0;
+    }
+    .tabs .on {
+      background: #dff4ee;
+      color: #005e57;
+      font-weight: bold;
+    }
+    dialog {
+      border: none;
+      border-radius: 16px;
+      padding: 25px;
+      width: min(510px, 94vw);
+      color: inherit;
+      box-shadow: 0 20px 100px #102c4833;
+    }
+    dialog::backdrop {
+      background: #102f4266;
+    }
+    dialog input:not([type='checkbox']),
+    textarea,
+    dialog select {
+      width: 100%;
+    }
+    label {
+      display: block;
+      margin: 14px 0;
+    }
+    textarea {
+      resize: vertical;
+      line-height: 1.85;
+    }
+    .paper {
+      min-height: 355px;
+      padding: 18px;
+      background: #fcfdfd;
+      font-size: 15px;
+    }
+    .chat {
+      max-height: 420px;
+      overflow: auto;
+    }
+    .msg {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      margin: 9px 0 17px;
+    }
+    .mine {
+      background: #e6f3f1;
+      padding: 12px;
+      border-radius: 12px;
+      margin-left: 13%;
+    }
+    .workspace {
+      grid-template-columns: 1fr 1.18fr;
+    }
+    .reading {
+      grid-template-columns: 1fr 1.3fr;
+    }
+    .chosen {
+      box-shadow: inset 3px 0 var(--accent);
+      padding-left: 12px;
+      background: #f0faf7;
+    }
+    .story h3 {
+      margin-top: 22px;
+      color: var(--accent);
+    }
+    .story p {
+      line-height: 1.95;
+    }
+    .switch {
+      position: fixed;
+      bottom: 13px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #142f40;
+      color: white;
+      padding: 4px;
+      border-radius: 25px;
+      box-shadow: 0 5px 20px #102f4233;
+      white-space: nowrap;
+      font-size: 12px;
+      z-index: 2;
+    }
+    .switch button {
+      color: #abecd9;
+      border-radius: 20px;
+      font-size: 16px;
+    }
+    .switch button:hover {
+      background: #315064;
+    }
+    .B nav {
+      position: static;
+      width: auto;
+      flex-direction: row;
+      align-items: center;
+      padding: 10px 4vw;
+      flex-wrap: wrap;
+    }
+    .B nav footer {
+      display: none;
+    }
+    .B .brand {
+      margin: 0 auto 0 0;
+    }
+    .B main {
+      margin: auto;
+      max-width: 1220px;
+    }
+    .B .week {
+      grid-template-columns: 1fr;
+    }
+    .B .week .day {
+      display: flex;
+      gap: 6px;
+      min-height: 44px;
+      align-items: center;
+      border-right: none;
+      padding: 2px 8px;
+      border-bottom: 1px solid var(--line);
+    }
+    .B .week .day button:first-child {
+      width: 93px;
+      flex: none;
+      padding: 3px;
+    }
+    .B .week .event {
+      width: auto;
+    }
+    .C .focus {
+      display: grid;
+      grid-template-columns: 1.35fr 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+    .C .focus .week {
+      grid-template-columns: 1fr;
+    }
+    .C .focus .day {
+      min-height: 0;
+      border-right: 0;
+      border-bottom: 1px solid var(--line);
+    }
+    .C .focus .task {
+      padding: 20px 0;
+    }
+    .C .focus .task:first-of-type {
+      font-size: 18px;
+    }
+    .C .workspace,
+    .C .reading {
+      grid-template-columns: 1fr;
+      max-width: 865px;
+      margin: 16px auto;
+    }
+    @media (max-width: 1050px) {
+      nav {
+        position: static;
+        width: auto;
+        flex-direction: row;
+        align-items: center;
+        padding: 10px 14px;
+        flex-wrap: wrap;
+      }
+      .brand {
+        margin: 0 auto 0 0;
+      }
+      nav footer {
+        display: none;
+      }
+      main {
+        margin: auto;
+      }
+      .cover svg {
+        opacity: 0.5;
+      }
+      nav a {
+        padding: 9px;
+      }
+    }
+    @media (max-width: 760px) {
+      .split,
+      .C .focus,
+      .grid:not(.month) {
+        grid-template-columns: 1fr;
+      }
+      .cover {
+        padding: 20px;
+      }
+      .cover svg {
+        display: none;
+      }
+      .top {
+        padding: 14px 0;
+      }
+      .box {
+        padding: 14px;
+      }
+      .brand {
+        width: 100%;
+        font-size: 15px;
+      }
+      nav a {
+        padding: 5px;
+        font-size: 13px;
+      }
+      nav a svg {
+        display: none;
+      }
+      .day {
+        min-height: 50px;
+        border-right: 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .month .day {
+        padding: 2px;
+        min-height: 70px;
+      }
+      .month .day button:first-child {
+        display: block;
+        padding: 0;
+        font-size: 10px;
+      }
+      .month strong {
+        display: block;
+        font-size: 13px;
+      }
+      .month .event {
+        font-size: 10px;
+        line-height: 1.35;
+        max-height: 44px;
+        overflow: hidden;
+        padding: 1px;
+      }
+      .task {
+        gap: 3px;
+      }
+      .B .week .day {
+        flex-wrap: wrap;
+      }
+      .navs {
+        gap: 2px;
+      }
+      h1 {
+        font-size: 22px;
+      }
+      .paper {
+        min-height: 300px;
+      }
+      main {
+        padding: 0 12px 85px;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      * {
+        transition: none !important;
+      }
+    }
+  </style>
+  <body>
+    <nav></nav>
+    <main></main>
+    <div class="switch"></div>
+    <dialog></dialog>
+    <script>
+      const $ = (s) => document.querySelector(s),
+        modal = $('dialog'),
+        safe = (s) =>
+          String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+      const paths = [
+        'M3 10 12 3 21 10V21H15V14H9V21H3Z',
+        'M3 6H21V21H3Z M7 3V8 M17 3V8 M3 11H21 M8 15H10',
+        'M12 2Q12 12 22 12Q12 12 12 22Q12 12 2 12Q12 12 12 2Z M19 2V7 M16.5 4.5H21.5',
+        'M3 5H17V20H4Q2 20 2 18Z M17 9H22V18Q22 20 20 20H16 M6 9H13 M6 13H13 M6 17H10',
+        'M2 17Q6 6 12 6L10 10Q18 3 22 6Q20 17 10 19L14 14Q6 20 2 17Z',
+      ];
+      const icon = (i) =>
+        '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="' +
+        paths[i] +
+        '"/></svg>';
+      const names = ['工作台', '工作日历', 'AI 工作空间', '资讯与研究'],
+        variants = ['周历总览', '日程清单', '重点优先'];
+      let v = Math.max(0, ['A', 'B', 'C'].indexOf(new URLSearchParams(location.search).get('variant'))),
+        page = 0,
+        mode = 1,
+        day = 0,
+        dragId,
+        story = 0,
+        filter = 0,
+        active = 0,
+        doc = 0,
+        report = null;
+      const date = (n) => new Date(2026, 11, 25 + n, 12),
+        iso = (n) =>
+          [
+            date(n).getFullYear(),
+            ...[date(n).getMonth() + 1, date(n).getDate()].map((a) => String(a).padStart(2, '0')),
+          ].join('-'),
+        offset = (s) => Math.round((new Date(s + 'T12:00') - date(0)) / 86400000),
+        monday = (n) => n - ((date(n).getDay() + 6) % 7),
+        week = '日一二三四五六';
+      let tasks = [
+        '梳理访谈提纲',
+        '产品中心访谈',
+        '采购团队走访',
+        '运营访谈',
+        '整理三部门调研结论',
+        '核对毛利口径',
+        '向老板汇报',
+        '准备复盘 Demo',
+      ].map((title, i) => ({
+        id: i,
+        title,
+        n: [-4, -3, -2, -1, 0, 0, 0, 3][i],
+        time: ['', '10:00', '09:30', '14:00', '', '11:00', '16:00', ''][i],
+        meet: [1, 2, 3, 6].includes(i),
+        done: i < 4,
+        space: 0,
+      }));
+      let uid = 8,
+        weekDraft = '',
+        weekSource = '';
+      const art =
+        '<svg viewBox="0 0 460 135" fill="none" aria-hidden="true"><circle cx="320" cy="61" r="35" fill="#ffbe78"/><path d="M0 135Q115 65 210 92T460 57V135" fill="#b5e1d9"/><path d="M50 135Q215 60 295 96T460 69V135" fill="#85cbbd"/><path d="M125 135Q240 108 325 115T460 99V135" fill="#39958d"/><g stroke="#226c72" stroke-width="2" fill="#effbf8"><path d="M157 112V80L202 58L247 80V112Z"/><path d="M247 80H346L301 58H202Z" fill="#246773"/><path d="M247 80H346V112H247Z" fill="#a4d9d0"/><path d="M176 112V88H220V112M263 89H330M263 98H330"/><path d="M312 118V91H372V118ZM372 118V100H392L404 111V118Z" fill="#ffca88"/><circle cx="327" cy="119" r="5" fill="#245364"/><circle cx="390" cy="119" r="5" fill="#245364"/><path d="M90 48q7 -2 12 5q3 -8 11 -9M124 33q6 -1 9 4q3 -6 9 -7"/></g></svg>';
+      function go(i) {
+        page = i;
+        day = 0;
+        mode = 1;
+        render();
+        scrollTo(0, 0);
+      }
+      function change(delta) {
+        v = (v + delta + 3) % 3;
+        let u = new URL(location.href);
+        u.searchParams.set('variant', 'ABC'[v]);
+        history.replaceState(null, '', u);
+        render();
+      }
+      onkeydown = (e) => {
+        if (
+          !modal.open &&
+          !e.target.closest('textarea,input,select,[contenteditable]') &&
+          ['ArrowRight', 'ArrowLeft'].includes(e.key)
+        )
+          change(e.key == 'ArrowLeft' ? -1 : 1);
+      };
+      function pop(title, html) {
+        modal.innerHTML =
+          '<div class="row"><h2>' +
+          title +
+          '</h2><button aria-label="关闭" onclick="modal.close()">✕</button></div>' +
+          html;
+        modal.showModal();
+      }
+      function render() {
+        document.body.className = 'ABC'[v];
+        $('nav').innerHTML =
+          '<div class="brand"><span class="logo">' +
+          icon(4) +
+          '</span>AI PM 工作台</div>' +
+          names
+            .map(
+              (n, i) =>
+                '<a href="#' +
+                i +
+                '" onclick="go(' +
+                i +
+                ');return false" class="' +
+                (page == i ? 'on' : '') +
+                '">' +
+                icon(i) +
+                n +
+                '</a>',
+            )
+            .join('') +
+          '<footer>小禾 · 个人空间<br>2.0 设计原型<br>模拟数据，刷新重置</footer>';
+        $('.switch').innerHTML =
+          '<button aria-label="上一版" onclick="change(-1)">←</button> 原型 ' +
+          'ABC'[v] +
+          ' · ' +
+          variants[v] +
+          '　刷新重置 <button aria-label="下一版" onclick="change(1)">→</button>';
+        $('main').innerHTML =
+          '<div class="top row"><b>' +
+          names[page] +
+          '　<small>2026 年 12 月 25 日　周五</small></b><div class="tools"><button class="outline" onclick="weekly()">周报预览</button><button class="primary" onclick="edit(null,0)">＋ 记一件事</button></div></div>' +
+          [home, calendar, workspace, news][page]();
+        if (page == 2) $('.chat').scrollTop = $('.chat').scrollHeight;
+      }
+      function home() {
+        let pending = tasks.filter((t) => t.n === 0 && !t.done),
+          done = tasks.filter((t) => t.done && t.n >= -4 && t.n <= 2);
+        let banner =
+          '<section class="cover">' +
+          art +
+          '<div><h1>早上好，小禾</h1><p>今天还有 <b>' +
+          pending.length +
+          '</b> 项安排，其中 <b>' +
+          pending.filter((t) => t.meet).length +
+          '</b> 场会议。本周已完成 <b>' +
+          done.length +
+          '</b> 项。</p></div></section>';
+        let list =
+          '<section class="box"><div class="row"><h2>今日重点</h2><small>拖动或用箭头排序</small></div>' +
+          pending
+            .map(
+              (t, i) =>
+                '<div class="task" draggable="true" ondragstart="dragId=' +
+                t.id +
+                '" ondragover="event.preventDefault()" ondrop="reorder(' +
+                t.id +
+                ')"><span class="muted">⠿</span><input aria-label="完成' +
+                safe(t.title) +
+                '" type="checkbox" onchange="finish(' +
+                t.id +
+                ')"><button class="grow left" onclick="edit(' +
+                t.id +
+                ')">' +
+                safe(t.title) +
+                '<small>' +
+                (t.time || '全天') +
+                (t.meet ? ' · 企微日程' : '') +
+                '</small></button><button ' +
+                (!i ? 'disabled' : '') +
+                ' onclick="dragId=' +
+                t.id +
+                ';reorder(' +
+                pending[i - 1]?.id +
+                ')">↑</button><button ' +
+                (i === pending.length - 1 ? 'disabled' : '') +
+                ' onclick="dragId=' +
+                t.id +
+                ';reorder(' +
+                pending[i + 1]?.id +
+                ')">↓</button><button class="link" onclick="enter(' +
+                t.id +
+                ')">进入 ↗</button></div>',
+            )
+            .join('') +
+          (!pending.length ? '<p>今天的安排已清空。</p>' : '') +
+          '<button class="link" onclick="weekly()">本周已完成 ' +
+          done.length +
+          ' 项 · 预览周报</button></section>';
+        let recent =
+          '<section class="box"><div class="row"><h2>最近工作</h2><button class="link" onclick="idea()">＋ 新想法</button></div>' +
+          spaces
+            .map(
+              (s, i) =>
+                '<button class="item" onclick="openSpace(' +
+                i +
+                ')"><b>' +
+                safe(s.title) +
+                '</b><small>' +
+                safe(s.docs[0].split('\n')[0]) +
+                '</small></button>',
+            )
+            .join('') +
+          '</section>';
+        return (
+          banner +
+          (v === 2
+            ? '<div class="focus"><div class="stack">' + list + recent + '</div>' + calendar() + '</div>'
+            : calendar() + '<div class="split">' + list + recent + '</div>') +
+          '<section class="panel box"><div class="row"><h2>每日精选</h2><button onclick="go(3)">查看全部 ↗</button></div>' +
+          articles
+            .slice(0, 3)
+            .map(
+              (a, i) =>
+                '<button class="item" onclick="filter=0;story=' +
+                i +
+                ';go(3)"><span class="pill">' +
+                a[0] +
+                '</span>　' +
+                a[1] +
+                '</button>',
+            )
+            .join('') +
+          '</section>'
+        );
+      }
+      function by(id) {
+        return tasks.find((t) => t.id === id);
+      }
+      function reorder(id) {
+        if (dragId === id) return;
+        let pos = tasks.indexOf(by(id));
+        tasks.splice(pos, 0, ...tasks.splice(tasks.indexOf(by(dragId)), 1));
+        render();
+      }
+      function finish(id) {
+        by(id).done = !by(id).done;
+        render();
+      }
+      function shift(k) {
+        let d = date(day);
+        day +=
+          mode === 0
+            ? k
+            : mode === 1
+              ? k * 7
+              : Math.round((new Date(d.getFullYear(), d.getMonth() + k, 1, 12) - d) / 86400000);
+        render();
+      }
+      function calendar() {
+        let d = date(day),
+          first = day - d.getDate() + 1,
+          start = [day, monday(day), monday(first)][mode],
+          count = [1, 7, Math.ceil((new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate() + first - start) / 7) * 7][
+            mode
+          ];
+        return (
+          '<section class="box"><div class="row"><div class="navs"><h2>' +
+          d.getFullYear() +
+          ' 年 ' +
+          (d.getMonth() + 1) +
+          ' 月</h2><button aria-label="上一期" onclick="shift(-1)">‹</button><button onclick="day=0;render()">今天</button><button aria-label="下一期" onclick="shift(1)">›</button></div><div class="tools"><button class="link" onclick="imports()">企微导入</button><div class="seg">' +
+          ['日', '周', '月']
+            .map(
+              (l, i) =>
+                '<button class="' + (i === mode ? 'on' : '') + '" onclick="mode=' + i + ';render()">' + l + '</button>',
+            )
+            .join('') +
+          '</div></div></div><div class="grid ' +
+          ['single', 'week', 'month'][mode] +
+          '">' +
+          Array.from({ length: count }, (_, i) => {
+            let n = start + i,
+              dt = date(n);
+            return (
+              '<div class="day ' +
+              (n === 0 ? 'today' : '') +
+              (mode === 2 && dt.getMonth() !== d.getMonth() ? ' fade' : '') +
+              '" ondragover="event.preventDefault()" ondrop="if(by(dragId)){by(dragId).n=' +
+              n +
+              ';render()}"><button title="添加事项" onclick="edit(null,' +
+              n +
+              ')">周' +
+              week[dt.getDay()] +
+              ' <strong>' +
+              dt.getDate() +
+              '</strong> ＋</button>' +
+              tasks
+                .filter((t) => t.n === n)
+                .sort((a, b) => a.time.localeCompare(b.time))
+                .map(
+                  (t) =>
+                    '<button class="event ' +
+                    (t.done ? 'done' : t.meet ? 'meet' : t.time ? 'odd' : '') +
+                    '" draggable="true" ondragstart="dragId=' +
+                    t.id +
+                    '" onclick="edit(' +
+                    t.id +
+                    ')">' +
+                    (t.done ? '✓ ' : '') +
+                    t.time +
+                    ' ' +
+                    safe(t.title) +
+                    '</button>',
+                )
+                .join('') +
+              '</div>'
+            );
+          }).join('') +
+          '</div><div class="row panel"><small>点击日期添加 · 拖动改期　　🟦 企微日程　🟩 全天事项　🟧 定时事项</small>' +
+          (page ? '' : '<button class="link" onclick="page=1;render()">展开日历 ↗</button>') +
+          '</div></section>'
+        );
+      }
+      function edit(id, n) {
+        const t = by(id) || { title: '', n, time: '' };
+        pop(
+          id === null ? '添加事项' : '编辑事项',
+          `<form><label>事项<input id="title" required autofocus placeholder="例如，和技术核对毛利口径" value="${safe(t.title)}"></label><div class="row"><label>日期<input id="dt" type="date" required value="${iso(t.n)}"></label><label>时间（可选）<input id="tm" type="time" value="${t.time}"></label></div><p class="muted">${t.meet ? '来自企微样例，修改仅在原型生效。' : '仅需输入标题即可保存。'}</p><div class="row">${id === null ? '' : `<button type="button" onclick="finish(${id});modal.close()">${t.done ? '恢复待办' : '标记完成'}</button><button type="button" onclick="modal.close();enter(${id})">进入工作</button>`}<button class="primary">保存</button></div></form>`,
+        );
+        $('form').onsubmit = (e) => {
+          e.preventDefault();
+          let title = $('#title').value.trim();
+          if (!title) return;
+          Object.assign(t, { title, n: offset($('#dt').value), time: $('#tm').value });
+          if (id === null) tasks.push({ ...t, id: uid++ });
+          modal.close();
+          render();
+        };
+      }
+      function imports() {
+        let samples = [
+          { n: 0, title: '向老板汇报', time: '16:00' },
+          { n: 0, title: '运营月报模板交接', time: '14:30' },
+          { n: 3, title: '新品试销复盘', time: '09:00' },
+        ];
+        pop(
+          '企微日程导入预览',
+          '<p>模拟企微日程 · 仅加入本地演示，未连接企业微信。</p>' +
+            samples
+              .map((t, i) => {
+                let exists = tasks.some(
+                  (x) => x.source === i || (x.title === t.title && x.n === t.n && x.time === t.time),
+                );
+                return (
+                  '<label><input type="checkbox" value="' +
+                  i +
+                  '" ' +
+                  (exists ? 'disabled' : 'checked') +
+                  '> ' +
+                  iso(t.n).slice(5) +
+                  ' ' +
+                  t.time +
+                  '　' +
+                  t.title +
+                  (exists ? ' · 已存在' : '') +
+                  '</label>'
+                );
+              })
+              .join('') +
+            '<button class="primary" id="confirm">添加选中日程</button>',
+        );
+        const selected = () => Array.from(modal.querySelectorAll(':checked'));
+        modal.onchange = () => {
+          if ($('#confirm')) $('#confirm').disabled = !selected().length;
+        };
+        modal.onchange();
+        $('#confirm').onclick = () => {
+          for (let x of selected()) tasks.push({ ...samples[x.value], id: uid++, meet: true, source: +x.value });
+          modal.close();
+          day = 0;
+          render();
+        };
+      }
+      function saveFile(name, text) {
+        let a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+        a.download = name + '.md';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 500);
+      }
+      function weekly() {
+        let done = tasks.filter((t) => t.done && t.n >= -4 && t.n <= 2),
+          summary =
+            '本周工作回顾（12 月 21 日至 27 日）\n\n' +
+            (done.length ? done.map((t) => '· ' + t.title).join('\n') : '暂无完成记录。');
+        if (!weekSource) {
+          weekSource = summary;
+          weekDraft = summary;
+        } else if (weekSource !== summary && weekSource === weekDraft) {
+          weekSource = summary;
+          weekDraft = summary;
+        }
+        pop(
+          '周报预览',
+          '<p>仅汇总本周已勾选的事项，可修改后复制。</p><textarea id="week" rows="8" oninput="weekDraft=this.value">' +
+            safe(weekDraft) +
+            '</textarea><div class="row"><button onclick="saveFile(\'本周工作回顾\',$(\'#week\').value)">导出 Markdown</button><button id="copy" class="primary">复制周报</button></div>',
+        );
+        $('#copy').onclick = () => {
+          $('#week').select();
+          $('#copy').textContent = document.execCommand('copy') ? '已复制' : '请按 Ctrl+C 复制';
+        };
+      }
+      let spaces = [
+        {
+          title: '示例企业内部推广与产品适配',
+          sources: ['三部门访谈 · 5 份模拟记录', '产品能力摘要 · 模拟资料'],
+          msgs: [
+            '帮我拆一下员工提到的长期记忆。',
+            '先看看员工每个月要重复做什么。采购需要复用筛选条件，运营需要按固定模板交付报告。报表缺失还得单独解决。\n\n我建议先让员工拿一次满意的分析，试着在下个月复用。哪些条件应该保持，哪些必须重新确认？',
+          ],
+          docs: [
+            '运营月度复盘 · 试点建议\n\n访谈事实（模拟）\n运营每月按固定模板汇报，人工准备需要 2 至 3 天。\n\n产品判断\n先复用上月报告结构，自动更新周期和出货数据。保留每个数字的口径说明，缺少的损益数据交给业务确认。\n\n待验证\n拿一份脱敏模板与人工结果对照，记录准备时长和修订次数。',
+            '需求拆解\n\n1. 采购高频报表覆盖\n核实哪些数据还未接入。\n\n2. 常用分析复用\n固定区域、指标和报告格式，月份动态变化。\n\n3. 个人偏好学习\n先确认账号隔离，再讨论自动记忆。',
+            '',
+          ],
+        },
+        {
+          title: '新品试销跟踪',
+          sources: ['产品中心访谈 · 模拟资料'],
+          msgs: ['新品的口径怎么算？', '先分开总部首次建品与省区首次引进，分别看试销表现。'],
+          docs: [
+            '区分总部新品和省区新品\n\n同一商品第一次进入一个省，不一定是总部新品。',
+            '核实首次上架日期、试销窗口及同类商品基准。',
+            '',
+          ],
+        },
+      ];
+      function openSpace(i) {
+        active = i;
+        doc = 0;
+        go(2);
+      }
+      function create(title) {
+        spaces.push({ title, sources: [], msgs: [], docs: [title, '', ''] });
+        openSpace(spaces.length - 1);
+      }
+      function enter(id) {
+        let t = by(id);
+        if (t.space == null) {
+          t.space = spaces.length;
+          create(t.title);
+        } else openSpace(t.space);
+      }
+      function idea() {
+        pop(
+          '记个想法',
+          '<form><label>想到什么就写什么<input autofocus required placeholder="例如，给采购做一个晨报"></label><button class="primary">开始讨论</button></form>',
+        );
+        $('form').onsubmit = (e) => {
+          e.preventDefault();
+          let s = modal.querySelector('input').value.trim();
+          if (s) {
+            modal.close();
+            create(s);
+          }
+        };
+      }
+      function workspace() {
+        let s = spaces[active];
+        return `<div class="row"><select style="max-width:100%" aria-label="切换工作" onchange="openSpace(+this.value)">${spaces.map((x, i) => '<option value="' + i + '" ' + (i === active ? 'selected' : '') + '>' + safe(x.title) + '</option>').join('')}</select><div class="tools"><button onclick="idea()">＋ 新想法</button><button class="outline" onclick="deep(false)">深度评审</button><button class="primary" onclick="deep(true)">✧ 深度协作</button></div></div>
+<div class="split workspace"><section class="box"><div class="row"><h2>顾问讨论</h2><span class="pill">示例回复 · 无模型调用</span></div><details class="panel"><summary>本次参考资料（${s.sources.length}）</summary>${s.sources.map((x) => '<p>' + safe(x) + '</p>').join('') || '暂未引用资料'}</details>
+<div class="chat panel">${s.msgs.map((m, i) => '<small>' + (i % 2 ? '工作搭档' : '你') + '</small><div class="msg ' + (i % 2 ? '' : 'mine') + '">' + safe(m) + '</div>').join('') || '先说说你的想法，背景可以以后再补。'}</div>
+<textarea id="ask" rows="3" placeholder="继续讨论，或输入一个想法…" oninput="spaces[active].input=this.value">${safe(s.input || '')}</textarea><div class="row"><button onclick="appendMsg()" ${s.msgs.length ? '' : 'disabled'}>引用回答到草稿</button><button class="primary" onclick="send()">发送</button></div></section>
+<section class="box"><div class="row"><h2>工作成果</h2><button class="link" onclick="saveFile('工作草稿',spaces[active].docs[doc])">导出 Markdown ↓</button></div><div class="tabs">${['方案草稿', '需求拆解', '协作成果'].map((x, i) => '<button class="' + (doc === i ? 'on' : '') + '" onclick="doc=' + i + ';render()">' + x + '</button>').join('')}</div>
+<textarea aria-label="编辑草稿" class="paper" placeholder="可以直接写，或引用左侧回答。" oninput="spaces[active].docs[doc]=this.value">${safe(s.docs[doc])}</textarea><small>可直接编辑 · 本轮暂存，刷新前请导出</small></section></div>`;
+      }
+      function send() {
+        let s = spaces[active],
+          q = $('#ask').value.trim();
+        if (!q) return;
+        s.msgs.push(
+          q,
+          /毛利|缺货/.test(q)
+            ? '先区分异常信号和业务原因。用一次异常商品的真实处理过程，核实数据时间、责任人和处理结果。'
+            : /复盘|月报/.test(q)
+              ? '拿上月模板逐列核对。哪些数字能直接取到，哪些需要人工判断？先挑一页做对账。'
+              : '先回想最近一次具体任务。谁在什么时候做了什么？最费时的是找数据、做判断，还是整理交付物？',
+        );
+        s.input = '';
+        render();
+      }
+      function appendMsg() {
+        let s = spaces[active];
+        s.docs[doc] += '\n\n' + s.msgs.at(-1);
+        render();
+      }
+      function deep(team) {
+        let s = spaces[active],
+          opts = ['老板汇报框架', '技术核对清单', 'Demo 故事线'];
+        pop(
+          team ? '选择协作成果' : '深度评审 · 示例',
+          '<p>仅演示交互。不会发送资料或消耗额度。</p>' +
+            (team
+              ? opts
+                  .map((x, i) => '<label><input type="checkbox" checked value="' + i + '"> ' + x + '</label>')
+                  .join('')
+              : '<p>当前主题　' +
+                safe(s.title) +
+                '</p><h3>请再核实三个问题</h3><p>哪条访谈支持这个判断？现有数据能解释原因，还是只能描述现象？如何与人工结果对照？</p>') +
+            '<button id="start" class="primary">' +
+            (team ? '生成示例并追加到协作成果' : '把问题追加到草稿') +
+            '</button>',
+        );
+        $('#start').onclick = () => {
+          let picks = Array.from(modal.querySelectorAll(':checked'));
+          if (team && !picks.length) {
+            $('#start').textContent = '请至少选择一项';
+            return;
+          }
+          if (team) doc = 2;
+          s.docs[doc] +=
+            '\n\n' +
+            (team
+              ? picks
+                  .map(
+                    (x) =>
+                      opts[x.value] +
+                      ' · ' +
+                      s.title +
+                      '\n' +
+                      [
+                        '员工的原任务 → 现有耗时 → 试点范围 → 待批准事项',
+                        '逐项核对时间、统计范围、去重粒度、公式、样例及负责人。',
+                        '复现人工任务 → 展示辅助结果 → 标明缺失项 → 业务确认后导出。',
+                      ][x.value],
+                  )
+                  .join('\n\n')
+              : '评审待确认\n' + modal.querySelector('p:last-of-type').textContent);
+          modal.close();
+          render();
+        };
+      }
+      const articles = [
+        [
+          '当前工作',
+          '保存一次分析，下个月可以直接复用吗？',
+          '用户可以保存常用筛选条件，下次执行前更新统计月份。',
+          '采购反复指定区域，运营每月沿用模板。可以将稳定条件和动态周期分开。',
+          '先用两个月份做对照，检查哪些条件应保留，哪些必须重新确认。',
+        ],
+        [
+          '智能问数',
+          '如何让一条经营结论可以复核',
+          '在结论旁展开取数范围、指标公式和数据时间。',
+          '用商品数差异演示按条码去重与分区域累加的区别。',
+          '选一个品牌和一个月份，与业务同事按相同粒度对账。',
+        ],
+        [
+          '行业应用',
+          '月报制作中最值得自动化的步骤',
+          '案例把报表准备分成取数、核对、解释和排版。',
+          '先复用一页固定表格，再考虑整份报告。',
+          '分别记录各步骤用时。若耗时集中在口径核对，优先改进差异定位。',
+        ],
+        [
+          '产品设计',
+          '一次性查询如何变成常用模板',
+          '保存前展示可调整参数，让用户决定哪些要长期保留。',
+          '默认仅保留条件，避免把旧月份数字当成新结果。',
+          '比较复制对话和复用分析配置各自的修订成本。',
+        ],
+        [
+          '岗位方法',
+          '采购与运营怎样协同处理短供',
+          '采购确认到货，运营再决定是否调整活动。',
+          '缺货提醒需要说明后续行动与责任边界。',
+          '跟踪一个短供案例，检查订单与实际到货能否逐笔对应。',
+        ],
+      ];
+      function news() {
+        let a = articles[story];
+        return (
+          '<div class="row"><h1>每日精选</h1><small>编辑样例 · 全部为虚构选题，未抓取外网</small></div><div class="tabs">' +
+          ['全部', ...articles.map((a) => a[0])]
+            .map(
+              (x, i) =>
+                '<button class="' +
+                (filter === i ? 'on' : '') +
+                '" onclick="filter=' +
+                i +
+                ';story=Math.max(0,filter-1);render()">' +
+                x +
+                '</button>',
+            )
+            .join('') +
+          '</div><div class="split reading"><section class="box">' +
+          articles
+            .map((a, i) =>
+              filter && filter !== i + 1
+                ? ''
+                : '<button class="item ' +
+                  (story === i ? 'chosen' : '') +
+                  '" onclick="story=' +
+                  i +
+                  ';render()"><small>' +
+                  a[0] +
+                  '</small><b>' +
+                  a[1] +
+                  '</b></button>',
+            )
+            .join('') +
+          '</section><section class="box story"><span class="pill">专业解读</span><h2 class="panel">' +
+          a[1] +
+          '</h2><p>' +
+          a[2] +
+          '</p><h3>与当前工作的关系</h3><p>' +
+          a[3] +
+          '</p><div class="tools"><button class="primary" onclick="research()">深度研究</button><button class="outline" onclick="cite()">引用到工作空间</button></div></section></div>'
+        );
+      }
+      function research() {
+        let a = articles[story];
+        pop(
+          '深度研究 · 模拟结果',
+          '<h3 class="panel">' +
+            a[1] +
+            '</h3><p>' +
+            a[4] +
+            '</p><p>证据缺口：尚未核验外部来源。建议先对照原文和业务样例。</p><button class="primary" onclick="modal.close();cite(true)">带研究建议进入工作空间</button>',
+        );
+      }
+      function cite(deep = false) {
+        let a = articles[story];
+        pop(
+          '选择引用目标',
+          '<p>只加入参考资料，保留现有草稿。</p>' +
+            spaces
+              .map((x, i) => '<button class="item" data-target="' + i + '">' + safe(x.title) + '</button>')
+              .join(''),
+        );
+        modal.querySelectorAll('[data-target]').forEach(
+          (btn) =>
+            (btn.onclick = () => {
+              let i = +btn.dataset.target,
+                s = spaces[i],
+                ref = '模拟资讯 · ' + a[1] + ' ' + a[3] + (deep ? ' ' + a[4] : '');
+              if (!s.sources.includes(ref)) s.sources.push(ref);
+              modal.close();
+              openSpace(i);
+              $('details').open = true;
+            }),
+        );
+      }
+      render();
+    </script>
+  </body>
+</html>

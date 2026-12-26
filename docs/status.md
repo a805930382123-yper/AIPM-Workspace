@@ -3,6 +3,8 @@
 <!-- ENG03 inserted:start -->
 ## 当前状态摘要
 
+- **P1a 首页总览与只读日历（2026-12-26）**　工作台 2.0 首批已完成。总览、日周月视图、分源重试与原首页入口通过独立产品和技术验收。资讯卡初载只读，保留手动准备和后台定时抓取。定向 30/30，Edge 五种宽度通过。全仓 1552/1571，与 `6d26a4c` 同为 19 项失败、5 个 lint 错误。尚未部署，未开始手动排期或企微导入。[任务卡](handoffs/P1a-20261226-task.md) · [交接](reports/P1a-20261226-delivery.md) · [验收与已知问题](reports/P1a-20261226-review.md) · [后续方案](reference/workspace-v2/03-transition.md)
+
 - **WK07 存量兼容、集成与交付 — Wiki 资料库 V2.0 全七批收官双路终验 PASS（2026-12-25，`ce9cb28`）**：修复 `v6` 旧库升级自动触发 Wiki Embedding 回填（`2→0`）及 `/api/raw` + `WikiHub` 概览受限会议过滤（保 M04 13/13）；交付 `tests/wk07-upgrade-integration.test.ts` 与 [使用指南](wiki-v2-guide.md)，完成空根与真实 `v6` 升级旧根 S01–S15 六步脚本、116/125 文件备份新根恢复与删库重建、同机性能对照（`sqlite_fts` P95 `34.86 ms` vs `legacy_scan` `171.99 ms`，首页预览 `2,916 B`）。双路独立终验 PASS（17 套 148/148、独立探针 7/7、检索 10/10+10/10、LF 回放 8/8、Edge 双视口 16 全视图 `0px` 溢出，外部调用 0）；本次合并的独立验收待完成。[WK07 卡](handoffs/WK07-20261225-task.md) · [交付](reports/WK07-20261225-delivery.md) · [终验](reports/WK07-20261225-review.md) · [WK05 实测](reports/WK05-20261225-trial.md)
 
 - **WK05 & WK06 智能问答升级与动态知识地图（双路终验 PASS，`e87353d`）**：WK05 交付多轮会话持久化、三模式（`strict_kb`/`kb_first`/`enhanced_research`）、跨客户组合范围与收窄历史 fail-closed 隔离、SSRF 防护、D5 一步保存及 `gpt-6.1-terra` + 真实公网 HTTPS 抽测 PASS；WK06 交付 13→8 业务域、动态子主题、正反链图谱、保 ID 移动与受限零泄露（16 套 110/110、对抗 55/55）。[WK05](reports/WK05-20261225-review.md) · [WK06](reports/WK06-20261225-review.md)

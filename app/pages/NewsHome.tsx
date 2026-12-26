@@ -21,68 +21,79 @@ const status = {
 export const statusLabel = (n: NewsSectionName, s: NewsSection['status']) =>
   n === 'ai' && s === 'empty' ? '暂无可核验内容' : status[s];
 
-export function useToday(ensure: boolean) {
+export function useToday(refreshOnFocus: boolean) {
   const [view, setView] = useState<View | null>(null),
-    [error, setError] = useState('');
-  const current = useRef<View | null>(null),
-    refreshRef = useRef<() => void>(() => {});
+    [error, setError] = useState(''),
+    [preparing, setPreparing] = useState(false);
+  const loadRef = useRef<(prepare?: boolean) => void>(() => {});
   useEffect(() => {
-    current.current = view;
-  }, [view]);
-  useEffect(() => {
-    let active = true,
-      inFlight = false;
-    const load = async (first = false, checkDate = false) => {
-      if (inFlight) return;
-      inFlight = true;
+    let request: AbortController | null = null;
+    let preparingNews = false;
+    const load = async (prepare = false) => {
+      if (preparingNews || (!prepare && request)) return;
+      request?.abort();
+      const controller = new AbortController();
+      request = controller;
+      if (prepare) {
+        preparingNews = true;
+        setPreparing(true);
+      }
       try {
-        let value = await api<View>(
-          first && ensure ? '/api/news/today/ensure' : '/api/news/today',
-          first && ensure ? { method: 'POST', body: '{}' } : undefined,
+        const value = await api<View>(
+          prepare ? '/api/news/today/ensure' : '/api/news/today',
+          prepare ? { method: 'POST', body: '{}', signal: controller.signal } : { signal: controller.signal },
         );
-        if (ensure && checkDate && current.current && value.date !== current.current.date)
-          value = await api<View>('/api/news/today/ensure', { method: 'POST', body: '{}' });
-        if (active) {
-          current.current = value;
+        if (!controller.signal.aborted) {
           setView(value);
           setError('');
         }
       } catch {
-        if (active) setError('资讯状态读取失败，请重新读取。');
+        if (!controller.signal.aborted)
+          setError(prepare ? '今日资讯准备失败，可重试或重新读取状态。' : '资讯状态读取失败，请重新读取。');
       } finally {
-        inFlight = false;
+        if (!controller.signal.aborted) {
+          request = null;
+          if (prepare) {
+            preparingNews = false;
+            setPreparing(false);
+          }
+        }
       }
     };
-    refreshRef.current = () => {
-      void load(false, false);
+    loadRef.current = (prepare) => void load(prepare);
+    const refreshVisible = () => {
+      if (document.visibilityState === 'visible') void load();
     };
-    const onFocus = () => {
-      if (document.visibilityState === 'visible') void load(false, true);
-    };
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') void load(false, true);
-    };
-    if (ensure) {
-      window.addEventListener('focus', onFocus);
-      document.addEventListener('visibilitychange', onVisibility);
+    if (refreshOnFocus) {
+      window.addEventListener('focus', refreshVisible);
+      document.addEventListener('visibilitychange', refreshVisible);
     }
-    void load(true);
+    void load();
     return () => {
-      active = false;
-      refreshRef.current = () => {};
-      window.removeEventListener('focus', onFocus);
-      document.removeEventListener('visibilitychange', onVisibility);
+      request?.abort();
+      loadRef.current = () => {};
+      window.removeEventListener('focus', refreshVisible);
+      document.removeEventListener('visibilitychange', refreshVisible);
     };
-  }, [ensure]);
+  }, [refreshOnFocus]);
   useEffect(() => {
     if (error || !view || !Object.values(view.edition?.sections || {}).some((x) => x.status === 'running')) return;
-    const timer = setTimeout(() => refreshRef.current(), 2000);
+    const timer = setTimeout(() => loadRef.current(), 2000);
     return () => clearTimeout(timer);
   }, [view, error]);
-  return { view, error, setView, setError, refresh: () => refreshRef.current() };
+  return {
+    view,
+    error,
+    setView,
+    setError,
+    refresh: () => loadRef.current(),
+    prepare: () => loadRef.current(true),
+    preparing,
+  };
 }
 export function NewsHome({ onOpen }: { onOpen: () => void }) {
-  const { view, error, refresh } = useToday(true);
+  const { view, error, refresh, prepare, preparing } = useToday(true);
+  const needsPreparation = view && (!view.edition?.sections.fmcg || !view.edition.sections.ai);
   return (
     <section className="panel news-home">
       <div>
@@ -104,9 +115,16 @@ export function NewsHome({ onOpen }: { onOpen: () => void }) {
           ))}
         </div>
       </div>
-      <button className="secondary-button" onClick={onOpen}>
-        阅读资讯
-      </button>
+      <div className="home-heading-actions">
+        <button type="button" className="secondary-button" onClick={onOpen}>
+          阅读资讯
+        </button>
+        {needsPreparation && (
+          <button type="button" className="secondary-button" onClick={prepare} disabled={preparing}>
+            {preparing ? '正在准备今日资讯…' : '准备今日资讯'}
+          </button>
+        )}
+      </div>
     </section>
   );
 }
