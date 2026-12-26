@@ -14,8 +14,10 @@ import {
 } from '../../../services/workspaces/types';
 import { askSpace, exportSpace, getSpace, getSpaceModels, previewSpaceAsk } from '../../api/workspaces';
 import { Icon } from '../../components/Icon';
+import { MemoryPanel } from './MemoryPanel';
 import { SpaceDialog } from './SpaceDialog';
 import { SpaceSources, sourceKey } from './SpaceSources';
+import { useMemory } from './useMemory';
 import { useRecentSpaces } from './useRecentSpaces';
 import { useSpaceSession } from './useSpaceSession';
 
@@ -66,6 +68,7 @@ export function WorkspaceEditor({
   const [localPreview, setLocalPreview] = useState<LocalPreview>();
   const [candidateId, setCandidateId] = useState<string>();
   const [settings, setSettings] = useState(false);
+  const [memoryOpen, setMemoryOpen] = useState(false);
   const [resolve, setResolve] = useState(false);
   const [compareFailure, setCompareFailure] = useState('');
   const [notice, setNotice] = useState('');
@@ -101,6 +104,12 @@ export function WorkspaceEditor({
     ) ??
     defaultOption;
   const sourcesSignature = JSON.stringify(view?.sources);
+  const memory = useMemory(
+    memoryOpen,
+    spaceId,
+    JSON.stringify([view?.revision, sourcesSignature]),
+    Boolean(view && !view.blocked),
+  );
   const contentChanged = Boolean(
     draft && view && (draft.body !== view.draft.body || draft.questions !== view.draft.questions),
   );
@@ -304,6 +313,7 @@ export function WorkspaceEditor({
 
   function previewLocal() {
     if (!isBusinessMode(mode) || spanChanged) return;
+    if (memory.choices.length) void memory.reload();
     const basis =
       [reviewSpan && `草稿选段（${reviewLines}）`, hasText ? '当前讨论输入' : recentRecord && '最近一条有文字的记录']
         .filter(Boolean)
@@ -364,14 +374,27 @@ export function WorkspaceEditor({
             ＋ 新想法
           </button>
           {view && !view.blocked && (
-            <button
-              className="p2-quiet p2-icon"
-              aria-label="空间设置"
-              title="空间设置"
-              onClick={() => setSettings(true)}
-            >
-              <Icon name="settings" />
-            </button>
+            <>
+              <button
+                className="p2-quiet"
+                type="button"
+                aria-haspopup="dialog"
+                onClick={() => {
+                  if (memory.choices.length) void memory.reload();
+                  setMemoryOpen(true);
+                }}
+              >
+                工作记忆
+              </button>
+              <button
+                className="p2-quiet p2-icon"
+                aria-label="空间设置"
+                title="空间设置"
+                onClick={() => setSettings(true)}
+              >
+                <Icon name="settings" />
+              </button>
+            </>
           )}
         </div>
       </header>
@@ -380,6 +403,22 @@ export function WorkspaceEditor({
           spaceId={spaceId}
           onClose={() => setSwitching(false)}
           onOpen={(next) => leave(() => onOpen(next))}
+        />
+      )}
+      {memoryOpen && view && !view.blocked && (
+        <MemoryPanel
+          memory={memory}
+          workspace={view}
+          locked={Boolean(action)}
+          onClose={() => setMemoryOpen(false)}
+          onAttach={async (ref) => {
+            const next = await command({ type: 'attach', ref });
+            return Boolean(
+              next &&
+              !next.blocked &&
+              next.sources.some((item) => !item.unavailable && sourceKey(item.ref) === sourceKey(ref)),
+            );
+          }}
         />
       )}
       {session.error && (
@@ -779,6 +818,19 @@ export function WorkspaceEditor({
             {showLocalPreview && (
               <SpaceDialog title="本机建议预览" onClose={() => setLocalPreview(undefined)}>
                 <p className="p3-preview-basis">使用{localPreview.basis}</p>
+                {memory.hints.length > 0 && !memory.loading && (
+                  <aside className="p4-reminder" aria-label="个人偏好核对">
+                    <h3>个人偏好核对</h3>
+                    <ul>
+                      {memory.hints.map(({ id, text }) => (
+                        <li key={id}>{text}</li>
+                      ))}
+                    </ul>
+                    <button type="button" className="p2-quiet" onClick={() => memory.setChoices([])}>
+                      关闭偏好核对
+                    </button>
+                  </aside>
+                )}
                 <BusinessMarkdown text={localPreview.markdown} />
                 {localBody.length > 60000 && <p role="status">追加后手稿将超过 60,000 字，请先缩短草稿。</p>}
                 {conflict && <p role="status">请先核对草稿的新版本。</p>}

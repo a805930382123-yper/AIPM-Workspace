@@ -91,6 +91,9 @@ import { registerPersonalWeeklyRoutes } from './personal-weekly-api.ts';
 import { createSpaceContext } from '../services/workspaces/context.ts';
 import { WorkspaceStore } from '../services/workspaces/store.ts';
 import { registerWorkspaceRoutes } from './workspaces-api.ts';
+import { MemoryStore } from '../services/memory/store.ts';
+import { registerMemoryRoutes } from './memory-api.ts';
+import { registerResearchRoutes } from './research-api.ts';
 import { WorkAnalysisRuns } from '../services/work-items/analysis-runs.ts';
 import { NewsService } from '../services/news/service.ts';
 import { readNewsSources } from '../services/news/sources.ts';
@@ -459,11 +462,11 @@ registerWorkInsightBoundary(app, (req) => canWriteWeek(req));
 registerLearningMapBoundary(app, (req) => canWriteWeek(req));
 registerPlannerRoutes(app, planner, (req) => canWriteWeek(req));
 registerPersonalWeeklyRoutes(app, personalWeekly);
-registerWorkspaceRoutes(
-  app,
-  new WorkspaceStore(root, createSpaceContext({ visibility, news, planner, weeklyPlans, loadRouting, llmAttempts })),
-  (req) => canWriteWeek(req),
-);
+const spaceSources = { visibility, news, planner, weeklyPlans };
+const spaces = new WorkspaceStore(root, createSpaceContext({ ...spaceSources, loadRouting, llmAttempts }));
+registerWorkspaceRoutes(app, spaces, (req) => canWriteWeek(req));
+registerMemoryRoutes(app, new MemoryStore(root, spaces, spaceSources), (req) => canWriteWeek(req));
+registerResearchRoutes(app, { root, news, spaces }, (req) => canWriteWeek(req));
 app.use(express.json({ limit: '3mb', strict: true }));
 // Resolve a provider only for routes that actually start AI work. A broken optional config file
 // must not prevent the manual workspace or unrelated read APIs from starting/responding.

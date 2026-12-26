@@ -1,0 +1,250 @@
+dialog.p4-dialog {
+  width: min(660px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-elevated);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+dialog.p4-research-dialog {
+  width: min(780px, calc(100vw - 24px));
+}
+
+.p4-dialog::backdrop {
+  background: #1c272160;
+}
+
+.p4-dialog > header {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.p4-dialog > header h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.p4-dialog > header > button {
+  flex: none;
+  min-width: 36px;
+  min-height: 36px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+  font: inherit;
+}
+
+.p4-content,
+.p4-section,
+.p4-items,
+.p4-form,
+.p4-items > li,
+.p4-work-filter,
+.p4-form label {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+
+.p4-content {
+  padding: 14px 16px 18px;
+  gap: 14px;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.p4-content :is(h3, h4, h5, p, ul) {
+  margin: 0;
+}
+
+.p4-content :is(h3, h4) {
+  font-size: 16px;
+}
+
+.p4-content h5 {
+  font-size: 14px;
+}
+
+.p4-content :is(button, select, input, textarea) {
+  max-width: 100%;
+}
+
+.p4-content :is(select, input:not([type='checkbox']), textarea) {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+
+.p4-content :is(button, select, input, textarea, summary, a):focus-visible,
+.p4-dialog > header > button:focus-visible {
+  outline: 2px solid var(--cta);
+  outline-offset: 2px;
+}
+
+.p4-content summary {
+  padding: 5px 0;
+  cursor: pointer;
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+
+.p4-content details[open] > summary {
+  margin-bottom: 5px;
+}
+
+.p4-content :is(.secondary-button, .primary-button) {
+  padding: 5px 10px;
+}
+
+.p4-content button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.p4-content .secondary-button[aria-pressed='true'] {
+  border-color: var(--cta);
+  color: var(--cta);
+}
+
+.p4-note,
+.p4-reminder {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+}
+
+.p4-note,
+.p4-muted {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.p4-reminder {
+  display: grid;
+  justify-items: start;
+  gap: 5px;
+  margin: 0 0 10px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.p4-reminder ul,
+.p4-findings ul,
+.p4-source-issues ul,
+.p4-content .p4-overview {
+  margin: 0;
+  padding-inline-start: 20px;
+}
+
+.p4-bar,
+.p4-actions,
+.p4-inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.p4-bar {
+  justify-content: space-between;
+}
+
+.p4-inline-form {
+  align-items: end;
+}
+
+.p4-inline-form > label,
+.p4-work-filter {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.p4-section {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.p4-items {
+  padding: 0;
+  list-style: none;
+}
+
+.p4-items > li {
+  justify-items: start;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.p4-items > li > :is(details, .p4-form, .p4-note) {
+  width: 100%;
+}
+
+.p4-dialog .p4-content .p4-check {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.p4-check input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--cta);
+}
+
+.p4-event-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+  width: 100%;
+}
+
+.p4-event-actions:has(details[open]) {
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+}
+
+.p4-event-actions details {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.p4-citations {
+  font-size: 13px;
+}
+
+.p4-evidence {
+  white-space: pre-wrap;
+}
+
+@media (max-width: 420px) {
+  .p4-content,
+  .p4-dialog > header {
+    padding-inline: 12px;
+  }
+}

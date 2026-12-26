@@ -54,11 +54,13 @@ export function SpaceSourceActions({
   onOpen,
   compactTitle,
   disabled,
+  verifySource,
 }: {
   source: SpaceRef;
   onOpen: (id: string) => void;
   compactTitle?: string;
   disabled?: boolean;
+  verifySource?: (signal: AbortSignal) => Promise<void>;
 }) {
   const pickerId = useId();
   const [choosing, setChoosing] = useState(false);
@@ -76,6 +78,8 @@ export function SpaceSourceActions({
     setPending(target ? 'attach' : 'open');
     setError('');
     try {
+      if (verifySource) await verifySource(signal);
+      if (signal.aborted) return;
       if (target) {
         const space = await getSpace(target, signal);
         if (signal.aborted) return;

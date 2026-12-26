@@ -1,6 +1,16 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 
-export function SpaceDialog({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) {
+export function SpaceDialog({
+  title,
+  children,
+  onClose,
+  className = '',
+}: {
+  title: string;
+  children: ReactNode;
+  onClose: () => void;
+  className?: string;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   useEffect(() => {
@@ -17,7 +27,7 @@ export function SpaceDialog({ title, children, onClose }: { title: string; child
   return (
     <dialog
       ref={ref}
-      className="p2-dialog"
+      className={`p2-dialog ${className}`.trimEnd()}
       aria-labelledby={titleId}
       onCancel={(event) => {
         event.preventDefault();

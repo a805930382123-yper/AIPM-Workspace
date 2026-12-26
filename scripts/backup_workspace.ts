@@ -9,6 +9,8 @@ import { autoPolicyDirectory } from '../services/wiki/auto-maintenance-policy.ts
 import { autoBlockDirectory } from '../services/wiki/auto-blocks.ts';
 import { autoCommitDirectory, isAutoCommit } from '../services/wiki/auto-commit.ts';
 import { knowledgeConversationDirectory } from '../services/llm/knowledge-conversations.ts';
+import { memoryDirectory } from '../services/memory/record.ts';
+import { researchFile } from '../services/research/record.ts';
 import { workspaceDirectory } from '../services/workspaces/record.ts';
 import { newsCandidateDirectory, pauseRestoredNewsDay } from '../services/automation/pipeline/service.ts';
 
@@ -53,6 +55,8 @@ const excludedState = (file: string) =>
       autoCommitDirectory,
       knowledgeConversationDirectory,
       workspaceDirectory,
+      memoryDirectory,
+      path.posix.dirname(researchFile),
     ].some((dir) => file.startsWith(dir + '/')));
 
 async function walk(root: string): Promise<string[]> {

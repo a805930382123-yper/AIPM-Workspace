@@ -4,6 +4,7 @@ import { ApiError, api, clearLlmConfig, llmConfig, saveLlmConfig, testLlmConfig 
 import { getWikiAutoPolicy, updateWikiAutoPolicy, type AutoWikiMode, type WikiAutoPolicyView } from '../api/wiki';
 import type { ChatTier } from '../../services/llm/provider-router';
 import { useLlmAvailability } from '../hooks/llmAvailability';
+import { MemorySettings } from './workspaces/MemoryPanel';
 
 const autoWikiModeOrder: AutoWikiMode[] = ['auto_wiki', 'note_only', 'local_only'];
 const autoWikiModeLabels: Record<AutoWikiMode, string> = {
@@ -326,6 +327,7 @@ export function SettingsPage({
           <p>{error}</p>
         </div>
       )}
+      <MemorySettings />
       <section className="panel settings-panel">
         <div className="panel-heading">
           <div>

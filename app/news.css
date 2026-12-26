@@ -19,12 +19,22 @@
   margin-top: 12px;
   font-size: 14px;
 }
+.news-home-headlines {
+  display: grid;
+  gap: 5px;
+  margin: 12px 0 0;
+  padding-inline-start: 18px;
+  color: var(--ink-soft);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
 
 .news-page {
   overflow-wrap: anywhere;
 }
 .news-page .page-heading {
   flex-direction: row;
+  flex-wrap: wrap;
   margin-bottom: 16px;
   gap: 12px;
 }

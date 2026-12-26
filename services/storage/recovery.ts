@@ -29,6 +29,8 @@ import { isKnowledgeConversation, knowledgeConversationDirectory } from '../llm/
 import { isPlannerRecord, plannerDirectory, plannerFilename } from '../planner/validation.ts';
 import { isPersonalRecord, personalWeeklyDirectory } from '../planner/personal-record.ts';
 import { isWorkspaceRecord, workspaceDirectory } from '../workspaces/record.ts';
+import { isMemoryRecord, memoryDirectory, memoryFilename } from '../memory/record.ts';
+import { isResearchRecord, researchFile } from '../research/record.ts';
 export type RecoveryIssue = { id: string; kind: string; reason: 'read' | 'parse' | 'shape' | 'directory' };
 const directories = [
   ['wiki', 'knowledge/wiki'],
@@ -42,6 +44,8 @@ const directories = [
   ['planner', plannerDirectory],
   ['personal-weekly', personalWeeklyDirectory],
   ['workspaces', workspaceDirectory],
+  ['memory', memoryDirectory],
+  ['research', path.posix.dirname(researchFile)],
   ['learning-map', 'state/learning-map'],
   ['raw-state', 'state/raw-processing'],
   ['jobs', 'state/extraction-jobs'],
@@ -87,6 +91,8 @@ function validShape(kind: string, v: unknown, id: string) {
   if (kind === 'planner') return id + '.json' === plannerFilename && isPlannerRecord(v);
   if (kind === 'personal-weekly') return isPersonalRecord(v, id);
   if (kind === 'workspaces') return isWorkspaceRecord(v, id);
+  if (kind === 'memory') return id + '.json' === memoryFilename && isMemoryRecord(v);
+  if (kind === 'research') return id + '.json' === path.posix.basename(researchFile) && isResearchRecord(v);
   if (kind === 'commits') return isCommitManifest(x);
   if (kind === 'workflow-commits') return isWorkflowManifest(x);
   if (kind === 'prompt-drafts') return validStoredDraft(v, id);

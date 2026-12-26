@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
+import { readHeadlines } from '../api/memory-research';
+import { useScopedQuery } from '../hooks/useScopedQuery';
 import type { NewsEdition, NewsItem, NewsSectionName, NewsSection } from '../../services/news/types';
 import '../news.css';
 export type View = {
@@ -93,6 +95,12 @@ export function useToday(refreshOnFocus: boolean) {
 }
 export function NewsHome({ onOpen }: { onOpen: () => void }) {
   const { view, error, refresh, prepare, preparing } = useToday(true);
+  const { data: digest } = useScopedQuery(
+    ['research-headlines', view?.date, view?.edition?.updatedAt],
+    ({ signal }) => readHeadlines(signal),
+    { enabled: Boolean(view?.date) },
+  );
+  const headlines = digest?.headlines?.slice(0, 3) ?? [];
   const needsPreparation = view && (!view.edition?.sections.fmcg || !view.edition.sections.ai);
   return (
     <section className="panel news-home">
@@ -114,6 +122,13 @@ export function NewsHome({ onOpen }: { onOpen: () => void }) {
             </span>
           ))}
         </div>
+        {headlines.length > 0 && (
+          <ul className="news-home-headlines" aria-label="近期资讯标题">
+            {headlines.map(({ id, title }) => (
+              <li key={id}>{title}</li>
+            ))}
+          </ul>
+        )}
       </div>
       <div className="home-heading-actions">
         <button type="button" className="secondary-button" onClick={onOpen}>

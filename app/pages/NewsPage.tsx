@@ -21,6 +21,7 @@ import {
 } from './NewsReading';
 import { hasSourceFailure, SourceDiagnosticsSidebar } from './NewsSources';
 import { SpaceSourceActions } from '../components/SpaceSourceActions';
+import { ResearchDialog } from './research/ResearchDialog';
 import '../news.css';
 import { useToday, labels, statusLabel, type View } from './NewsHome';
 export { NewsHome } from './NewsHome';
@@ -118,6 +119,7 @@ export function NewsPage({
   onBack?: () => void;
 }) {
   const { view, error, setView, setError, refresh } = useToday(false);
+  const [researchOpen, setResearchOpen] = useState(false);
   const [history, setHistory] = useState<{ items: Array<{ date: string }>; errors: string[] } | null>(null),
     [selected, setSelected] = useState<string | null>(null),
     [edition, setEdition] = useState<NewsEdition | null>(null),
@@ -482,12 +484,25 @@ export function NewsPage({
           <h1>每日资讯</h1>
           <p className="subheading">来源摘录与分析分开保存，日期以来源为准。</p>
         </div>
-        {onBack && (
-          <button type="button" className="secondary-button" onClick={onBack}>
-            返回工作台
+        <div className="news-inline-actions">
+          <button
+            type="button"
+            className="secondary-button"
+            aria-haspopup="dialog"
+            onClick={() => setResearchOpen(true)}
+          >
+            专题与研究
           </button>
-        )}
+          {onBack && (
+            <button type="button" className="secondary-button" onClick={onBack}>
+              返回工作台
+            </button>
+          )}
+        </div>
       </div>
+      {researchOpen && (
+        <ResearchDialog date={selected ?? undefined} onClose={() => setResearchOpen(false)} onOpenSpace={onOpenSpace} />
+      )}
       <DailyBriefingToolbar
         active={active}
         onTabChange={selectTab}
