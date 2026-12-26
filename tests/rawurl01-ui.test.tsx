@@ -111,7 +111,7 @@ test('RAWURL01 only-link submit uses the import route, shows reading and saves b
     await tab('上传文件');
     await fill(urlInput, 'https://fixture.example/article');
     assert.equal(button('保存并生成 Wiki 草稿'), undefined);
-    await click('从网页导入 Raw');
+    await click('从网页导入并整理');
     assert(button('正在读取网页…').disabled);
     assert.deepEqual(calls, [
       {
@@ -125,6 +125,7 @@ test('RAWURL01 only-link submit uses the import route, shows reading and saves b
             tags: [],
           },
           translateToChinese: true,
+          localOnly: false,
         },
       },
     ]);
@@ -149,20 +150,24 @@ test('RAWURL01 failed webpage retains input, then adding pasted text saves exact
   });
   try {
     await fill(urlInput, 'https://fixture.example/login');
-    await click('从网页导入 Raw');
+    await click('从网页导入并整理');
     assert.match(w.document.body.textContent!, /可以上传文件或粘贴可读取的原文/);
     assert.equal(w.document.querySelector<HTMLInputElement>(urlInput)?.value, 'https://fixture.example/login');
     assert.equal(screen.opened.length, 0);
     await fill('input[data-autofocus]', '资料标题');
     await fill('input[placeholder*="客户访谈"]', '业务来源');
     await fill('textarea', '  正文\n\n第二段  ');
-    await click('仅保存 Raw');
+    await act(async () => w.document.querySelector<HTMLInputElement>('.raw-local-only-choice input')!.click());
+    await click('仅本地归档');
     assert.deepEqual(
       calls.map((call) => call.path),
       ['/api/raw/import', '/api/raw'],
     );
     assert.equal(calls[1].body.body, '  正文\n\n第二段  ');
     assert.equal(calls[1].body.url, 'https://fixture.example/login');
+    assert.equal(calls[1].body.localOnly, true);
+    assert.deepEqual(screen.committed, [fixture]);
+    assert.deepEqual(screen.opened, [fixture]);
     assert.equal(screen.generated.length, 0);
   } finally {
     await screen.close();
@@ -184,15 +189,18 @@ test('RAWURL01 file remains visible across tabs, and a failed upload does not fa
     Object.defineProperty(picker, 'files', { value: [file], configurable: true });
     await act(async () => picker.dispatchEvent(new w.Event('change', { bubbles: true })));
     await tab('粘贴文本');
-    assert.match(w.document.querySelector('.file-picked')!.textContent!, /本次使用文件 fixture.txt/);
-    await click('仅保存 Raw');
+    assert.match(w.document.querySelector('.file-picked')!.textContent!, /fixture\.txt/);
+    assert.doesNotMatch(w.document.body.textContent!, /本次使用已粘贴的正文/);
+    await click('导入资料');
     assert.equal(calls.length, 1);
     assert.equal(calls[0].path, '/api/raw/import');
     assert.equal(calls[0].body.get('file').name, 'fixture.txt');
     assert.equal(calls[0].body.get('body'), null);
     assert.equal(screen.committed.length, 0);
     assert.match(w.document.body.textContent!, /该原件不能解析/);
-    await click('移除文件');
+    await act(async () =>
+      w.document.querySelector<HTMLButtonElement>('button[aria-label="移除 fixture.txt"]')!.click(),
+    );
     assert.match(w.document.body.textContent!, /本次使用已粘贴的正文/);
     assert.equal(w.document.querySelector('textarea')?.value, '已粘贴正文');
   } finally {

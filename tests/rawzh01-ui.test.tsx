@@ -130,7 +130,7 @@ test('RAWZH01 surfaces an import response startup failure even before a translat
       Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value')!.set!.call(url, raw.url);
       url.dispatchEvent(new w.Event('input', { bubbles: true }));
     });
-    await click('从网页导入 Raw');
+    await click('从网页导入并整理');
     await tick(() => w.document.body.textContent!.includes('原始资料已保存，中文翻译未完成。'));
     assert.equal(w.document.querySelector('.raw-body')!.textContent, raw.body);
     await click('重试翻译');

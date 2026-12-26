@@ -129,6 +129,7 @@ export type KnowledgeAnswer<Kind extends AnswerSectionKind = Exclude<AnswerSecti
   updatedAt: string;
   provider: { name: string; model: string };
   attempts: number;
+  retryUsed?: true;
   candidateWikiIds: string[];
   readWiki: WikiRecord[];
   wikiRetrieval?: RetrievalStatus & Pick<RetrievedKnowledgeContext, 'context'>;
@@ -201,6 +202,7 @@ function validAnswer(v: unknown): v is ScopedKnowledgeAnswer {
     Array.isArray(v.manualWikiIds) &&
     Number.isInteger(v.attempts) &&
     v.attempts >= 0 &&
+    (v.retryUsed === undefined || v.retryUsed === true) &&
     Array.isArray(v.saves) &&
     v.saves.every(
       (s: unknown) =>
@@ -916,6 +918,18 @@ export class KnowledgeAnswerService {
         conversation.currentScope = currentScope;
         conversation.turns.push(this.conversationTurn(answer, currentScope, currentMode));
         await this.conversations.put(conversation);
+      } else if (
+        input.retry === true &&
+        answer.retryUsed &&
+        prior === conversation.turns.at(-1) &&
+        (prior.updatedAt !== answer.updatedAt || prior.status !== answer.status)
+      ) {
+        conversation.turns[conversation.turns.length - 1] = this.conversationTurn(
+          answer,
+          prior.scopeSnapshot,
+          prior.mode,
+        );
+        await this.conversations.put(conversation);
       }
       return answer;
     });
@@ -928,6 +942,7 @@ export class KnowledgeAnswerService {
     const narrowed = hasAnswerScope(scope);
     return runAnswerOperation(this.file(input.requestId), async () => {
       let r = await this.get(input.requestId);
+      let historyConversation = conversation;
       if (r) {
         if (
           r.question !== input.question.trim() ||
@@ -936,7 +951,24 @@ export class KnowledgeAnswerService {
           JSON.stringify(r.scope ?? defaultAnswerScope) !== JSON.stringify(scope)
         )
           throw new KnowledgeAnswerError('ANSWER_KEY_MISMATCH', '同一请求标识不能用于不同的问题、对话、模式或范围。');
-        if (conversation || !input.retry || r.status !== 'failed') return (await this.read(r.id))!;
+        if (!input.retry || r.status !== 'failed' || (conversation && (input.retry !== true || r.retryUsed)))
+          return (await this.read(r.id))!;
+        if (conversation) {
+          if (
+            conversation.turns.at(-1)?.requestId !== r.id ||
+            conversation.currentMode !== mode ||
+            JSON.stringify(conversation.currentScope) !== JSON.stringify(scope)
+          ) {
+            throw new KnowledgeAnswerError(
+              'ANSWER_RETRY_CONTEXT_CHANGED',
+              '只能按原模式和范围重试当前对话的最后一轮。',
+            );
+          }
+          await this.read(r.id);
+          historyConversation = { ...conversation, turns: conversation.turns.slice(0, -1) };
+        }
+      } else if (conversation && input.retry === true) {
+        throw new KnowledgeAnswerError('ANSWER_MISSING', '找不到可重试的回答。', 404);
       }
       const provider = this.deps.provider();
       if (!provider)
@@ -970,6 +1002,12 @@ export class KnowledgeAnswerService {
           ...(conversation ? { conversationId: conversation.conversationId, turnId: input.requestId } : {}),
         };
         await this.put(r);
+      } else if (conversation) {
+        r.retryUsed = true;
+        r.status = 'running';
+        r.stage = 'retrieving';
+        delete r.error;
+        await this.put(r);
       }
       try {
         const access = narrowed
@@ -978,7 +1016,7 @@ export class KnowledgeAnswerService {
             ? await inspectAnswerScope(this.deps.wiki, this.deps.raws, scope).catch(() => undefined)
             : undefined;
         const scoped = narrowed ? access : undefined;
-        const history = await this.history(conversation, scope, mode, scoped);
+        const history = await this.history(historyConversation, scope, mode, scoped);
         if (conversation) r.historyContextSummary = history.summary;
         const noAuthorizedTargets =
           scoped &&
@@ -1156,7 +1194,7 @@ export class KnowledgeAnswerService {
           }
           if (
             conversation &&
-            JSON.stringify((await this.history(conversation, scope, mode, currentAccess)).context) !==
+            JSON.stringify((await this.history(historyConversation, scope, mode, currentAccess)).context) !==
               JSON.stringify(history.context)
           )
             throw new KnowledgeAnswerError('ANSWER_HISTORY_CHANGED', '对话历史依据已变化，请重新提问。');

@@ -423,7 +423,7 @@ test('RAWOCR03 committed webpage derivative failure opens the existing Raw witho
       );
       field.dispatchEvent(new w.Event('input', { bubbles: true }));
     });
-    await click('从网页导入 Raw');
+    await click('从网页导入并整理');
     assert.deepEqual(committed, [saved]);
     assert.ok(w.document.body.textContent?.includes('正文已保存，图片解析记录未完成'));
     assert.ok(w.document.body.textContent?.includes('图片派生记录写入失败，请打开已保存资料核对。'));

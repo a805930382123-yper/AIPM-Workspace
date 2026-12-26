@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { JSDOM } from 'jsdom';
+import type { LearningMapView } from '../services/wiki/learning-map';
 
 const { window } = new JSDOM('<div id="root"></div>', { url: 'http://localhost', pretendToBeVisual: true });
 const document = window.document;
@@ -155,6 +156,14 @@ test('壳层导航保持唯一空胶囊，快速捕获保留键盘、回执与�
       return Response.json({ id: 'captured', title: '现场速记', sourceType: 'note', sourceName: '测试', tags: [] });
     if (refreshFails && path === '/api/raw?summary=true') return new Response(null, { status: 503 });
     if (path === '/api/meeting-catalog') return Response.json({ types: [], tags: [] });
+    if (path === '/api/wiki-learning-map')
+      return Response.json({
+        revision: 0,
+        steps: [],
+        summary: { completedSteps: 0, totalSteps: 4, learnedCount: 0, totalVisibleCount: 0 },
+        resumeTarget: null,
+        stockoutTarget: null,
+      } satisfies LearningMapView);
     return Response.json({ items: [] });
   });
   await act(async () => root.render(<App />));

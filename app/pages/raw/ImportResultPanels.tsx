@@ -160,8 +160,8 @@ export function ResultPanel({
             ? '已仅本地归档：扫描 PDF 原件已保存（未调用外部模型）'
             : '已仅本地归档：正文与原件已保存（未调用外部模型）'
           : scanned
-            ? '导入成功：扫描 PDF 原件已保存，自动处理已启动'
-            : '导入成功：正文与原件已保存，本地索引与后台整理已启动'}
+            ? '导入成功：扫描 PDF 原件已保存'
+            : '导入成功：正文与原件已保存'}
       </div>
       <ul className="result-list">
         <li>
@@ -177,7 +177,7 @@ export function ResultPanel({
           <span>
             {localOnly
               ? '仅本地归档（仅建本地检索索引，零外部模型调用）'
-              : '自动建立本地索引与后台来源笔记整理（不自动写入正式 Wiki）'}
+              : '保存后建立本地索引，后台整理遵循 Wiki 自动维护策略。正式 Wiki 自动写入须启用并授权「全自动维护 Wiki」。'}
           </span>
         </li>
         <li>
@@ -279,7 +279,7 @@ export function BatchResultPanel({
           : `批量导入部分完成：成功 ${succeeded}，失败 ${failed}（共 ${items.length} 个文件）`}
       </div>
       <div className="batch-summary-bar">
-        <span>{localOnly ? '模式：仅本地归档（不调用外部模型）' : '模式：保存后自动建立本地索引并启动后台整理'}</span>
+        <span>{localOnly ? '模式：仅本地归档（不调用外部模型）' : '后台整理遵循 Wiki 自动维护策略'}</span>
         <button type="button" className="text-button" disabled={refreshing} onClick={onRefresh}>
           {refreshing ? '正在刷新…' : '刷新进度'}
         </button>

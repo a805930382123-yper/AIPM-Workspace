@@ -1,5 +1,5 @@
 import type { RawCitationTarget } from '../../components/WikiQuestionPanel';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLlmDisabled } from '../../hooks/llmAvailability';
 import type { ExtractionJob, Raw, RawTranslation, RawProcessingState, RawReference, Wiki } from '../../api';
 import {
@@ -278,10 +278,13 @@ export function useRawDetail({
   const [indexReload, setIndexReload] = useState(0);
   const indexRebuildGeneration = useRef(0);
   const pipelineGeneration = useRef(0);
+  const shouldPollPipeline = !meetingOnly && isDetailPipelineActive(pipelineStatus);
   const pipelineActiveRef = useRef(false);
-  pipelineActiveRef.current = isDetailPipelineActive(pipelineStatus);
   const onPipelineStatusChangeRef = useRef(onPipelineStatusChange);
-  onPipelineStatusChangeRef.current = onPipelineStatusChange;
+  useLayoutEffect(() => {
+    pipelineActiveRef.current = shouldPollPipeline;
+    onPipelineStatusChangeRef.current = onPipelineStatusChange;
+  }, [shouldPollPipeline, onPipelineStatusChange]);
   const applyPipelineStatus = (targetId: string, next: RawPipelineStatus) => {
     setPipelineStatus(next);
     setIndexStatus(next.indexStatus);
@@ -359,7 +362,6 @@ export function useRawDetail({
     };
   }, [meetingOnly, item.id, item.bodySha256, item.bodyRevision, indexReload]);
 
-  const shouldPollPipeline = !meetingOnly && isDetailPipelineActive(pipelineStatus);
   useEffect(() => {
     if (!shouldPollPipeline) return;
     const generation = pipelineGeneration.current;

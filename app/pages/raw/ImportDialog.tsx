@@ -476,7 +476,7 @@ export function ImportDialog({
         <div>
           <p className="eyebrow">{prefill ? '重新导入 Raw' : '新建 Raw'}</p>
           <h2 id="import-title">{prefill ? `重新导入「${prefill.title}」` : '导入原始资料'}</h2>
-          <p>默认保存后自动建立本地检索索引并启动后台整理；勾选「仅本地归档」则不调用外部模型。</p>
+          <p>原始正文按输入保存，AI 整理结果另存为来源笔记。正式 Wiki 自动写入须启用并授权「全自动维护 Wiki」。</p>
         </div>
         <button className="icon-button" aria-label="关闭" disabled={saving} onClick={onClose}>
           ×
@@ -703,7 +703,7 @@ export function ImportDialog({
                   <span className="field-hint">
                     支持 Markdown（.md/.markdown）、TXT（.txt，严格 UTF-8）、DOCX、PDF；单个文件上限 {MAX_UPLOAD_MIB}{' '}
                     MiB，提取正文上限 {MAX_BODY_CHARS.toLocaleString()} 字符。扫描版 PDF 默认自动识别前 10
-                    页，其余页可按需续识。
+                    页，其余页可按需续识。加密 PDF 暂不支持。
                   </span>
                 </div>
               )}
@@ -766,10 +766,10 @@ export function ImportDialog({
                 {localOnly
                   ? '零外部模型调用 · 仅建立本地检索索引'
                   : pdfOnlySingle
-                    ? '保存后自动索引，扫描 PDF 默认识别前 10 页，不自动写正式 Wiki'
+                    ? '启用自动识别时，扫描 PDF 默认识别前 10 页'
                     : files.length > 1
-                      ? '批量保存后逐条建立本地索引并启动后台整理'
-                      : '保存后自动建立本地索引并启动后台整理，不自动写正式 Wiki'}
+                      ? '批量保存后逐条建立本地索引，后台整理遵循 Wiki 自动维护策略'
+                      : '保存后建立本地索引，后台整理遵循 Wiki 自动维护策略'}
               </span>
               <div>
                 <button type="button" className="secondary-button" onClick={onClose} disabled={saving}>

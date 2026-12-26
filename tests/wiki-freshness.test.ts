@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { RawStore } from '../services/raw/store.ts';
+import type { EmbeddingProvider } from '../services/search/embedding-provider.ts';
 import { WikiSearchIndexer } from '../services/search/indexer.ts';
 import { setEmbeddingLock } from '../services/search/sqlite-store.ts';
 import {
@@ -24,9 +25,9 @@ function markdown(id: string, extra: string) {
   return `---\nid: ${id}\nunknown_when: 2025-12-01\ntitle: 测试公司知识\nunknown_mapping: {a: 1, b: [x, y]}\ntype: entity\ncategory: company_business\ndomain: fmcg\nsources: []\ntags: []\naliases: []\nknowledge_status: needs_verification\nconfidence: low\nsource_level: D\nreview_status: reviewed\ncreated: '2026-11-25T00:00:00.000Z'\nupdated: '2026-11-26T00:00:00.000Z'\nrevision: 1\n${extra}---\n# 测试公司知识\n\n${body}`;
 }
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, embeddingOptions?: ConstructorParameters<typeof WikiSearchIndexer>[1]) {
   const root = await mkdtemp(path.join(tmpdir(), 'aipm-wiki-freshness-'));
-  const index = new WikiSearchIndexer(root);
+  const index = new WikiSearchIndexer(root, embeddingOptions);
   const dir = path.join(root, 'knowledge', 'wiki');
   await mkdir(dir, { recursive: true });
   t.after(async () => {
@@ -136,11 +137,38 @@ test('Wiki reads strict date scalars and explicit edits preserve unknown values,
   assert.deepEqual(await index.reviewQueue('2026-11-26'), []);
 });
 
-test('schema 1 upgrades cached records, embedding vectors and UTF-16 coordinates together', async (t) => {
-  const { index, file } = await fixture(t);
+test('schema 1 upgrades to 7 and preserves vectors and UTF-16 coordinates without automatic embedding', async (t) => {
+  const searchEngine = process.env.SEARCH_ENGINE;
+  process.env.SEARCH_ENGINE = 'hybrid';
+  t.after(() => {
+    if (searchEngine === undefined) delete process.env.SEARCH_ENGINE;
+    else process.env.SEARCH_ENGINE = searchEngine;
+  });
+  const values = new Float32Array([0.25, 0.75]);
+  const usage = { provider: 'test', model: 'test', durationMs: 0 };
+  const dispatched: string[] = [];
+  const provider: EmbeddingProvider = {
+    providerName: 'test',
+    modelName: 'test',
+    identity: 'test',
+    configuredDimensions: 2,
+    batchSize: 32,
+    getVersionKey: () => 'test-v1',
+    embedTexts: async (texts) => {
+      dispatched.push(...texts);
+      return { vectors: texts.map(() => values), dimensions: 2, usage: { ...usage, inputCount: texts.length } };
+    },
+    embedQuery: async () => assert.fail('Migration must never embed a query'),
+  };
+  let configured = false;
+  const { index, file } = await fixture(t, {
+    provider: async () => (configured ? provider : null),
+    authorize: async () => {},
+  });
   await writeFile(file(first), markdown(first, 'last_verified_at: 2024-02-29\nreview_cycle_days: 90\n'));
+  await writeFile(file(second), markdown(second, '').replace(body, '待回填的原有资料。'));
   await index.rebuildAll();
-  const vector = Buffer.from(new Float32Array([0.25, 0.75]).buffer);
+  const vector = Buffer.from(values.buffer);
   index.read((db) => {
     setEmbeddingLock(db, {
       provider: 'test',
@@ -150,8 +178,13 @@ test('schema 1 upgrades cached records, embedding vectors and UTF-16 coordinates
       dimensions: 2,
       version: 'test-v1',
     });
-    db.prepare('UPDATE chunks SET embedding = ?, embedding_ver = ?').run(vector, 'test-v1');
-    db.exec(`DROP TABLE wiki_catalog;
+    db.prepare('UPDATE chunks SET embedding = ?, embedding_ver = ? WHERE page_id = ?').run(vector, 'test-v1', first);
+    db.exec(`DROP TABLE raw_vectors;
+      DROP TABLE raw_chunks_vocab;
+      DROP TABLE raw_chunks_fts;
+      DROP TABLE raw_chunks;
+      DROP TABLE raw_docs;
+      DROP TABLE wiki_catalog;
       DROP TABLE relations;
       DROP TABLE wiki_link_mentions;
       DROP INDEX idx_pages_link_title;
@@ -161,6 +194,7 @@ test('schema 1 upgrades cached records, embedding vectors and UTF-16 coordinates
       ALTER TABLE pages DROP COLUMN source_published_at;
       ALTER TABLE pages DROP COLUMN review_cycle_days;
       ALTER TABLE pages DROP COLUMN review_trigger_checkpoint;
+      DELETE FROM meta WHERE key = 'defer_vector_backfill';
       UPDATE meta SET value = '1' WHERE key = 'schema_version'`);
   });
   const indexedContent = () =>
@@ -171,15 +205,26 @@ test('schema 1 upgrades cached records, embedding vectors and UTF-16 coordinates
   const before = indexedContent();
   const bytes = await readFile(file(first));
   await index.close();
+  configured = true;
   assert.equal(await index.reconcileOnStartup(), true);
   assert.equal(
     index.read((db) => db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").pluck().get()),
-    '6',
+    '7',
+  );
+  assert.equal(index.getEmbeddingStatus().isBackfilling, false);
+  assert.deepEqual(dispatched, []);
+  assert.equal(
+    index.read((db) => db.prepare('SELECT COUNT(*) FROM raw_chunks').pluck().get()),
+    0,
   );
   assert.deepEqual(indexedContent(), before);
   assert.deepEqual(await readFile(file(first)), bytes);
-  const [row] = await index.reviewQueue('2024-05-29');
+  const row = (await index.reviewQueue('2024-05-29')).find((row) => row.pageId === first)!;
   assert.deepEqual([row.pageId, row.lastVerifiedAt, row.dueOn, row.status], [first, '2024-02-29', '2024-05-29', 'due']);
+  await index.backfillMissingEmbeddings();
+  assert.equal(dispatched.length, 1);
+  assert.match(dispatched[0], /待回填的原有资料。/u);
+  assert.equal(index.getEmbeddingStatus().pendingChunks, 0);
 });
 
 test('review projection follows incremental changes and restores from Markdown plus atomic state after database loss', async (t) => {

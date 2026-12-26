@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { JSDOM } from 'jsdom';
 import type { RawDraftView as DraftView, Raw } from '../app/api';
+import type { RawNoteResponse } from '../app/api/wiki';
 
 const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
   url: 'http://localhost/',
@@ -283,6 +284,35 @@ function stubFetch(
     if (url === '/api/llm/config') return reply(config);
     if (url === '/api/raw?summary=true') return reply({ items: [makeRaw()] });
     if (url === '/api/raw-processing') return reply({ items: [] });
+    if (url === `/api/raw/${makeRaw().id}/note`) {
+      const { id: rawId, bodySha256, importedAt: updatedAt } = makeRaw();
+      return reply({
+        note: null,
+        status: {
+          contractVersion: 1,
+          rawId,
+          bodySha256,
+          bodyRevision: 0,
+          localOnly: false,
+          strategy: null,
+          indexStatus: {
+            rawId,
+            bodySha256,
+            bodyRevision: 0,
+            ftsStatus: 'ready',
+            vectorStatus: 'disabled',
+            chunkCount: 1,
+            vectorChunkCount: 0,
+            unlocatedPages: [],
+            updatedAt,
+          },
+          noteStatus: 'idle',
+          wikiMaintenanceStatus: 'idle',
+          availableActions: [],
+          updatedAt,
+        },
+      } satisfies RawNoteResponse);
+    }
     if (url === '/api/stats')
       return reply({
         rawCount: 1,
@@ -657,6 +687,12 @@ test('B04 Raw 详情：五种状态与 AI 整理/取消/继续审核入口', asy
   );
   try {
     assert.match(mounted.container.innerHTML, /未处理/);
+    assert.match(mounted.container.textContent!, /已可检索问答/);
+    assert.equal(
+      stub.calls.some((call) => call.method === 'POST'),
+      false,
+      '旧手工整理必须显式启动',
+    );
     await click(required(byText('整理到知识库', mounted.container), 'Raw 整理入口'));
     const extract = stub.calls.find((call) => call.url.endsWith('/extract'));
     assert.ok(extract, '必须调用 POST /api/raw/:id/extract');

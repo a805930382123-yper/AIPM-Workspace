@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { JSDOM } from 'jsdom';
+import type { KnowledgeAskInput, KnowledgeConversationDetail, ScopedKnowledgeAnswer } from '../app/api/llm';
 const dom = new JSDOM('<main></main>', { url: 'http://localhost/' });
 for (const [name, value] of Object.entries({
   window: dom.window,
@@ -13,6 +14,7 @@ for (const [name, value] of Object.entries({
 const { act, createElement: h } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { WikiQuestionPanel } = await import('../app/components/WikiQuestionPanel');
+const { LlmAvailabilityProvider } = await import('../app/hooks/llmAvailability');
 const { ProductBlueprintPage } = await import('../app/pages/ProductBlueprintPage');
 const { ToastProvider, FloatingToastViewport } = await import('../app/motion');
 const noop = () => {};
@@ -24,25 +26,49 @@ const click = async (label: string) => {
 };
 test.after(() => dom.window.close());
 test('问答状态更新后，行内引用展开对应的逐字引文和实际读取范围', async (t) => {
-  let status = 'partial';
-  t.mock.method(globalThis, 'fetch', async () =>
-    Response.json({
-      id: 'answer-1',
-      question: '本周情况？',
-      status,
-      sections: [{ id: 's', kind: 'inference', text: '本周结论', citationIds: ['c'] }],
-      citations: [{ id: 'c', kind: 'raw', title: '周报', quote: '逐字摘录', recordId: 'raw-1', start: 0, end: 4 }],
-      candidateWikiIds: [],
-      readWiki: [],
-      readRaw: [],
-      usedWikiIds: [],
-      usedRawIds: ['raw-1'],
-      independentRawIds: ['raw-1'],
-      manualWikiIds: [],
-      saves: [],
-      attempts: 1,
-    }),
-  );
+  const bodySha256 = 'a'.repeat(64);
+  const answer: ScopedKnowledgeAnswer = {
+    version: 1,
+    id: 'answer-1',
+    revision: 1,
+    question: '本周情况？',
+    status: 'partial',
+    createdAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+    provider: { name: 'fixture', model: 'fixture' },
+    sections: [{ id: 's', kind: 'inference', text: '本周结论', citationIds: ['c'] }],
+    citations: [
+      {
+        id: 'c',
+        kind: 'raw',
+        title: '周报',
+        quote: '逐字摘录',
+        recordId: 'raw-1',
+        start: 0,
+        end: 4,
+        bodySha256,
+        rawIds: ['raw-1'],
+        manualWikiIds: [],
+      },
+    ],
+    candidateWikiIds: [],
+    readWiki: [],
+    readRaw: [],
+    rawSnapshots: [{ id: 'raw-1', bodySha256 }],
+    usedWikiIds: [],
+    usedRawIds: ['raw-1'],
+    independentRawIds: ['raw-1'],
+    manualWikiIds: [],
+    saves: [],
+    attempts: 1,
+  };
+  t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL) => {
+    const path = String(input);
+    if (path === '/api/knowledge/answers/current') return Response.json(answer);
+    if (path.startsWith('/api/knowledge/answers?')) return Response.json({ items: [], latestSuccessfulId: null });
+    if (path === '/api/knowledge/conversations') return Response.json({ items: [] });
+    return new Response(null, { status: 404 });
+  });
   const root = createRoot(document.querySelector('main')!);
   const render = (reviewChange: number) =>
     act(async () =>
@@ -51,7 +77,8 @@ test('问答状态更新后，行内引用展开对应的逐字引文和实际�
   try {
     await render(0);
     assert.match(text(), /部分回答/);
-    status = 'completed';
+    answer.status = 'completed';
+    answer.revision++;
     await render(1);
     assert.match(text(), /回答完成/);
     const link = document.querySelector<HTMLAnchorElement>('.answer-inline-citations a')!;
@@ -76,6 +103,147 @@ test('问答状态更新后，行内引用展开对应的逐字引文和实际�
     await act(async () => root.unmount());
   }
 });
+test('失败的会话尾轮仅在原会话、模式和资料范围可明确重试', async (t) => {
+  const conversationId = '11111111-1111-4111-8111-111111111101';
+  const otherId = '11111111-1111-4111-8111-111111111102';
+  const id = '11111111-1111-4111-8111-111111111103';
+  const rawId = '11111111-1111-4111-8111-111111111104';
+  const timestamp = '2026-12-01T00:00:00.000Z';
+  const scope = { preset: 'custom' as const, rawIds: [rawId] };
+  let answer: ScopedKnowledgeAnswer = {
+    version: 1,
+    id,
+    conversationId,
+    turnId: id,
+    question: '本周渠道补货情况？',
+    revision: 2,
+    status: 'failed',
+    stage: 'failed',
+    mode: 'strict_kb',
+    scope,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    provider: { name: 'fixture', model: 'fixture' },
+    attempts: 1,
+    candidateWikiIds: [],
+    readWiki: [],
+    readRaw: [],
+    rawSnapshots: [],
+    sections: [],
+    citations: [],
+    usedWikiIds: [],
+    usedRawIds: [],
+    independentRawIds: [],
+    manualWikiIds: [],
+    saves: [],
+  };
+  const primary: KnowledgeConversationDetail['conversation'] = {
+    version: 1,
+    conversationId,
+    title: '渠道补货对话',
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    currentMode: 'strict_kb',
+    currentScope: scope,
+    turns: [],
+  };
+  const other = { ...primary, conversationId: otherId, title: '另一个客户对话' };
+  const requests: KnowledgeAskInput[] = [];
+  let modelAvailable = true;
+  t.mock.method(globalThis, 'fetch', async (url: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(url);
+    if (path === '/api/llm/availability') return Response.json({ heavy: { available: modelAvailable } });
+    if (path === '/api/knowledge/conversations')
+      return Response.json({
+        items: [
+          { ...primary, turnCount: 1 },
+          { ...other, turnCount: 0 },
+        ],
+      });
+    if (path === `/api/knowledge/conversations/${conversationId}`) {
+      return Response.json({
+        conversation: {
+          ...primary,
+          turns: [
+            {
+              turnId: id,
+              requestId: id,
+              answerId: id,
+              status: answer.status,
+              question: answer.question,
+              mode: 'strict_kb',
+              scopeSnapshot: primary.currentScope,
+              createdAt: timestamp,
+              updatedAt: timestamp,
+              permissionVerifiedAt: timestamp,
+              answerPreview: '',
+              citationRefs: [],
+            },
+          ],
+        },
+        answers: { [id]: answer },
+        unavailableTurns: {},
+      } satisfies KnowledgeConversationDetail);
+    }
+    if (path === `/api/knowledge/conversations/${otherId}`)
+      return Response.json({ conversation: other, answers: {}, unavailableTurns: {} });
+    if (path.startsWith('/api/knowledge/answers?')) return Response.json({ items: [], latestSuccessfulId: null });
+    if (path === '/api/knowledge/answers' && init?.method === 'POST') {
+      requests.push(JSON.parse(String(init.body)));
+      answer = { ...answer, retryUsed: true, attempts: 2 };
+      return Response.json(answer);
+    }
+    return new Response(null, { status: 404 });
+  });
+
+  const storageKey = 'aipm.wk05.activeConversationId';
+  window.sessionStorage.setItem(storageKey, conversationId);
+  const root = createRoot(document.querySelector('main')!);
+  const retryLabel = '明确重试本次问题';
+  const retryButton = () => [...document.querySelectorAll('button')].find((item) => item.textContent === retryLabel);
+  const selectConversation = async (title: string) => {
+    const button = [...document.querySelectorAll<HTMLButtonElement>('.wk05-conv-select')].find((item) =>
+      item.textContent?.startsWith(title),
+    );
+    assert.ok(button, title);
+    await act(async () => button.click());
+  };
+  try {
+    await act(async () =>
+      root.render(
+        h(LlmAvailabilityProvider, {
+          children: h(WikiQuestionPanel, { onOpenWiki: noop, onOpenRaw: noop, onOpenDraft: noop }),
+        }),
+      ),
+    );
+    assert.equal(retryButton()?.disabled, false);
+    assert.deepEqual(requests, []);
+    await click('知识库优先');
+    assert.equal(retryButton(), undefined);
+    await click('严格知识库');
+    await click('全库');
+    assert.equal(retryButton(), undefined);
+    await selectConversation(other.title);
+    assert.equal(retryButton(), undefined);
+    await selectConversation(primary.title);
+    modelAvailable = false;
+    await act(async () => window.dispatchEvent(new dom.window.Event('focus')));
+    assert.equal(retryButton()?.disabled, true);
+    await click(retryLabel);
+    assert.deepEqual(requests, []);
+    modelAvailable = true;
+    await act(async () => window.dispatchEvent(new dom.window.Event('focus')));
+    await click(retryLabel);
+    assert.deepEqual(requests, [
+      { requestId: id, question: answer.question, retry: true, mode: 'strict_kb', scope, conversationId },
+    ]);
+    assert.equal(retryButton(), undefined);
+  } finally {
+    await act(async () => root.unmount());
+    window.sessionStorage.removeItem(storageKey);
+  }
+});
+
 test('构想五区的滑块跟随选中项，逐条忽略或采纳后仅收起对应草稿并显示回执', async (t) => {
   const id = '11111111-1111-4111-8111-111111111111';
   const path = '/api/product-blueprints/' + id;

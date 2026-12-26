@@ -81,9 +81,7 @@ const tick = async (check: () => boolean) => {
 test('PDF01 scanned file saves the Raw and offers page reading without starting legacy extraction', async () => {
   const native = globalThis.fetch,
     posts: string[] = [];
-  let generated = 0,
-    committed: Raw | undefined,
-    opened: Raw | undefined;
+  let committed: Raw | undefined, opened: Raw | undefined;
   globalThis.fetch = async (input, init) => {
     if (init?.method === 'POST') posts.push(String(input));
     return response(
@@ -108,9 +106,7 @@ test('PDF01 scanned file saves the Raw and offers page reading without starting 
           onOpen: (raw) => {
             opened = raw;
           },
-          onGenerate: async () => {
-            generated++;
-          },
+          onGenerate: async () => assert.fail('扫描文件导入不能启动旧正文整理'),
         }),
       ),
     );
@@ -123,13 +119,15 @@ test('PDF01 scanned file saves the Raw and offers page reading without starting 
     Object.defineProperty(picker, 'files', { value: [new w.File(['%PDF-test'], 'scan.pdf')], configurable: true });
     await act(async () => picker.dispatchEvent(new w.Event('change', { bubbles: true })));
     assert.doesNotMatch(node().textContent!, /保存并生成 Wiki 草稿/);
-    await click('仅保存 Raw');
+    assert.match(node().textContent!, /扫描 PDF 默认识别前 10 页/);
+    await click('导入资料');
     assert.deepEqual(posts, ['/api/raw/import']);
     assert.deepEqual(committed, scan);
-    assert.equal(generated, 0);
     assert.match(node().textContent!, /导入成功：扫描 PDF 原件已保存/);
+    assert.match(node().textContent!, /正式 Wiki 自动写入须启用并授权「全自动维护 Wiki」/);
     await click('查看 PDF 页面');
     assert.deepEqual(opened, scan);
+    assert.deepEqual(posts, ['/api/raw/import']);
   } finally {
     await act(async () => root.unmount());
     globalThis.fetch = native;
@@ -137,12 +135,13 @@ test('PDF01 scanned file saves the Raw and offers page reading without starting 
 });
 
 test('mixed PDF import uses page reading even when the submitted filename did not signal PDF', async () => {
-  const native = globalThis.fetch;
+  const native = globalThis.fetch,
+    posts: string[] = [];
   const mixed: Raw = { ...scan, body: '第一页文字', pdf: { ...scan.pdf!, hasTextLayer: true } };
-  let generated = 0,
-    committed: Raw | undefined;
-  globalThis.fetch = async () =>
-    response(
+  let committed: Raw | undefined, opened: Raw | undefined;
+  globalThis.fetch = async (input, init) => {
+    if (init?.method === 'POST') posts.push(String(input));
+    return response(
       {
         kind: 'file',
         raw: mixed,
@@ -151,6 +150,7 @@ test('mixed PDF import uses page reading even when the submitted filename did no
       },
       201,
     );
+  };
   const root = createRoot(node());
   try {
     await act(async () =>
@@ -160,10 +160,10 @@ test('mixed PDF import uses page reading even when the submitted filename did no
           onCommitted: async (raw) => {
             committed = raw;
           },
-          onOpen: no,
-          onGenerate: async () => {
-            generated++;
+          onOpen: (raw) => {
+            opened = raw;
           },
+          onGenerate: async () => assert.fail('混合 PDF 导入不能启动旧正文整理'),
         }),
       ),
     );
@@ -180,11 +180,15 @@ test('mixed PDF import uses page reading even when the submitted filename did no
       });
     await choose('mixed.PDF');
     assert.doesNotMatch(node().textContent!, /保存并生成 Wiki 草稿/);
-    assert.match(node().textContent!, /保存后可逐页阅读/);
+    assert.match(node().textContent!, /扫描 PDF 默认识别前 10 页/);
+    await act(async () => w.document.querySelector<HTMLButtonElement>('button[aria-label="移除 mixed.PDF"]')!.click());
     await choose('mixed.txt');
-    await click('保存并生成 Wiki 草稿');
+    await click('导入资料');
     assert.deepEqual(committed, mixed);
-    assert.equal(generated, 0);
+    assert.match(node().textContent!, /mixed\.pdf/);
+    await click('查看这条资料');
+    assert.deepEqual(opened, mixed);
+    assert.deepEqual(posts, ['/api/raw/import']);
   } finally {
     await act(async () => root.unmount());
     globalThis.fetch = native;

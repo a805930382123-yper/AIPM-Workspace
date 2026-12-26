@@ -176,17 +176,17 @@ test('FE04 two RawPage instances keep selection, filter and AI busy state indepe
   }
 });
 
-test('FE04 import double click commits once, waits for onCommitted, and generation retries reuse that Raw', async () => {
+test('FE04 import double click saves the exact body once and waits for the committed Raw before opening it', async () => {
   const native = globalThis.fetch,
     created = deferred<Response>(),
     committed = deferred<void>();
-  const saved = raw('saved');
+  const saved = raw('saved', { body: '  exact body\n' });
   const events: string[] = [],
     posts: string[] = [];
-  let attempts = 0;
   globalThis.fetch = async (input, init) => {
     if (init?.method === 'POST') {
       posts.push(String(input));
+      assert.equal(JSON.parse(String(init.body)).body, saved.body);
       return created.promise;
     }
     return reply({ items: [] });
@@ -199,29 +199,25 @@ test('FE04 import double click commits once, waits for onCommitted, and generati
         events.push(`committed:${item.id}`);
         await committed.promise;
       },
-      onGenerate: async (item) => {
-        events.push(`generate:${item.id}`);
-        if (++attempts === 1) throw new Error('fixture generation failed');
-      },
+      onGenerate: async () => assert.fail('导入不能启动旧的草稿生成接口'),
       onOpen: (item) => events.push(`open:${item.id}`),
     }),
   );
   try {
-    await type(w.document.querySelector('textarea')!, '  exact body\n');
+    await type(w.document.querySelector('textarea')!, saved.body);
+    assert.deepEqual(posts, []);
     await act(async () => {
-      const save = button('保存并生成 Wiki 草稿');
+      const save = button('导入资料');
       save.click();
       save.click();
     });
     assert.deepEqual(posts, ['/api/raw']);
     await act(async () => created.resolve(reply(saved, 201)));
     assert.deepEqual(events, ['committed:saved']);
+    assert.equal(button('正在导入…').disabled, true);
     await act(async () => committed.resolve());
-    assert.deepEqual(events, ['committed:saved', 'generate:saved']);
-    assert.match(w.document.body.textContent!, /Raw 已保存，Wiki 草稿未生成/);
-    await click('用同一 Raw 重试');
     assert.deepEqual(posts, ['/api/raw']);
-    assert.deepEqual(events, ['committed:saved', 'generate:saved', 'generate:saved', 'open:saved']);
+    assert.deepEqual(events, ['committed:saved', 'open:saved']);
   } finally {
     await act(async () => root.unmount());
     globalThis.fetch = native;

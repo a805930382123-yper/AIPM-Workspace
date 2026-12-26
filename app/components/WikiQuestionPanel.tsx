@@ -32,6 +32,7 @@ import {
   wikiQuestionTrackedKey,
 } from '../api/wiki';
 import { useLlmAvailabilityState } from '../hooks/llmAvailability';
+import { equalFields } from '../equalFields';
 import { KnowledgeConversationSidebar } from './KnowledgeConversationSidebar';
 import { SaveAnswerDrawer } from './SaveAnswerDrawer';
 
@@ -286,6 +287,7 @@ export function WikiQuestionPanel({
   const [conversationError, setConversationError] = useState('');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [saveDrawerAnswer, setSaveDrawerAnswer] = useState<ScopedKnowledgeAnswer | null>(null);
+  const [lastAskScope, setLastAskScope] = useState<{ id: string; scope: KnowledgeScopeFilter } | null>(null);
 
   const prose = useRef<HTMLDivElement>(null);
   const pollGeneration = useRef(0);
@@ -302,20 +304,34 @@ export function WikiQuestionPanel({
   const consumedAnswer = useRef<number | undefined>(undefined);
   const missingTracked = useRef(false);
   const connection = useRef<AbortController | null>(null);
-  const lastAskRequest = useRef<{
-    id: string;
-    question: string;
-    mode: KnowledgeAnswerMode;
-    scope: KnowledgeScopeFilter;
-    conversationId?: string;
-  } | null>(null);
-
   const inFlight = busy !== '' || waiting || answering(attempt);
   const currentAnswer =
     !answering(attempt) && attempt?.status !== 'failed' && attempt?.sections.length ? attempt : null;
   const answer = selectedHistoryId ? (historyAnswer ?? (historyError ? fallback : null)) : (currentAnswer ?? fallback);
   const readOnly = Boolean(selectedHistoryId || answer?.id !== attempt?.id);
   const isConversationMode = Boolean(activeConversationId);
+  const conversationTail =
+    conversationDetail?.conversation.conversationId === activeConversationId
+      ? conversationDetail.conversation.turns.at(-1)
+      : undefined;
+  const retryCandidate = isConversationMode
+    ? conversationTail && !conversationDetail?.unavailableTurns[conversationTail.turnId]
+      ? conversationDetail?.answers[conversationTail.answerId]
+      : undefined
+    : attempt;
+  const submitScope = normalizeScopeForSubmit(scope);
+  const retryAttempt =
+    active &&
+    retryCandidate?.status === 'failed' &&
+    !retryCandidate.retryUsed &&
+    !selectedHistoryId &&
+    (retryCandidate.conversationId ?? '') === activeConversationId &&
+    (retryCandidate.mode ?? 'kb_first') === mode &&
+    (equalFields(retryCandidate.scope ?? { preset: 'all' }, submitScope) ||
+      (lastAskScope?.id === retryCandidate.id && equalFields(lastAskScope.scope, submitScope))) &&
+    (question.trim() === retryCandidate.question || (isConversationMode && !question.trim()))
+      ? retryCandidate
+      : null;
 
   const cancelCitation = useCallback(() => {
     citationGeneration.current++;
@@ -726,19 +742,14 @@ export function WikiQuestionPanel({
     }
   };
 
-  const ask = async (retry = false, input = question) => {
+  const ask = async (input = question, retry?: ScopedKnowledgeAnswer) => {
     const text = input.trim();
     if (!text || modelDisabled || localOperation.current || inFlight) return;
-    const isRetry = retry && (Boolean(attempt) || Boolean(lastAskRequest.current));
-    const reqMode = isRetry ? (lastAskRequest.current?.mode ?? attempt?.mode ?? mode) : mode;
-    const reqScope = isRetry
-      ? (lastAskRequest.current?.scope ?? attempt?.scope ?? normalizeScopeForSubmit(scope))
-      : normalizeScopeForSubmit(scope);
-    const reqConvId = isRetry
-      ? (lastAskRequest.current?.conversationId ?? attempt?.conversationId ?? (activeConversationId || undefined))
-      : activeConversationId || undefined;
-    const id = isRetry ? (lastAskRequest.current?.id ?? attempt!.id) : crypto.randomUUID();
-    lastAskRequest.current = { id, question: text, mode: reqMode, scope: reqScope, conversationId: reqConvId };
+    const reqMode = retry ? (retry.mode ?? 'kb_first') : mode;
+    const reqScope = retry ? (retry.scope ?? { preset: 'all' }) : submitScope;
+    const reqConvId = retry ? retry.conversationId : activeConversationId || undefined;
+    const id = retry?.id ?? crypto.randomUUID();
+    if (!retry) setLastAskScope({ id, scope: reqScope });
 
     const turn = ++generation.current;
     denied.current.delete(id);
@@ -764,7 +775,7 @@ export function WikiQuestionPanel({
         {
           requestId: id,
           question: text,
-          retry: isRetry,
+          retry: Boolean(retry),
           mode: reqMode,
           scope: reqScope,
           ...(reqConvId ? { conversationId: reqConvId } : {}),
@@ -822,7 +833,7 @@ export function WikiQuestionPanel({
         if (availabilityLoading) return;
         if (!modelDisabled) {
           if (inFlight || localOperation.current) return;
-          void ask(false, incomingQuestion);
+          void ask(incomingQuestion);
         }
       }
       finishExternalQuestion(id);
@@ -1543,7 +1554,9 @@ export function WikiQuestionPanel({
   };
 
   const latest = answer?.saves[answer.saves.length - 1];
-  const trace = selectedHistoryId ? historyAnswer : attempt;
+  const trace = selectedHistoryId
+    ? historyAnswer
+    : (attempt ?? (retryCandidate?.status === 'failed' ? retryCandidate : null));
   const completed = !inFlight && trace?.status === 'completed';
   const traceOpen = !!trace && openTrace === trace.id;
   const saveStatus =
@@ -1563,9 +1576,11 @@ export function WikiQuestionPanel({
           ? stages[attempt.stage]
           : '正在检索候选知识页并读取必要原文，正在生成回答…'
         : trace?.status === 'failed'
-          ? trace.error?.code === 'ANSWER_INTERRUPTED'
-            ? '服务中断，可明确重试'
-            : '回答失败，可明确重试'
+          ? retryAttempt
+            ? trace.error?.code === 'ANSWER_INTERRUPTED'
+              ? '服务中断，可明确重试'
+              : '回答失败，可明确重试'
+            : trace.error?.message || '回答失败'
           : trace?.status === 'partial'
             ? '部分回答，仍有依据缺口'
             : trace?.status === 'insufficient'
@@ -1984,20 +1999,18 @@ export function WikiQuestionPanel({
               )}
             </SmoothCollapse>
 
-            {attempt?.status === 'failed' &&
-              (question.trim() === attempt.question ||
-                (isConversationMode && !question.trim() && lastAskRequest.current?.id === attempt.id)) && (
-                <div>
-                  <button
-                    className="secondary-button"
-                    disabled={inFlight || !!modelDisabled}
-                    title={modelDisabled}
-                    onClick={() => void ask(true, attempt.question)}
-                  >
-                    明确重试本次问题
-                  </button>
-                </div>
-              )}
+            {retryAttempt && (
+              <div>
+                <button
+                  className="secondary-button"
+                  disabled={inFlight || (isConversationMode && conversationBusy) || !!modelDisabled}
+                  title={modelDisabled}
+                  onClick={() => void ask(retryAttempt.question, retryAttempt)}
+                >
+                  明确重试本次问题
+                </button>
+              </div>
+            )}
 
             {(error || progressError) && (
               <div className="form-error" role="alert">

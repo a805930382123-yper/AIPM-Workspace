@@ -52,8 +52,10 @@ type ReconciledWikiFiles = {
   stamps: ReadonlyMap<string, string>;
   hashes: ReadonlyMap<string, string>;
   unchangedFiles: Map<string, string>;
-  deniedPages: Set<string>;
+  catalogOnlyPages: Map<string, StampedWikiRecord>;
 };
+
+type StampedWikiRecord = Pick<IndexedPage, 'page' | 'fileStamp' | 'createdText'>;
 
 export interface RebuildResult {
   pagesIndexed: number;
@@ -165,6 +167,8 @@ export class WikiSearchIndexer {
   private readonly catalogCache = new DirectoryProjectionCache();
   private catalogVersion?: number;
   private catalogBodies = new Map<string, { stamp: string; body: string }>();
+  // These files remain outside SQLite. The catalogue still rechecks their current source lineage.
+  private catalogOnlyPages = new Map<string, StampedWikiRecord>();
 
   private fileIdentity() {
     const info = statSync(this.databaseFile, { bigint: true, throwIfNoEntry: false });
@@ -236,35 +240,47 @@ export class WikiSearchIndexer {
       return undefined;
     }
     const files = await this.wikiFiles(false).catch(() => undefined);
-    if (!files || files.length !== rows.length) return undefined;
+    if (!files || files.length < rows.length) return undefined;
     const byPath = new Map(rows.map((row) => [path.join(this.root, row.filePath), row]));
+    const catalogOnlyPages = this.catalogOnlyPages;
     // Edits from outside the workbench can bypass the ordinary update hooks.
     // Check file identity without reading the Markdown on the ready path.
     const matches = await Promise.all(
       files.map(async (file) => {
-        const row = byPath.get(file);
+        const row = byPath.get(file) ?? catalogOnlyPages.get(path.relative(this.root, file));
         const fileStamp = row && (await wikiFileStamp(file).catch(() => undefined));
         return row?.fileStamp === fileStamp ? row : undefined;
       }),
     );
-    if (db !== this.db || this.availability !== 'ready') return undefined;
+    if (
+      db !== this.db ||
+      this.availability !== 'ready' ||
+      matches.filter((row) => row && 'recordJson' in row).length !== rows.length
+    )
+      return undefined;
     const entries: WikiCatalogEntry[] = [];
     try {
       const missingIds = metadataOnly
         ? []
-        : files.flatMap((file, i) =>
-            matches[i] && this.catalogBodies.get(file)?.stamp !== matches[i]?.fileStamp
+        : files.flatMap((file, i) => {
+            const row = matches[i];
+            return row && 'recordJson' in row && this.catalogBodies.get(file)?.stamp !== row.fileStamp
               ? [wikiPageIdFromFilename(path.basename(file))!]
-              : [],
-          );
+              : [];
+          });
       const bodies = missingIds.length ? this.read((db) => readCatalogBodies(db, missingIds)) : undefined;
       for (let i = 0; i < matches.length; i++) {
         const row = matches[i];
         if (!row) return undefined;
+        const fileName = path.basename(files[i]);
+        if ('page' in row) {
+          const { page, createdText } = row;
+          entries.push({ page: metadataOnly ? { ...page, body: '' } : page, fileName, createdText });
+          continue;
+        }
         const page = JSON.parse(row.recordJson) as WikiRecord;
         if (page.revision !== undefined) page.revision = row.revision;
-        if (page.id !== wikiPageIdFromFilename(path.basename(files[i])))
-          throw new Error('Invalid Wiki catalog page ID');
+        if (page.id !== wikiPageIdFromFilename(fileName)) throw new Error('Invalid Wiki catalog page ID');
         if (!metadataOnly) {
           let cached = this.catalogBodies.get(files[i]);
           if (cached?.stamp !== row.fileStamp) {
@@ -274,7 +290,7 @@ export class WikiSearchIndexer {
           }
           page.body = cached.body;
         }
-        entries.push({ page, fileName: path.basename(files[i]), createdText: row.createdText ?? undefined });
+        entries.push({ page, fileName, createdText: row.createdText ?? undefined });
       }
     } catch (error) {
       this.recoverProjection('wikiCatalog', error);
@@ -410,14 +426,13 @@ export class WikiSearchIndexer {
           await this.buildAndSwap(false);
           return true;
         }
-        if (
-          state === 'upgrade' &&
-          db.prepare("SELECT value FROM meta WHERE key='schema_version'").pluck().get() === '6'
-        ) {
+        if (state === 'upgrade') {
           // Migrating an existing library builds local indexes without sending historical Wiki text.
           setIndexMeta(db, { defer_vector_backfill: '1' });
-          upgradeRawSearchSchema(db);
-          state = 'current';
+          if (db.prepare("SELECT value FROM meta WHERE key='schema_version'").pluck().get() === '6') {
+            upgradeRawSearchSchema(db);
+            state = 'current';
+          }
         }
 
         const previous = readIndexedFiles(db);
@@ -433,7 +448,7 @@ export class WikiSearchIndexer {
                 .map((row) => [row.file_path, row.file_stamp]),
         );
         const unchangedFiles = new Map<string, string>();
-        const deniedPages = new Set<string>();
+        const catalogOnlyPages = new Map<string, StampedWikiRecord>();
         const files = await this.wikiFiles();
         const present = new Set(files.map((file) => path.relative(this.root, file)));
         const replaced = new Set<string>();
@@ -442,7 +457,7 @@ export class WikiSearchIndexer {
           const batch = await Promise.all(
             files
               .slice(offset, offset + READ_BATCH)
-              .map((file) => this.readWiki(file, { stamps, hashes, unchangedFiles, deniedPages })),
+              .map((file) => this.readWiki(file, { stamps, hashes, unchangedFiles, catalogOnlyPages })),
           );
           for (const page of batch) {
             if (!page) continue;
@@ -454,10 +469,13 @@ export class WikiSearchIndexer {
           db,
           changes,
           previous
-            .filter((row) => replaced.has(row.page_id) || deniedPages.has(row.page_id) || !present.has(row.file_path))
+            .filter(
+              (row) => replaced.has(row.page_id) || catalogOnlyPages.has(row.file_path) || !present.has(row.file_path),
+            )
             .map((row) => row.page_id),
           { upgrade: state === 'upgrade', unchangedFiles },
         );
+        this.catalogOnlyPages = catalogOnlyPages;
         this.vectors.reloadFromStore(db);
         await this.rawIndex?.reconcile();
         setIndexMeta(db, { last_reconciled_at: new Date().toISOString() });
@@ -480,7 +498,7 @@ export class WikiSearchIndexer {
         const db = this.db;
         if (!db) throw new Error('Search index is unavailable');
         const page = await this.readWiki(file);
-        writeIndexedPages(db, (await this.indexableWiki(page.page)) ? [page] : [], [page.page.id]);
+        writeIndexedPages(db, (await this.indexableWiki(page, this.catalogOnlyPages)) ? [page] : [], [page.page.id]);
         this.catalogCache.close();
         this.vectors.reloadFromStore(db, [page.page.id]);
         if (this.embeddingOptions && !db.prepare("SELECT 1 FROM meta WHERE key='defer_vector_backfill'").get())
@@ -497,6 +515,7 @@ export class WikiSearchIndexer {
     return this.queue.run(async () => {
       try {
         this.read((db) => writeIndexedPages(db, [], [pageId]));
+        this.catalogOnlyPages.delete(path.join('knowledge', 'wiki', `${pageId}.md`));
         this.vectors.removeByPageId(pageId);
         this.catalogCache.close();
         return true;
@@ -523,6 +542,7 @@ export class WikiSearchIndexer {
     return this.queue.run(async () => {
       this.catalogCache.close();
       this.catalogBodies.clear();
+      this.catalogOnlyPages.clear();
       this.embeddings.stop();
       this.db?.close();
       this.db = undefined;
@@ -551,12 +571,18 @@ export class WikiSearchIndexer {
     return (sorted ? names.sort() : names).filter(wikiPageIdFromFilename).map((name) => path.join(this.wikiDir, name));
   }
 
-  private async indexableWiki(page: WikiRecord) {
+  private async indexableWiki(
+    { page, filePath, fileStamp, createdText }: StampedWikiRecord & { filePath: string },
+    catalogOnlyPages: Map<string, StampedWikiRecord>,
+  ) {
     if (!this.rawIndex || !this.embeddingOptions) return true;
-    return this.embeddingOptions.authorize(page).then(
+    const allowed = await this.embeddingOptions.authorize(page).then(
       () => true,
       () => false,
     );
+    if (allowed) catalogOnlyPages.delete(filePath);
+    else catalogOnlyPages.set(filePath, { page, fileStamp, createdText });
+    return allowed;
   }
 
   private async readWiki(file: string): Promise<IndexedPage>;
@@ -571,15 +597,15 @@ export class WikiSearchIndexer {
     const page = parseWikiMarkdown(markdown);
     if (page.id !== wikiPageIdFromFilename(path.basename(file)) || typeof page.title !== 'string')
       throw new Error('Invalid Wiki metadata for search index');
-    if (existing && !(await this.indexableWiki(page))) {
-      existing.deniedPages.add(page.id);
+    const record = { page, filePath, fileHash, fileStamp, createdText: wikiCreatedText(markdown) };
+    if (existing && !(await this.indexableWiki(record, existing.catalogOnlyPages))) {
       return;
     }
     if (existing?.hashes.get(filePath) === fileHash) {
       existing.unchangedFiles.set(filePath, fileStamp);
       return;
     }
-    return { page, filePath, fileHash, fileStamp, createdText: wikiCreatedText(markdown), chunks: chunkWikiPage(page) };
+    return { ...record, chunks: chunkWikiPage(page) };
   }
 
   private async buildAndSwap(requestEmbeddings = true): Promise<RebuildResult> {
@@ -590,6 +616,7 @@ export class WikiSearchIndexer {
     const temp = openSearchIndex(tempFile);
     let chunksIndexed = 0;
     let pagesIndexed = 0;
+    const catalogOnlyPages = new Map<string, StampedWikiRecord>();
     try {
       const files = await this.wikiFiles();
       initSearchSchema(temp);
@@ -599,7 +626,7 @@ export class WikiSearchIndexer {
           await Promise.all(
             files.slice(offset, offset + READ_BATCH).map(async (file) => {
               const item = await this.readWiki(file);
-              return (await this.indexableWiki(item.page)) ? [item] : [];
+              return (await this.indexableWiki(item, catalogOnlyPages)) ? [item] : [];
             }),
           )
         ).flat();
@@ -631,6 +658,7 @@ export class WikiSearchIndexer {
         this.openExisting();
       }
       if (!this.db) throw new Error('Could not reopen the rebuilt search index');
+      this.catalogOnlyPages = catalogOnlyPages;
       this.vectors.reloadFromStore(this.db);
       await this.rawIndex?.resetVectorPermissions();
       this.dirty = false;

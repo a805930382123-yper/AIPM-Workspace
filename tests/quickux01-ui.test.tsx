@@ -3,6 +3,7 @@ import test from 'node:test';
 import { JSDOM } from 'jsdom';
 import type { Raw, RawDraftView } from '../app/api';
 import type { WeeklyPlanView } from '../services/weekly-plans/types.ts';
+import type { LearningMapView } from '../services/wiki/learning-map';
 
 const { window } = new JSDOM('<div id="root"></div>', { url: 'http://localhost', pretendToBeVisual: true });
 const { document } = window;
@@ -460,6 +461,14 @@ test('全局及首页入口、Alt+N 门禁、焦点还原和保存后首页刷�
       return Response.json(savedRaw, { status: 201 });
     }
     if (url === '/api/raw?summary=true') return Response.json({ items });
+    if (url === '/api/wiki-learning-map')
+      return Response.json({
+        revision: 0,
+        steps: [],
+        summary: { completedSteps: 0, totalSteps: 4, learnedCount: 0, totalVisibleCount: 0 },
+        resumeTarget: null,
+        stockoutTarget: null,
+      } satisfies LearningMapView);
     if (url === '/api/stats')
       return Response.json({
         rawCount: items.length,

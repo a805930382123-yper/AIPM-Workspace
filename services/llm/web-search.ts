@@ -266,7 +266,6 @@ export async function searchPublicWeb(
       const seen = new Set<string>();
       const pages = results.slice(0, 5).map(async (result, index) => {
         let url = '';
-        let title = '公开搜索结果';
         try {
           if (!result || typeof result.url !== 'string') throw webError('URL_CONTENT_UNSUPPORTED');
           assertNoKnownSecret(result.url, secrets);
@@ -282,18 +281,19 @@ export async function searchPublicWeb(
             total,
             testOrigin,
           );
+          let title = page.url.hostname;
           let snippet = page.text;
           if (page.mime === 'text/html') {
             const dom = new JSDOM(page.text);
             try {
               const doc = dom.window.document;
               doc.querySelectorAll('script,style,template,noscript').forEach((element) => element.remove());
-              title = doc.title.trim().slice(0, 300) || page.url.hostname;
+              title = doc.title.trim().slice(0, 300) || title;
               snippet = doc.body.textContent ?? '';
             } finally {
               dom.window.close();
             }
-          } else title = page.url.hostname;
+          }
           snippet = snippet.replace(/\s+/gu, ' ').trim().slice(0, 1800);
           if (!snippet) throw webError('URL_CONTENT_UNSUPPORTED');
           assertNoKnownSecret([title, snippet, page.url.href], secrets);

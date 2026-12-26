@@ -227,6 +227,8 @@ test('SQLite Wiki catalogue answers list and stats without Wiki Markdown reads, 
   assert.equal((await api('/api/stats')).data.wikiCount, 4);
   assert.equal((await api('/api/wiki/' + created.data.id, { baseRevision: 2 }, 'DELETE')).status, 200);
 
+  const rawFile = path.join(root, 'knowledge', 'raw', 'notes', `${raw.id}.md`);
+  const rawBytes = await readFile(rawFile);
   const beforeRawRemoval = api.wikiMarkdownReads();
   await raws.delete(raw.id);
   const afterRawRemoval = await api('/api/wiki');
@@ -236,6 +238,10 @@ test('SQLite Wiki catalogue answers list and stats without Wiki Markdown reads, 
   assert.equal(visibleStats.recentChanges.length, 1);
   assert(visibleStats.recentChanges.every(({ id }: { id: string }) => id === publicPage.id));
   assert.equal(api.wikiMarkdownReads(), beforeRawRemoval);
+  await writeFile(rawFile, rawBytes);
+  assert.deepEqual((await api('/api/wiki')).data, list.data);
+  assert.equal(api.wikiMarkdownReads(), beforeRawRemoval);
+  await raws.delete(raw.id);
 
   // An external edit is visible even before any reconciliation.
   await wiki.writePageLocked({ ...publicPage, title: '盘外更新标题', type: 'entity', isDemo: true });
@@ -253,8 +259,29 @@ test('SQLite Wiki catalogue answers list and stats without Wiki Markdown reads, 
   };
   assert.deepEqual((await api('/api/stats')).data, retitledStats);
 
+  // Disk-only pages still participate in current local visibility, including indirect lineage.
+  const restrictedRecord = (await wiki.get(restricted.id))!;
+  await wiki.writePageLocked({ ...restrictedRecord, sources: [], body: '解除限制后的新正文。' });
+  assert.deepEqual(
+    new Set((await api('/api/wiki')).data.items.map(({ id }: { id: string }) => id)),
+    new Set([publicPage.id, restricted.id, blockedChild.id]),
+  );
+  await wiki.writePageLocked(restrictedRecord);
+  assert.deepEqual((await api('/api/wiki')).data, fallback.data);
+
+  const externalPage = await wiki.create(wikiInput('盘外新增页面', '新增的外部 Markdown 正文。'));
+  assert((await api('/api/wiki')).data.items.some(({ id }: { id: string }) => id === externalPage.id));
+  await rm(path.join(root, 'knowledge', 'wiki', `${externalPage.id}.md`));
+  assert.deepEqual((await api('/api/wiki')).data, fallback.data);
+
   const db = openSearchDatabase(path.join(root, 'state', 'search-index.sqlite'));
   try {
+    for (const table of ['pages', 'chunks', 'chunks_fts']) {
+      assert.equal(
+        db.prepare(`SELECT COUNT(*) FROM ${table} WHERE page_id IN (?, ?)`).pluck().get(restricted.id, blockedChild.id),
+        0,
+      );
+    }
     db.exec('DROP TABLE wiki_catalog');
     assert.deepEqual((await api('/api/wiki')).data, fallback.data);
     assert.deepEqual((await api('/api/stats')).data, retitledStats);
@@ -365,25 +392,8 @@ test(
     );
     const weak = await wiki.create(wikiInput('旧页弱匹配', '市场渠道产品资料与经营数据。\n[[受限链接别称]]'));
     const denied = await restrictedWiki(wiki, raws, alternate, '受限旧页合成标记。\n[[旧页弱匹配]]', ['受限链接别称']);
-    const fake = await startFakeProvider((request) => {
-      const payload = JSON.parse(request.user);
-      const item = payload.wiki.find((item: { id: string }) => item.id === page.id);
-      assert(item);
-      assert(!Object.hasOwn(item, 'freshness'));
-      assert(!Object.hasOwn(item, 'review_trigger_checkpoint'));
-      const quote = '合成句子📦统一端架资料。';
-      const chunk = item.chunks.find((chunk: { rawText: string }) => chunk.rawText.includes(quote));
-      const start = chunk.startOffset + chunk.rawText.indexOf(quote);
-      return {
-        kind: 'content',
-        content: JSON.stringify({
-          version: 1,
-          needsRaw: [],
-          sections: [{ kind: 'fact', text: '合成结论。', citationIds: ['evidence'] }],
-          citations: [{ id: 'evidence', kind: 'wiki', recordId: page.id, quote, start, end: start + quote.length }],
-        }),
-      };
-    });
+    const quote = '合成句子📦统一端架资料。';
+    const fake = await startFakeProvider(() => assert.fail('Cannot dispatch stale Wiki evidence'));
     t.after(() => fake.close());
     const api = await server(t, root, {
       FMCG_LLM_BASE_URL: fake.url,
@@ -510,19 +520,76 @@ test(
     });
     assert.equal(weakRaw.status, 201);
 
-    const answer = await api('/api/knowledge/answers', { requestId: randomUUID(), question: topic });
+    // An edited Raw invalidates the versionless Wiki lineage as current answer evidence.
+    const staleAnswer = await api('/api/knowledge/answers', { requestId: randomUUID(), question: topic });
+    assert.equal(staleAnswer.status, 200, JSON.stringify(staleAnswer.data));
+    assert.equal(staleAnswer.data.status, 'insufficient');
+    assert.deepEqual(staleAnswer.data.citations, []);
+    assert(!staleAnswer.data.readWiki.some(({ id }: { id: string }) => id === page.id));
+    assert.equal(fake.requests.length, 0);
+    assert.equal((await api(`/api/wiki/${weak.id}`)).data.freshness.reminders.length, 0);
+    const lint = await api('/api/wiki-lint');
+    assert.equal(lint.data.freshness.byStatus.evergreen, 1);
+    assert.equal(lint.data.freshness.byStatus.unverified, matching.length + 1);
+    assert(!lint.data.findings.some((finding: { objectId: string }) => finding.objectId === denied.id));
+    assert(!JSON.stringify(lint.data).includes('受限旧页合成标记'));
+
+    const referenceTitle = '独立货架引文核验';
+    const referenceRaw = await api('/api/raw', {
+      ...rawInput('独立货架原始记录', quote),
+      autoOrganize: false,
+    });
+    assert.equal(referenceRaw.status, 201);
+    const currentWiki = await api(
+      '/api/wiki',
+      wikiInput(referenceTitle, `## 来源事实\n\n${quote}`, { sources: [referenceRaw.data.id] }),
+    );
+    assert.equal(currentWiki.status, 201, JSON.stringify(currentWiki.data));
+    const citedWikiId = currentWiki.data.id;
+    const currentWikiPath = `/api/wiki/${citedWikiId}`;
+    assert.equal((await api(`${currentWikiPath}/review/confirm`, { baseRevision: 1 })).status, 200);
+    assert.equal((await api(`${currentWikiPath}/review/cycle`, { baseRevision: 2, reviewCycleDays: 0 })).status, 200);
+    assert.equal((await api(`${currentWikiPath}/review/snooze`, { baseRevision: 3 })).status, 200);
+
+    fake.setHandler((request) => {
+      const payload = JSON.parse(request.user);
+      assert(!payload.wiki.some((item: { id: string }) => item.id === page.id || item.id === denied.id));
+      const item = payload.wiki.find((item: { id: string }) => item.id === citedWikiId);
+      assert(item);
+      assert(!Object.hasOwn(item, 'freshness'));
+      assert(!Object.hasOwn(item, 'review_trigger_checkpoint'));
+      const chunk = item.chunks.find((chunk: { rawText: string }) => chunk.rawText.includes(quote));
+      const start = chunk.startOffset + chunk.rawText.indexOf(quote);
+      return {
+        kind: 'content',
+        content: JSON.stringify({
+          version: 1,
+          needsRaw: [],
+          sections: [{ kind: 'fact', text: '合成结论。', citationIds: ['evidence'] }],
+          citations: [{ id: 'evidence', kind: 'wiki', recordId: citedWikiId, quote, start, end: start + quote.length }],
+        }),
+      };
+    });
+    const answer = await api('/api/knowledge/answers', { requestId: randomUUID(), question: referenceTitle });
     assert.equal(answer.status, 200, JSON.stringify(answer.data));
     assert.equal(answer.data.status, 'completed', JSON.stringify(answer.data.error));
+    assert.equal(answer.data.wikiRetrieval.engine, 'sqlite_fts');
+    assert.equal(answer.data.citations.length, 1);
     const citation = answer.data.citations[0];
+    assert.equal(citation.recordId, citedWikiId);
+    assert.deepEqual(citation.rawIds, [referenceRaw.data.id]);
+    assert.equal(citation.quote, quote);
     assert.equal(citation.freshness.status, 'evergreen');
     assert.equal(citation.freshness.snoozed, true);
     assert.equal(
-      answer.data.readWiki.find(({ id }: { id: string }) => id === page.id).body.slice(citation.start, citation.end),
+      answer.data.readWiki
+        .find(({ id }: { id: string }) => id === citedWikiId)
+        .body.slice(citation.start, citation.end),
       citation.quote,
     );
     const citationPath = `/api/knowledge/answers/${answer.data.id}/citations/${citation.id}`;
     assert.deepEqual((await api(citationPath)).data, citation);
-    assert.equal(citation.reviewRevision, 5);
+    assert.equal(citation.reviewRevision, 3);
     assert.equal((await api(citationPath + '/review', { baseRevision: citation.reviewRevision })).status, 200);
     const afterConfirmation = await api(citationPath);
     assert.equal(afterConfirmation.status, 200, JSON.stringify(afterConfirmation.data));
@@ -531,30 +598,33 @@ test(
     delete priorEvidence.freshness;
     delete priorEvidence.reviewRevision;
     assert.deepEqual(afterEvidence, priorEvidence);
-    assert.equal(afterRevision, 6);
+    assert.equal(afterRevision, 4);
     assert.equal(afterFreshness.snoozed, false);
     assert.equal(fake.requests.length, 1);
-    assert.equal((await api(`/api/wiki/${weak.id}`)).data.freshness.reminders.length, 0);
-    const lint = await api('/api/wiki-lint');
-    assert.equal(lint.data.freshness.byStatus.evergreen, 1);
-    assert.equal(lint.data.freshness.byStatus.unverified, matching.length + 1);
-    assert(!lint.data.findings.some((finding: { objectId: string }) => finding.objectId === denied.id));
-    assert(!JSON.stringify(lint.data).includes('受限旧页合成标记'));
 
     const stateFile = path.join(root, 'state', 'review-triggers.json');
     await writeFile(stateFile, '{ damaged JSON');
     const beforeFailure = await readFile(wikiFile, 'utf8');
-    assert.equal((await api(`${wi}/review/confirm`, { baseRevision: afterRevision })).status, 500);
+    const citedFile = path.join(root, 'knowledge', 'wiki', `${citedWikiId}.md`);
+    const beforeCitationFailure = await readFile(citedFile, 'utf8');
+    assert.equal((await api(`${wi}/review/confirm`, { baseRevision: 5 })).status, 500);
     assert.equal(await readFile(wikiFile, 'utf8'), beforeFailure);
     const third = await api(rawPath, rawEdit(second.data, '状态文件损坏时依然保存的第四版。'), 'PATCH');
     assert.equal(third.status, 200);
     assert.equal((await api(`/api/raw/${raw.id}`)).data.body, third.data.body);
     assert.equal((await api(wi)).data.freshness.remindersAvailable, false);
+    const changedSource = await api(
+      `/api/raw/${referenceRaw.data.id}/body`,
+      rawEdit(referenceRaw.data, '引用来源已由用户修订。'),
+      'PATCH',
+    );
+    assert.equal(changedSource.status, 200);
     assert.equal((await api(citationPath)).status, 409);
     assert.equal((await api(citationPath + '/review', { baseRevision: afterRevision })).status, 409);
     assert.equal((await api('/api/knowledge/answers/current')).data.citations[0].reviewRevision, undefined);
     assert.equal((await api('/api/knowledge/answers/current')).data.citations[0].quote, citation.quote);
     assert.equal(await readFile(wikiFile, 'utf8'), beforeFailure);
+    assert.equal(await readFile(citedFile, 'utf8'), beforeCitationFailure);
     assert.equal(await readFile(stateFile, 'utf8'), '{ damaged JSON');
   },
 );

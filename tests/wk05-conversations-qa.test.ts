@@ -173,6 +173,118 @@ test('WK05-A01/A02/A03 HTTP conversation CRUD, concurrent replay, continuity, re
   assert.equal((await restarted('answers', 'POST', { ...first, scope: { rawIds: 'all' } })).status, 400);
 });
 
+test('failed conversation tail retries explicitly with its original evidence scope and prior-turn context', async (t) => {
+  const f = await fixture(t);
+  const raw = await f.raw('客户A金雀订货', aText);
+  await f.raw('客户B青铜鹭返利', bText);
+  const http = await httpFixture(t, f.deps);
+  const mode = 'strict_kb';
+  const scope = { preset: 'custom', rawIds: [raw.id] };
+  const { conversationId } = (await http('conversations', 'POST', { currentMode: mode, currentScope: scope })).body;
+  const prior = await http('answers', 'POST', { requestId: randomUUID(), question: '金雀订货', conversationId });
+  assert.equal(prior.body.status, 'completed');
+  const input = { requestId: randomUUID(), question: '金雀订货起订金额？', conversationId, mode, scope };
+  const retry = { ...input, retry: true };
+  f.respond(() => {
+    throw new Error('fixture model interruption');
+  });
+  const failed = await http('answers', 'POST', input);
+  assert.equal(failed.body.status, 'failed');
+  assert.equal(failed.body.attempts, 1);
+  assert.equal((await http('answers', 'POST', input)).body.status, 'failed');
+  assert.equal((await http('conversations/' + conversationId)).body.conversation.turns.length, 2);
+  assert.equal(f.requests.length, 2);
+
+  f.respond(answerPayload);
+  for (const change of [
+    { question: '另一问题' },
+    { mode: 'kb_first' },
+    { scope: { preset: 'all' } },
+    { conversationId: (await http('conversations', 'POST', {})).body.conversationId },
+  ]) {
+    assert.equal((await http('answers', 'POST', { ...retry, ...change })).body.error.code, 'ANSWER_KEY_MISMATCH');
+  }
+  await http('conversations/' + conversationId, 'PATCH', { currentScope: { preset: 'all' } });
+  assert.equal((await http('answers', 'POST', retry)).body.error.code, 'ANSWER_RETRY_CONTEXT_CHANGED');
+  assert.equal(f.requests.length, 2);
+  await http('conversations/' + conversationId, 'PATCH', { currentScope: scope });
+  const [streamed, json] = await Promise.all([
+    http('answers', 'POST', retry, 'application/x-ndjson'),
+    http('answers', 'POST', retry),
+  ]);
+  assert.equal(streamed.body[0].type, 'start');
+  const done = streamed.body.at(-1);
+  assert.equal(done.type, 'done');
+  assert.deepEqual(
+    [done.answer, json.body].map(({ id, status, attempts }) => [id, status, attempts]),
+    [
+      [input.requestId, 'completed', 2],
+      [input.requestId, 'completed', 2],
+    ],
+  );
+  assert.equal(f.requests.length, 3);
+  assert.deepEqual(
+    f.requests[2].history?.map(({ turnId }) => turnId),
+    [prior.body.id],
+  );
+  assert.doesNotMatch(JSON.stringify(f.requests[2]), /青铜鹭|69 万/);
+  const restored = (await http('conversations/' + conversationId)).body;
+  assert.deepEqual(
+    restored.conversation.turns.map(({ answerId, status }: { answerId: string; status: string }) => [answerId, status]),
+    [
+      [prior.body.id, 'completed'],
+      [input.requestId, 'completed'],
+    ],
+  );
+  assert.equal(restored.answers[input.requestId].error, undefined);
+});
+
+test('conversation retry cannot repeat a consumed retry, run a past failure, or bypass source authorization', async (t) => {
+  const f = await fixture(t);
+  const raw = await f.raw('客户A金雀订货', aText);
+  const http = await httpFixture(t, f.deps);
+  const { conversationId } = (await http('conversations', 'POST', {})).body;
+  const input = { requestId: randomUUID(), question: '金雀订货', conversationId };
+  f.respond(() => {
+    throw new Error('fixture model interruption');
+  });
+  assert.equal((await http('answers', 'POST', input)).body.status, 'failed');
+  const duplicate = { ...input, retry: true };
+  const retried = await Promise.all([http('answers', 'POST', duplicate), http('answers', 'POST', duplicate)]);
+  assert.deepEqual(
+    retried.map(({ body }) => [body.status, body.attempts, body.retryUsed]),
+    [
+      ['failed', 2, true],
+      ['failed', 2, true],
+    ],
+  );
+  assert.equal(f.requests.length, 2);
+  const restarted = await httpFixture(t, f.deps);
+  assert.equal((await restarted('answers', 'POST', duplicate)).body.attempts, 2);
+  assert.equal(f.requests.length, 2);
+
+  const older = { ...input, requestId: randomUUID() };
+  const latest = { ...input, requestId: randomUUID() };
+  assert.equal((await http('answers', 'POST', older)).body.status, 'failed');
+  assert.equal((await http('answers', 'POST', latest)).body.status, 'failed');
+  assert.equal(
+    (await http('answers', 'POST', { ...older, retry: true })).body.error.code,
+    'ANSWER_RETRY_CONTEXT_CHANGED',
+  );
+  assert.equal((await http('answers', 'POST', { ...latest, requestId: randomUUID(), retry: true })).status, 404);
+  assert.equal(f.requests.length, 4);
+
+  const rawFile = path.join(f.root, 'knowledge', 'raw', 'reports', raw.id + '.md');
+  await writeFile(rawFile, (await readFile(rawFile, 'utf8')).replace(/^---\r?\n/u, '---\norigin: malformed\n'));
+  const denied = await http('answers', 'POST', { ...latest, retry: true });
+  assert.equal(denied.status, 403);
+  assert.equal(denied.body.error.code, 'MEETING_SOURCE_RESTRICTED');
+  assert.equal(f.requests.length, 4);
+  const restored = (await http('conversations/' + conversationId)).body;
+  assert.equal(restored.unavailableTurns[latest.requestId], 'MEETING_SOURCE_RESTRICTED');
+  assert.equal(restored.answers[latest.requestId], undefined);
+});
+
 test('WK05-A04/A05 strict and implicit legacy zero hit are insufficient, explicit KB-first labels supplement', async (t) => {
   const f = await fixture(t);
   const question = '火星采矿许可';

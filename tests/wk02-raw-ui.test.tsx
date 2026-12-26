@@ -416,7 +416,7 @@ test('QuickCaptureDialog supports default auto-ingest and localOnly checkbox', a
   await mount(t, <QuickCaptureDialog onClose={noop} onCaptured={asyncNoop} onOpenRaw={noop} />);
   await setInputValue(document.querySelector<HTMLTextAreaElement>('textarea')!, '渠道补货周期五天');
   await click('保存速记');
-  await until(() => text().includes('已保存，本地索引与后台整理已自动启动'), 'auto-ingest result copy');
+  await until(() => text().includes('处理进度可在原始资料详情查看'), 'saved result links back to processing status');
   assert.equal(requests[0].body.localOnly, false);
 
   await click('继续记一条');

@@ -109,7 +109,7 @@ export function QuickCaptureDialog({ onClose, onCaptured, onOpenRaw }: QuickCapt
       }
       await onCaptured(captured.raw);
       toast({
-        message: localOnly ? '已仅本地归档，未触发外部模型' : '已保存到 Raw，后台整理已自动启动',
+        message: localOnly ? '已仅本地归档，未触发外部模型' : '已保存到 Raw',
         tone: 'success',
       });
     } catch (problem) {
@@ -167,7 +167,7 @@ export function QuickCaptureDialog({ onClose, onCaptured, onOpenRaw }: QuickCapt
             <p className="extract-note">
               {result.localOnly
                 ? '已仅本地归档，未触发外部模型（仅建立本地检索索引）。'
-                : '已保存，本地索引与后台整理已自动启动（不自动写入正式 Wiki）。'}
+                : '处理进度可在原始资料详情查看。'}
             </p>
             {error && (
               <p className="form-error" role="alert">
@@ -351,7 +351,7 @@ export function QuickCaptureDialog({ onClose, onCaptured, onOpenRaw }: QuickCapt
               <span>
                 {form.localOnly
                   ? '仅建立本地检索索引，不调用外部模型，也不写入正式 Wiki。'
-                  : '保存后自动建立本地索引并启动后台整理，不自动写入正式 Wiki。'}
+                  : '后台整理遵循 Wiki 自动维护策略。正式 Wiki 自动写入须启用并授权「全自动维护 Wiki」。'}
               </span>
               <button
                 type="submit"
