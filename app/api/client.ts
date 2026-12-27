@@ -95,6 +95,12 @@ export async function apiText(url: string, init?: RequestInit): Promise<string> 
   return response.ok ? response.text() : readResponse<string>(response);
 }
 
+export async function apiFile(url: string, init?: RequestInit): Promise<{ blob: Blob; disposition: string }> {
+  const response = await fetch(url, init);
+  if (!response.ok) return readResponse(response);
+  return { blob: await response.blob(), disposition: response.headers.get('Content-Disposition') ?? '' };
+}
+
 export const dateText = (value?: string) =>
   value
     ? new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))

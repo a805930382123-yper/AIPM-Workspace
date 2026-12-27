@@ -91,6 +91,8 @@ import { registerPersonalWeeklyRoutes } from './personal-weekly-api.ts';
 import { createSpaceContext } from '../services/workspaces/context.ts';
 import { WorkspaceStore } from '../services/workspaces/store.ts';
 import { registerWorkspaceRoutes } from './workspaces-api.ts';
+import { CollaborationStore } from '../services/collaboration/store.ts';
+import { registerCollaborationRoutes } from './collaboration-api.ts';
 import { MemoryStore } from '../services/memory/store.ts';
 import { registerMemoryRoutes } from './memory-api.ts';
 import { registerResearchRoutes } from './research-api.ts';
@@ -463,8 +465,13 @@ registerLearningMapBoundary(app, (req) => canWriteWeek(req));
 registerPlannerRoutes(app, planner, (req) => canWriteWeek(req));
 registerPersonalWeeklyRoutes(app, personalWeekly);
 const spaceSources = { visibility, news, planner, weeklyPlans };
-const spaces = new WorkspaceStore(root, createSpaceContext({ ...spaceSources, loadRouting, llmAttempts }));
+const spaceDependencies = { ...spaceSources, loadRouting, llmAttempts };
+const spaces = new WorkspaceStore(root, createSpaceContext(spaceDependencies), (id): Promise<number> =>
+  collaboration.modelCalls(id),
+);
+const collaboration = new CollaborationStore(root, spaces, spaceDependencies);
 registerWorkspaceRoutes(app, spaces, (req) => canWriteWeek(req));
+registerCollaborationRoutes(app, collaboration, (req) => canWriteWeek(req));
 registerMemoryRoutes(app, new MemoryStore(root, spaces, spaceSources), (req) => canWriteWeek(req));
 registerResearchRoutes(app, { root, news, spaces }, (req) => canWriteWeek(req));
 app.use(express.json({ limit: '3mb', strict: true }));

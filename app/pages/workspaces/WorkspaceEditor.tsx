@@ -14,6 +14,7 @@ import {
 } from '../../../services/workspaces/types';
 import { askSpace, exportSpace, getSpace, getSpaceModels, previewSpaceAsk } from '../../api/workspaces';
 import { Icon } from '../../components/Icon';
+import { CollaborationDialog, type CollaborationScratch } from './CollaborationDialog';
 import { MemoryPanel } from './MemoryPanel';
 import { SpaceDialog } from './SpaceDialog';
 import { SpaceSources, sourceKey } from './SpaceSources';
@@ -41,11 +42,13 @@ function lineRange(body: string, { start, end }: Span) {
 
 export function WorkspaceEditor({
   spaceId,
+  collaborationScratch,
   onOpen,
   onNew,
   onSettings,
 }: {
   spaceId: string;
+  collaborationScratch: Map<string, CollaborationScratch>;
   onOpen: (id: string) => void;
   onNew: () => void;
   onSettings: () => void;
@@ -69,6 +72,7 @@ export function WorkspaceEditor({
   const [candidateId, setCandidateId] = useState<string>();
   const [settings, setSettings] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
+  const [collaborationOpen, setCollaborationOpen] = useState(false);
   const [resolve, setResolve] = useState(false);
   const [compareFailure, setCompareFailure] = useState('');
   const [notice, setNotice] = useState('');
@@ -398,6 +402,32 @@ export function WorkspaceEditor({
           )}
         </div>
       </header>
+      {view && !view.blocked && (
+        <div className="p5-entry">
+          <div>
+            <h2>从讨论到交付</h2>
+            <p>老板汇报、技术核对清单和 Demo 故事线</p>
+          </div>
+          <button
+            type="button"
+            className="p2-primary"
+            aria-haspopup="dialog"
+            onClick={() => setCollaborationOpen(true)}
+          >
+            <Icon name="work" /> 深度协作
+          </button>
+        </div>
+      )}
+      {collaborationOpen && (
+        <CollaborationDialog
+          key={spaceId}
+          spaceId={spaceId}
+          workspace={view}
+          discussion={text}
+          scratchBySpace={collaborationScratch}
+          onClose={() => setCollaborationOpen(false)}
+        />
+      )}
       {switching && (
         <SpaceSwitcher
           spaceId={spaceId}

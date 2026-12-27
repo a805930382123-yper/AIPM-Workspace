@@ -1,0 +1,448 @@
+.p5-entry,
+.p5-run-heading,
+.p5-row,
+.p5-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.p5-entry {
+  justify-content: space-between;
+  margin-bottom: 14px;
+  padding: 10px 13px;
+  border: 1px solid #cdd9ca;
+  border-radius: 10px;
+  background: #eff4e9;
+}
+
+.p5-entry h2 {
+  font-size: 15px;
+}
+
+.p5-entry p,
+.p5-muted,
+.p5-run-heading p {
+  color: var(--p2-muted);
+  font-size: 13px;
+}
+
+.p5-entry button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.p5-entry svg {
+  width: 16px;
+  height: 16px;
+}
+
+.p5-dialog {
+  width: min(760px, calc(100vw - 24px));
+  overflow-wrap: anywhere;
+}
+
+.p5-dialog :where(button, summary, select) {
+  touch-action: manipulation;
+}
+
+.p5-tabs {
+  display: flex;
+  gap: 7px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--p2-line);
+}
+
+.p2-workspace .p5-tabs > button {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 7px 7px 0 0;
+  background: transparent;
+}
+
+.p2-workspace .p5-tabs > button[aria-pressed='true'] {
+  border-bottom-color: var(--p2-green);
+  background: var(--p2-green-soft);
+  color: var(--p2-green);
+}
+
+.p5-tabs > button span {
+  margin-left: 4px;
+  color: var(--p2-muted);
+  font-weight: 400;
+}
+
+.p5-dialog > .p5-prepare,
+.p5-results,
+.p5-confirm,
+.p5-document,
+.p5-options,
+.p5-preview-inputs {
+  display: grid;
+  align-items: start;
+  gap: 13px;
+  min-width: 0;
+  margin: 0;
+}
+
+.p5-dialog > .p5-prepare {
+  gap: 16px;
+}
+
+.p5-choice-field {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.p5-choice-field legend,
+.p5-input > label {
+  padding: 0;
+  margin-bottom: 6px;
+  font-weight: 650;
+}
+
+.p5-choices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.p2-dialog.p5-dialog label.p5-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 11px;
+  border: 1px solid var(--p2-line);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.p5-choice[data-selected='true'] {
+  border-color: #9cb49f;
+  background: var(--p2-green-soft);
+}
+
+.p5-choice > input {
+  flex: none;
+  margin: 3px 0 0;
+}
+
+.p5-choice small {
+  display: block;
+  margin-top: 3px;
+  color: var(--p2-muted);
+  font-size: 12px;
+}
+
+.p5-input .p5-row {
+  margin-top: 6px;
+}
+
+.p5-actions {
+  justify-content: flex-end;
+}
+
+.p5-options {
+  padding: 3px 0 10px;
+}
+
+.p5-details {
+  border-block: 1px solid var(--p2-line);
+  font-size: 13px;
+}
+
+.p5-details > summary {
+  padding: 9px 0;
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.p5-details > summary span {
+  display: inline-block;
+  margin-left: 6px;
+  color: var(--p2-muted);
+  font-weight: 400;
+}
+
+.p5-dialog label.p5-row,
+.p5-document .p5-row > label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.p5-row select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.p5-check-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  align-items: center;
+}
+
+.p5-check-list > label,
+.p5-source-options > label {
+  min-height: 30px;
+  margin: 0;
+}
+
+.p5-source-options {
+  display: grid;
+  max-height: 144px;
+  overflow: auto;
+  margin-top: 5px;
+  padding: 0 4px;
+  border-top: 1px solid var(--p2-line);
+}
+
+.p5-confirm h3,
+.p5-run-heading h3 {
+  font-size: 16px;
+}
+
+.p5-confirm .p2-exact {
+  max-height: 38dvh;
+}
+
+.p5-confirm > button {
+  justify-self: start;
+}
+
+.p5-scope {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 7px;
+  background: #eff4e9;
+  font-size: 13px;
+}
+
+.p5-scope > div {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: max-content minmax(0, 1fr);
+}
+
+.p5-scope dt {
+  min-width: 56px;
+  font-weight: 650;
+}
+
+.p5-scope dd {
+  margin: 0;
+}
+
+.p5-preview-inputs {
+  gap: 8px;
+  max-height: 44dvh;
+  padding: 2px 4px 4px;
+  overflow: auto;
+}
+
+.p5-preview-inputs h4 {
+  margin-bottom: 4px;
+  font-size: 13px;
+}
+
+.p5-empty {
+  padding: 14px 0;
+  color: var(--p2-muted);
+  font-size: 14px;
+}
+
+.p5-empty > button {
+  margin-top: 8px;
+}
+
+.p5-run-heading {
+  justify-content: space-between;
+}
+
+.p5-run-heading > div {
+  flex: 1 1 168px;
+  min-width: 0;
+}
+
+.p5-status-list {
+  display: grid;
+  gap: 5px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.p5-status-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 9px;
+  min-height: 34px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--p2-line);
+  font-size: 13px;
+}
+
+.p5-status-list li strong {
+  padding: 5px 0;
+}
+
+.p5-status-list button[aria-pressed='true'] {
+  border-color: #9cb49f;
+  background: var(--p2-green-soft);
+}
+
+.p5-status-list li > p {
+  width: 100%;
+  color: #803d31;
+}
+
+.p5-item-status {
+  color: var(--p2-muted);
+  font-size: 12px;
+}
+
+.p5-item-status[data-status='succeeded'],
+.p5-item-status[data-status='simulated'] {
+  color: var(--p2-green);
+}
+
+.p5-item-status[data-status='failed'],
+.p5-item-status[data-status='blocked'] {
+  color: #803d31;
+}
+
+.p5-document {
+  padding: 12px;
+  border: 1px solid var(--p2-line);
+  border-radius: 9px;
+}
+
+.p5-markdown {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.p5-dialog .p5-markdown h1 {
+  font-size: 19px;
+  line-height: 1.35;
+}
+
+.p5-markdown p,
+.p5-markdown code {
+  white-space: pre-wrap;
+}
+
+.p5-table,
+.p5-table-scroll {
+  min-width: 0;
+}
+
+.p5-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--p2-line);
+  border-radius: 6px;
+  background: var(--p2-white);
+}
+
+.p5-table table {
+  width: 100%;
+  min-width: 32rem;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.p5-table :is(th, td) {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--p2-line);
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.p5-table th {
+  background: var(--p2-green-soft);
+  color: var(--p2-green);
+}
+
+.p5-table th:first-child {
+  width: 20%;
+}
+
+.p5-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.p5-table-hint {
+  display: none;
+  color: var(--p2-muted);
+  font-size: 12px;
+}
+
+@media (max-width: 640px) {
+  .p5-dialog .p5-table-hint {
+    display: block;
+    margin-bottom: 5px;
+  }
+}
+
+.p5-document .p2-conflict > button,
+.p5-document .p5-details .p5-row,
+.p5-bundle > button {
+  margin: 7px 0;
+}
+
+.p5-document-actions {
+  justify-content: flex-start;
+}
+
+.p5-document-field textarea {
+  min-height: 180px;
+  background: var(--p2-paper);
+}
+
+.p5-handoff-receipts > h3 {
+  margin-bottom: 6px;
+}
+
+@media (max-width: 540px) {
+  .p5-entry {
+    align-items: flex-start;
+  }
+
+  .p5-entry p {
+    font-size: 12px;
+  }
+
+  .p5-dialog {
+    padding: 12px;
+  }
+
+  .p5-choices {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
+  }
+
+  .p2-dialog.p5-dialog label.p5-choice {
+    padding: 7px 9px;
+  }
+
+  .p5-choice small {
+    margin: 0;
+  }
+
+  .p5-scope > div {
+    gap: 5px;
+  }
+}

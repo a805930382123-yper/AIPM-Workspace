@@ -10,6 +10,7 @@ import {
   createSourceReader,
   excerptText,
   spaceRefKey,
+  workspaceSourceFingerprint,
   type SpaceSourceDependencies,
 } from './sources.ts';
 import { emptyQuestionText, type SpaceContext, type SpaceLineage, type SpaceRef, type SpaceReply } from './types.ts';
@@ -95,20 +96,26 @@ function replyCustomerClues(answer: SpaceReply) {
 
 export function createSpaceContext(deps: SpaceModelDependencies & SpaceSourceDependencies): SpaceContext {
   const readSources = createSourceReader(deps);
+  const readFullSources = createSourceReader(deps, true);
   const model = createSpaceModels(deps);
 
-  async function readGuarded(refs: SpaceRef[], guards: SpaceLineage[]) {
+  async function readGuarded(refs: SpaceRef[], guards: SpaceLineage[], full = false) {
     const all = new Map(refs.map((ref) => [spaceRefKey(ref), ref]));
     for (const guard of guards) {
       for (const { ref } of guard.sources) all.set(spaceRefKey(ref), ref);
     }
-    const found = await readSources([...all.values()]);
+    const found = await (full ? readFullSources : readSources)([...all.values()]);
     const available = new Map(
-      found.map(({ source, customers, dependencies }) => [
-        spaceRefKey(source.ref),
+      found.map((basis) => [
+        spaceRefKey(basis.source.ref),
         {
-          source,
-          lineage: { ref: source.ref, ...(customers[0] ? { customer: hash(customers[0]) } : {}), dependencies },
+          source: basis.source,
+          basis,
+          lineage: {
+            ref: basis.source.ref,
+            ...(basis.customers[0] ? { customer: hash(basis.customers[0]) } : {}),
+            dependencies: basis.dependencies,
+          },
         },
       ]),
     );
@@ -168,6 +175,7 @@ export function createSpaceContext(deps: SpaceModelDependencies & SpaceSourceDep
         const { available, customers } = await readGuarded(
           view.sources.map(({ ref }) => ref),
           guards,
+          ask.refs.length > 0,
         );
         if ([...available.values()].some(({ source }) => source.unavailable)) throw forbidden();
         const choices = new Map<string, number>();
@@ -191,18 +199,10 @@ export function createSpaceContext(deps: SpaceModelDependencies & SpaceSourceDep
           throw new StorageError('SPACE_SOURCE_LIMIT', '本轮参考来源的关联链过长，请减少所选资料。', 409);
         }
         const fingerprint = (refs: SpaceRef[]) =>
-          createHash('sha256')
-            .update(
-              JSON.stringify([
-                scopes,
-                refs.map((ref) => {
-                  const key = spaceRefKey(ref);
-                  const entry = available.get(key);
-                  return [key, entry?.source.title, entry?.source.excerpt, entry?.lineage];
-                }),
-              ]),
-            )
-            .digest('hex');
+          workspaceSourceFingerprint(
+            scopes,
+            refs.map((ref) => available.get(spaceRefKey(ref))!.basis),
+          );
 
         const history: { question: string; summary: string; sourceNumbers: number[] }[] = [];
         if (ask.history && mode !== 'rewrite') {

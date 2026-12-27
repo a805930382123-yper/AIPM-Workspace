@@ -146,6 +146,7 @@ export class WorkspaceStore {
   constructor(
     private readonly root: string,
     private readonly context: SpaceContext,
+    private readonly collaborationCalls?: (id: string) => Promise<number>,
   ) {}
 
   private async scan() {
@@ -202,7 +203,20 @@ export class WorkspaceStore {
   }
 
   private async view(record: WorkspaceRecord): Promise<SpaceView> {
-    return project(record, await this.check(record));
+    const view = project(record, await this.check(record));
+    view.calls += (await this.collaborationCalls?.(record.id).catch(() => 0)) ?? 0;
+    return view;
+  }
+
+  async withCallBudget<T>(id: string, reserve: (state: Pick<SpaceView, 'revision' | 'calls' | 'limit'>) => Promise<T>) {
+    return this.queue.run(async () => {
+      const record = await this.require(spaceUuid(id));
+      return reserve({
+        revision: record.revision,
+        calls: callCount(record) + ((await this.collaborationCalls?.(record.id)) ?? 0),
+        limit: record.limit,
+      });
+    });
   }
 
   private async save(record: WorkspaceRecord): Promise<void> {
@@ -419,7 +433,8 @@ export class WorkspaceStore {
       }
       assertActive(signal);
       checkRevision(record, revision);
-      if (record.limit !== null && callCount(record) >= record.limit) {
+      const calls = callCount(record) + ((await this.collaborationCalls?.(record.id)) ?? 0);
+      if (record.limit !== null && calls >= record.limit) {
         throw new StorageError('SPACE_CALL_LIMIT', '已达到此工作空间的调用次数上限。', 409);
       }
       const { preview } = await this.prepare(record, ask);

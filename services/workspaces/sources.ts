@@ -1,4 +1,6 @@
 import { capabilities } from '../meeting/policy.ts';
+import { createHash } from 'node:crypto';
+import { customerIdentity, memoryCustomerClues } from '../memory/customer.ts';
 import type { NewsService } from '../news/service.ts';
 import type { PlannerStore } from '../planner/store.ts';
 import { SOURCE_TYPES } from '../raw/store.ts';
@@ -18,6 +20,29 @@ export type SpaceSourceDependencies = {
 
 export const spaceRefKey = (ref: SpaceRef) =>
   JSON.stringify(ref.kind === 'news' ? [ref.kind, ref.date, ref.section, ref.id] : [ref.kind, ref.id]);
+
+type ReadSource = Awaited<ReturnType<ReturnType<typeof createSourceReader>>>[number];
+
+export function workspaceSourceFingerprint(scopes: string[], sources: ReadSource[]) {
+  // Keep source-free history compatible. Older cited history cannot prove its complete material snapshot.
+  const basis = sources.length
+    ? [
+        'workspace-full-source-v1',
+        scopes,
+        sources.map(({ source, fingerprint, customers, fullCustomers, uncertainCustomer, dependencies }) => [
+          spaceRefKey(source.ref),
+          source.title,
+          source.excerpt,
+          fingerprint,
+          customers,
+          fullCustomers,
+          uncertainCustomer,
+          dependencies.map(spaceRefKey),
+        ]),
+      ]
+    : [scopes, []];
+  return createHash('sha256').update(JSON.stringify(basis)).digest('hex');
+}
 
 const customerLabel = (name: string) => normalizeScopeText(name).replace(/^(?:客户|经销商)\s*:?\s*/u, '');
 
@@ -42,7 +67,7 @@ const calendarDateTime = new Intl.DateTimeFormat('zh-CN', {
   hourCycle: 'h23',
 });
 
-export function createSourceReader({ visibility, news, planner, weeklyPlans }: SpaceSourceDependencies) {
+export function createSourceReader({ visibility, news, planner, weeklyPlans }: SpaceSourceDependencies, full = false) {
   return async function readSources(refs: SpaceRef[]) {
     const weekly = refs.some(({ kind }) => kind === 'weekly')
       ? weeklyPlans
@@ -61,6 +86,23 @@ export function createSourceReader({ visibility, news, planner, weeklyPlans }: S
           unavailable: true,
         };
         const customers = new Set<string>();
+        const fullCustomers = new Set<string>();
+        const fingerprints = new Map<string, string>();
+        let uncertainCustomer = false;
+        const collectFull = (key: string, value: unknown) => {
+          if (!full || fingerprints.has(key)) return;
+          fingerprints.set(key, createHash('sha256').update(JSON.stringify(value)).digest('hex'));
+          const inspect = (part: unknown) => {
+            if (typeof part === 'string') {
+              const clues = memoryCustomerClues(part);
+              uncertainCustomer ||= clues.uncertain;
+              for (const name of clues.names) fullCustomers.add(name);
+            } else if (part && typeof part === 'object') {
+              for (const child of Object.values(part)) inspect(child);
+            }
+          };
+          inspect(value);
+        };
         const dependencies = new Map<string, SpaceRef>();
         const collectDependency = (dependency: SpaceRef) => {
           const key = spaceRefKey(dependency);
@@ -69,6 +111,11 @@ export function createSourceReader({ visibility, news, planner, weeklyPlans }: S
         const addLabel = (label: string) => {
           const customer = customerLabel(label);
           if (customer) customers.add(customer);
+          if (full) {
+            const name = customerIdentity(customer);
+            if (name) fullCustomers.add(name);
+            else uncertainCustomer = true;
+          }
         };
         const collect = (text: string) => explicitCustomerClues(text).forEach((customer) => customers.add(customer));
         let legacyMeeting = false;
@@ -86,8 +133,10 @@ export function createSourceReader({ visibility, news, planner, weeklyPlans }: S
               legacyMeeting = true;
               return;
             }
+            collectFull(`raw:${id}`, raw);
             collect([raw.title, raw.sourceName, ...raw.tags, excerptText(raw.body)].join('\n'));
             const scope = await storedScope({ root }, id);
+            collectFull(`raw-scope:${id}`, scope ?? null);
             if (scope?.scopeType === 'customer_project' && scope.entityRef) {
               const name = normalizeScopeText(scope.entityRef);
               if (/^(?:客户|经销商)/u.test(name) || (scope.confirmed && !/^(?:项目|品牌)/u.test(name))) {
@@ -98,11 +147,13 @@ export function createSourceReader({ visibility, news, planner, weeklyPlans }: S
           wiki(page, id) {
             if (page.id !== id) throw new Error('Invalid Wiki source identity');
             collectDependency({ kind: 'wiki', id });
+            collectFull(`wiki:${id}`, page);
             collect([page.title, ...page.tags, ...page.aliases, excerptText(page.body)].join('\n'));
           },
           work(work) {
             collectDependency({ kind: 'work', id: work.id });
             if (work.customer) addLabel(work.customer);
+            collectFull(`work:${work.id}`, work);
             collect([work.title, excerptText(work.feedback ?? work.analysis?.goal ?? '')].join('\n'));
           },
         };
@@ -132,6 +183,7 @@ export function createSourceReader({ visibility, news, planner, weeklyPlans }: S
             case 'raw': {
               const raw = await visibility.raw(id, observer);
               if (raw.status === 'visible' && raw.value.id === id) {
+                if (!legacyMeeting) collectFull(`raw:${id}`, raw.value);
                 source = legacyMeeting
                   ? visible(raw.value.title, raw.value.publishedAt ?? '', '会议资料仅限本机查看。')
                   : visible(raw.value.title, raw.value.body);
@@ -140,14 +192,18 @@ export function createSourceReader({ visibility, news, planner, weeklyPlans }: S
             }
             case 'wiki': {
               const page = await visibility.wiki(id, observer);
-              if (page.status === 'visible' && page.value.id === id)
+              if (page.status === 'visible' && page.value.id === id) {
+                collectFull(`wiki:${id}`, page.value);
                 source = visible(page.value.title, page.value.body);
+              }
               break;
             }
             case 'work': {
               const item = await visibility.work(id, observer);
               if (item.status === 'visible' && item.value.id === id) {
                 const { title, feedback, analysis, nextStep } = item.value;
+                if (full && item.value.customer) addLabel(item.value.customer);
+                collectFull(`work:${id}`, item.value);
                 source = visible(title, [feedback ?? analysis?.goal, nextStep].filter(Boolean).join('\n'));
               }
               break;
@@ -156,6 +212,7 @@ export function createSourceReader({ visibility, news, planner, weeklyPlans }: S
               const item = await visibility.blueprint(id, observer);
               if (item.status === 'visible' && item.value.id === id) {
                 const { title, oneLiner, context } = item.value;
+                collectFull(`blueprint:${id}`, item.value);
                 source = visible(
                   title,
                   [oneLiner, context.background, context.businessGoal].filter(Boolean).join('\n'),
@@ -170,6 +227,7 @@ export function createSourceReader({ visibility, news, planner, weeklyPlans }: S
                 if (meeting.customer) addLabel(meeting.customer);
                 collect(meeting.title);
                 source = visible(meeting.title, meeting.meeting_date, capabilities(meeting).aiReason);
+                if (source.sendable) collectFull(`meeting:${id}`, meeting);
               }
               break;
             }
@@ -181,6 +239,7 @@ export function createSourceReader({ visibility, news, planner, weeklyPlans }: S
                 if (item.kind === 'meeting') {
                   source = visible(item.title, item.date ?? '', '会议安排仅限本机查看。', { text: header.join('\n') });
                 } else {
+                  collectFull(`local:${id}`, item);
                   const status = item.completedAt ? '已完成' : '待完成';
                   const original = [
                     ...header,
@@ -205,9 +264,11 @@ export function createSourceReader({ visibility, news, planner, weeklyPlans }: S
               const [work, plans] = await Promise.all([
                 workItemId ? visibility.work(workItemId, observer) : undefined,
                 Promise.all(
-                  [...blueprintIds].map(
-                    async (link) => [link, (await visibility.blueprint(link, observer)).status] as const,
-                  ),
+                  [...blueprintIds].map(async (link) => {
+                    const result = await visibility.blueprint(link, observer);
+                    if (result.status === 'visible') collectFull(`blueprint:${link}`, result.value);
+                    return [link, result.status] as const;
+                  }),
                 ),
               ]);
               const allowed = taskLinksPass(
@@ -216,6 +277,7 @@ export function createSourceReader({ visibility, news, planner, weeklyPlans }: S
                 (link) => plans.some(([id, status]) => id === link && status === 'visible'),
               );
               if (allowed) {
+                collectFull(`weekly:${id}`, task);
                 for (const linkedId of blueprintIds) collectDependency({ kind: 'blueprint', id: linkedId });
                 const status = `${task.scheduledWeek} · ${weeklyStatuses[task.status]}`;
                 source = visible(
@@ -247,6 +309,7 @@ export function createSourceReader({ visibility, news, planner, weeklyPlans }: S
                   ? legacy.items.find((entry) => entry.id === id)
                   : undefined);
               if (item) {
+                collectFull(`news:${ref.date}:${ref.section}:${id}`, item);
                 const evidence = item.evidenceKind === 'article_excerpt' ? '来源正文摘录' : '来源摘要';
                 const link = URL.parse(item.url);
                 const url =
@@ -283,6 +346,14 @@ export function createSourceReader({ visibility, news, planner, weeklyPlans }: S
           source,
           customers: source.unavailable ? [] : [...customers].sort(),
           dependencies: source.unavailable ? [] : [...dependencies.keys()].sort().map((key) => dependencies.get(key)!),
+          fullCustomers: source.unavailable ? [] : [...fullCustomers].sort(),
+          uncertainCustomer: !source.unavailable && uncertainCustomer,
+          fingerprint:
+            full && source.sendable
+              ? createHash('sha256')
+                  .update(JSON.stringify([...fingerprints].sort()))
+                  .digest('hex')
+              : undefined,
         };
       }),
     );

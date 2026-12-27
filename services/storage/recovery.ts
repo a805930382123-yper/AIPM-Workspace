@@ -29,6 +29,7 @@ import { isKnowledgeConversation, knowledgeConversationDirectory } from '../llm/
 import { isPlannerRecord, plannerDirectory, plannerFilename } from '../planner/validation.ts';
 import { isPersonalRecord, personalWeeklyDirectory } from '../planner/personal-record.ts';
 import { isWorkspaceRecord, workspaceDirectory } from '../workspaces/record.ts';
+import { collaborationDirectory, isCollaborationRecord } from '../collaboration/record.ts';
 import { isMemoryRecord, memoryDirectory, memoryFilename } from '../memory/record.ts';
 import { isResearchRecord, researchFile } from '../research/record.ts';
 export type RecoveryIssue = { id: string; kind: string; reason: 'read' | 'parse' | 'shape' | 'directory' };
@@ -44,6 +45,7 @@ const directories = [
   ['planner', plannerDirectory],
   ['personal-weekly', personalWeeklyDirectory],
   ['workspaces', workspaceDirectory],
+  ['collaboration', collaborationDirectory],
   ['memory', memoryDirectory],
   ['research', path.posix.dirname(researchFile)],
   ['learning-map', 'state/learning-map'],
@@ -91,6 +93,7 @@ function validShape(kind: string, v: unknown, id: string) {
   if (kind === 'planner') return id + '.json' === plannerFilename && isPlannerRecord(v);
   if (kind === 'personal-weekly') return isPersonalRecord(v, id);
   if (kind === 'workspaces') return isWorkspaceRecord(v, id);
+  if (kind === 'collaboration') return isCollaborationRecord(v, id);
   if (kind === 'memory') return id + '.json' === memoryFilename && isMemoryRecord(v);
   if (kind === 'research') return id + '.json' === path.posix.basename(researchFile) && isResearchRecord(v);
   if (kind === 'commits') return isCommitManifest(x);
@@ -133,7 +136,7 @@ export class RecoveryRegistry {
           const plannerAlias =
             kind === 'planner' && entry.name !== plannerFilename && entry.name.toLowerCase() === plannerFilename;
           const workspaceAlias =
-            kind === 'workspaces' &&
+            (kind === 'workspaces' || kind === 'collaboration') &&
             entry.name.toLowerCase().endsWith('.json') &&
             entry.name !== entry.name.toLowerCase();
           if (!entry.name.endsWith('.json') && !plannerAlias && !workspaceAlias) continue;

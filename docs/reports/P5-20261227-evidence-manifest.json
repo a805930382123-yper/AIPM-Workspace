@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "batch": "P5-20261227",
+  "policyRef": "docs/evidence-policy.md",
+  "archiveRootPlaceholder": "<ARCHIVE_ROOT>",
+  "totalFiles": 2,
+  "entries": [
+    {
+      "archiveRelativePath": "evidence/P5-20261227/采购月报-任务包.zip",
+      "bytes": 30889,
+      "sha256": "bc3a26bbed9c22bc9ee1d6ea2b1fa9755de695ef5ec1c20d145acb0a1c2a2f25",
+      "purpose": "采购场景的合成材料。包含复核过的三份 Office 文件及对应 Markdown。"
+    },
+    {
+      "archiveRelativePath": "evidence/P5-20261227/门店缺货-任务包.zip",
+      "bytes": 31493,
+      "sha256": "74e17b5f9fa7efb16686c750a469ae5c514a43b0b063b35aa4dee33e6ea47a96",
+      "purpose": "运营场景的合成材料。用于比较门店缺货与库存更新延迟的判断边界。"
+    }
+  ]
+}

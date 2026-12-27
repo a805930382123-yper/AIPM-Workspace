@@ -1,5 +1,14 @@
 # 工程方案
 
+## P5 深度协作与成品交付
+
+[工作空间入口](../app/pages/workspaces/WorkspaceEditor.tsx)在用户打开时载入[协作面板](../app/pages/workspaces/CollaborationDialog.tsx)。面板使用[会话状态](../app/pages/workspaces/useCollaborationSession.ts)读取进度，关闭时停止刷新。未保存输入只暂存在当前页面。重新聚焦先撤下旧预览，重新核验权限和版本。可保留的并发编辑和受保护成果分别处理。
+
+- **数据边界**　[上下文](../services/collaboration/context.ts)以现有工作空间、用户明确带入的文字和选中资料为依据。完整资料、底层依赖和历史客户线索用于限制范围，模型只接收预览中的本轮业务材料及固定指令。新产生的工作空间回复沿用原有指纹字段，纳入完整依据。旧稿无法核验已采纳的引用时可手工重新输入，不补写旧文件。
+- **运行与用量**　[同源接口](../server/collaboration-api.ts)复用周计划写令牌。预览绑定当前输入、空间和资料版本、模型配置与额度。确认后[运行服务](../services/collaboration/store.ts)记录操作回执，按成果顺序执行。模型模式每项最多一次调用，与普通讨论共用空间额度。取消绑定执行标识，重试重新预览未完成项。重启后不主动重发。
+- **存储与恢复**　每个空间一份 [v1 记录](../services/collaboration/record.ts)，位于 `state/collaboration/<spaceId>.json`。串行原子写入，保存本轮输入选择、运行记录、草稿版本、操作回执与模拟交接记录。损坏时保留原件并列入恢复检查。备份保留已保存记录，排除临时文件。P4 能保留文件，在旧版运行时只显示旧账本，回到 P5 后合并统计。
+- **交付边界**　[本机整理与模型校验](../services/collaboration/content.ts)只产出可复核草稿。[文件生成](../services/collaboration/files.ts)在内存中组织 Markdown、Open XML 与 ZIP，生成前后复核所选版本与依据。图片嵌入与 HTML 不进入可交付正文。技术表格按文字单元格写入。产品运行无需 Office 或开发 Agent。[交接](../services/collaboration/handoff.ts)只模拟两个固定目标，用户另行确认才演练，不联网写入。
+
 ## P4 个人记忆与资讯研究
 
 [记忆](../services/memory/store.ts)与[研究](../services/research/service.ts)共用已有的工作空间和来源访问服务。它们各自使用本机 JSON 记录，分别在 `state/memory/library.json` 和 `state/research/notebook.json`。第一次读取不创建记录。服务端的读取响应不可缓存，写命令沿用同源、周计划令牌和严格请求校验，串行处理版本与操作 ID，再原子写入。两类记录纳入恢复扫描和 v1 备份，临时文件排除。无需改写 P2、P3 或知识库数据。

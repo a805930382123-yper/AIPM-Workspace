@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { dateText } from '../api/client';
 import { createSpace } from '../api/workspaces';
+import type { CollaborationScratch } from './workspaces/CollaborationDialog';
 import { useRecentSpaces } from './workspaces/useRecentSpaces';
 import { WorkspaceEditor } from './workspaces/WorkspaceEditor';
 import './workspaces/workspace.css';
@@ -102,10 +103,11 @@ function WorkspaceStart({ onOpen }: Pick<WorkspacePageProps, 'onOpen'>) {
 }
 
 export function WorkspacePage({ spaceId, ...actions }: WorkspacePageProps) {
+  const [collaborationScratch] = useState(() => new Map<string, CollaborationScratch>());
   return (
     <div className="page p2-workspace">
       {spaceId ? (
-        <WorkspaceEditor key={spaceId} spaceId={spaceId} {...actions} />
+        <WorkspaceEditor key={spaceId} spaceId={spaceId} collaborationScratch={collaborationScratch} {...actions} />
       ) : (
         <WorkspaceStart onOpen={actions.onOpen} />
       )}

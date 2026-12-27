@@ -53,8 +53,12 @@ function evidenceSegments(input = '', title = '') {
   return sections;
 }
 
-export function businessModel(mode: BusinessMode, input: WorkspaceModelInput) {
-  const { label, instruction, sections } = businessModes[mode];
+export function businessModel(
+  mode: BusinessMode,
+  input: WorkspaceModelInput,
+  task?: { instruction: string; sections: readonly string[] },
+) {
+  const { label, instruction, sections } = { ...businessModes[mode], ...task };
   const excerpts = new Map([
     ['question', { label: '本轮输入', segments: evidenceSegments(input.question) }],
     ['selection', { label: '本轮评审选段', segments: evidenceSegments(input.selectedText) }],
@@ -107,7 +111,9 @@ export function businessModel(mode: BusinessMode, input: WorkspaceModelInput) {
         const { quote } = entry;
         if (Object.keys(entry).length !== 2 || !quote.trim() || !origin?.segments.some((part) => part.includes(quote)))
           return undefined;
-        facts.push(`【${origin.label}】${quote}`);
+        const label =
+          task && entry.source !== 'question' && entry.source !== 'selection' ? `资料 ${entry.source}` : origin.label;
+        facts.push(`【${label}】${task ? '\n' : ''}${quote}`);
       }
       const generated = [summary, ...inferences, ...questions, ...output.map(({ text }) => text)];
       for (const part of generated) {

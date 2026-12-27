@@ -78,11 +78,12 @@ export function createSpaceModels({ loadRouting, llmAttempts }: SpaceModelDepend
       view: Pick<SpaceView, 'id' | 'revision'>,
       ask: Ask,
       readContent: () => Promise<{ input: WorkspaceModelInput; sourceFingerprint?: string; lineage: SpaceLineage }>,
+      task?: { instruction: string; sections: readonly string[] },
     ) {
       const { endpoint, tier } = ask.target;
       const [current, { input, sourceFingerprint, lineage }] = await Promise.all([routing(), readContent()]);
       const content = JSON.stringify(input, null, 2);
-      const business = isBusinessMode(ask.mode) ? businessModel(ask.mode, input) : undefined;
+      const business = isBusinessMode(ask.mode) ? businessModel(ask.mode, input, task) : undefined;
       const instruction = business?.system ?? system;
       const configured = current?.[endpoint];
       if (!configured) throw new StorageError('SPACE_MODEL_UNAVAILABLE', '请选择当前可用的模型配置。', 400);
@@ -114,7 +115,7 @@ export function createSpaceModels({ loadRouting, llmAttempts }: SpaceModelDepend
         preview: { proof, model, content, cost: '本次发起 1 次调用。单价未知，费用由所选服务商结算。' },
         sourceFingerprint,
         lineage,
-        async run(signal: AbortSignal) {
+        async run(signal: AbortSignal, beforeSend?: () => Promise<void>) {
           const cancelled = (started = true) =>
             new StorageError(
               started ? 'SPACE_MODEL_CANCELLED' : 'SPACE_MODEL_CANCELLED_BEFORE_SEND',
@@ -137,6 +138,8 @@ export function createSpaceModels({ loadRouting, llmAttempts }: SpaceModelDepend
             throw changed();
 
           const router = new ProviderRouter({ [endpoint]: target, preferred: target }, llmAttempts);
+          await beforeSend?.();
+          if (signal.aborted) throw cancelled(false);
           let completion;
           try {
             completion = await router.complete({
