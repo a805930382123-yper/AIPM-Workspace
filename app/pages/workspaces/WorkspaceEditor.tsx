@@ -1,6 +1,10 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import ReactMarkdown from 'react-markdown';
-import { businessModes, isBusinessMode, localBusinessDraft } from '../../../services/workspaces/business';
+import {
+  businessModes,
+  isBusinessMode,
+  localBusinessDraft,
+  type BusinessMode,
+} from '../../../services/workspaces/business';
 import {
   emptyQuestionText,
   type Ask,
@@ -10,14 +14,17 @@ import {
   type Preview,
   type SpaceCommand,
   type SpaceMessage,
+  type SpaceView,
   type Span,
 } from '../../../services/workspaces/types';
 import { askSpace, exportSpace, getSpace, getSpaceModels, previewSpaceAsk } from '../../api/workspaces';
 import { Icon } from '../../components/Icon';
 import { CollaborationDialog, type CollaborationScratch } from './CollaborationDialog';
 import { MemoryPanel } from './MemoryPanel';
+import { RecapDialog } from './RecapDialog';
 import { SpaceDialog } from './SpaceDialog';
 import { SpaceSources, sourceKey } from './SpaceSources';
+import { WorkspaceMarkdown } from './WorkspaceMarkdown';
 import { useMemory } from './useMemory';
 import { useRecentSpaces } from './useRecentSpaces';
 import { useSpaceSession } from './useSpaceSession';
@@ -53,7 +60,8 @@ export function WorkspaceEditor({
   onNew: () => void;
   onSettings: () => void;
 }) {
-  const session = useSpaceSession(spaceId);
+  const [recap, setRecap] = useState<SpaceView>();
+  const session = useSpaceSession(spaceId, Boolean(recap));
   const { view, action, draft, draftPending, conflict, text } = session;
   const id = useId();
   const [pane, setPane] = useState<'talk' | 'draft'>('talk');
@@ -72,13 +80,15 @@ export function WorkspaceEditor({
   const [candidateId, setCandidateId] = useState<string>();
   const [settings, setSettings] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
-  const [collaborationOpen, setCollaborationOpen] = useState(false);
+  const [collaborationOpen, setCollaborationOpen] = useState<'start' | 'draft'>();
+  const [localNextId, setLocalNextId] = useState<string>();
   const [resolve, setResolve] = useState(false);
   const [compareFailure, setCompareFailure] = useState('');
   const [notice, setNotice] = useState('');
   const composer = useRef<HTMLTextAreaElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const feed = useRef<HTMLDivElement>(null);
+  const localAdvice = useRef<HTMLElement>(null);
   const mode = reviewing ? 'review' : task;
   const business = isBusinessMode(mode) ? businessModes[mode] : undefined;
   const hasText = Boolean(text.trim());
@@ -91,13 +101,15 @@ export function WorkspaceEditor({
     activeSpan && draft?.body.slice(activeSpan.start, activeSpan.end) !== activeSpan.original,
   );
   const reviewLines = reviewSpan && draft && !spanChanged ? lineRange(draft.body, reviewSpan) : '';
-  const recentRecord =
-    business && !hasText && !activeSpan
-      ? [...(view?.messages ?? [])]
-          .reverse()
-          .find((message): message is UserMessage => message.role === 'user' && message.text !== emptyQuestionText)
-          ?.text
-      : undefined;
+  const messages = (view?.messages ?? []).filter((message, index, all) => {
+    if (message.role === 'assistant') return !message.recapIds;
+    const next = all[index + 1];
+    return next?.role !== 'assistant' || !next.recapIds;
+  });
+  const lastRecord = [...messages]
+    .reverse()
+    .find((message): message is UserMessage => message.role === 'user' && message.text !== emptyQuestionText);
+  const recentRecord = !hasText && !activeSpan ? lastRecord?.text : undefined;
   const defaultOption = modelList?.options.find((option) => option.tier === 'heavy') ?? modelList?.options[0];
   const chosen =
     modelList?.options.find((option) => modelKey(option) === target) ??
@@ -128,6 +140,8 @@ export function WorkspaceEditor({
     );
   const stale = Boolean(candidate && outdated(candidate));
   const atLimit = Boolean(view && view.limit !== null && view.calls >= view.limit);
+  const localNext = mode === 'discuss' && Boolean(modelList) && (!chosen || atLimit);
+  const hasRecappedDraft = Boolean(view?.recappedTurnIds?.length && (draft?.body.trim() || draft?.questions.trim()));
   const hasModelInput =
     mode === 'rewrite'
       ? hasText && activeSpan
@@ -135,9 +149,10 @@ export function WorkspaceEditor({
         (business &&
           (activeSpan ||
             selectedSources?.length ||
-            (includeHistory && view?.messages.some(({ role }) => role === 'assistant'))));
+            (includeHistory && messages.some(({ role }) => role === 'assistant'))));
   const canPreview = Boolean(chosen && !atLimit && !conflict && !spanChanged && hasModelInput);
-  const messageCount = view?.messages.length ?? 0;
+  const messageCount = messages.length;
+  const showLocalAdvice = Boolean(localNextId && lastRecord?.id === localNextId);
   const showPreview =
     confirmation &&
     confirmation.request.revision === view?.revision &&
@@ -153,15 +168,28 @@ export function WorkspaceEditor({
         if (!controller.signal.aborted) setModelList(result);
       },
       () => {
-        if (!controller.signal.aborted) setModelList({ options: [], warning: '模型配置暂不可读。' });
+        if (!controller.signal.aborted)
+          setModelList({ options: [], warning: '模型配置暂时不可读。仍可在本机获取建议或整理草稿。' });
       },
     );
     return () => controller.abort();
   }, []);
 
   useEffect(() => {
-    if (feed.current) feed.current.scrollTop = feed.current.scrollHeight;
-  }, [messageCount]);
+    const list = feed.current;
+    if (!list) return;
+    const next = localAdvice.current;
+    if (showLocalAdvice && next) {
+      list.scrollTop += next.getBoundingClientRect().top - list.getBoundingClientRect().top - 10;
+      next.focus({ preventScroll: true });
+    } else list.scrollTop = list.scrollHeight;
+  }, [messageCount, showLocalAdvice]);
+
+  useEffect(() => {
+    if (recap && (!view || view.blocked)) {
+      queueMicrotask(() => setRecap((current) => (current === recap ? undefined : current)));
+    }
+  }, [recap, view]);
 
   function switchPane(next: 'talk' | 'draft') {
     setPane(next);
@@ -185,12 +213,15 @@ export function WorkspaceEditor({
     return session.execute('command', (latest, signal) => session.mutate(latest, input, signal));
   }
 
-  async function note() {
+  async function note(localMode?: BusinessMode) {
     if (!text.trim()) return;
-    const saved = await command({ type: 'note', text });
+    const saved = await command({ type: 'note', text, ...(localMode ? { localMode } : {}) });
     if (saved && !saved.blocked) {
       session.clearText(text);
-      setNotice('记录已保存到本机。');
+      if (localMode) {
+        setLocalNextId(saved.messages.at(-1)?.id);
+        setNotice('记录及本机建议已保存。');
+      } else setNotice('记录已保存到本机。');
     }
   }
 
@@ -267,6 +298,24 @@ export function WorkspaceEditor({
     });
   }
 
+  async function openRecap() {
+    const latest = await check();
+    if (latest && !latest.blocked) setRecap(latest);
+  }
+
+  async function openCollaboration() {
+    if (!hasRecappedDraft) {
+      setCollaborationOpen('start');
+      return;
+    }
+    if (conflict || action) return;
+    if (draftPending) {
+      const saved = await session.save();
+      if (!saved || saved.blocked) return;
+    }
+    setCollaborationOpen('draft');
+  }
+
   async function compare(messageId: string) {
     setNotice('');
     setCompareFailure('');
@@ -315,16 +364,18 @@ export function WorkspaceEditor({
     session.updateDraft(value);
   }
 
-  function previewLocal() {
-    if (!isBusinessMode(mode) || spanChanged) return;
+  function previewLocal(localMode: BusinessMode, discussionRecord?: string) {
+    if (spanChanged && !discussionRecord) return;
     if (memory.choices.length) void memory.reload();
-    const basis =
-      [reviewSpan && `草稿选段（${reviewLines}）`, hasText ? '当前讨论输入' : recentRecord && '最近一条有文字的记录']
-        .filter(Boolean)
-        .join('和') || '通用业务框架';
-    const input = [activeSpan?.original, hasText ? text : recentRecord].filter(Boolean).join('\n\n');
+    const basis = discussionRecord
+      ? '所选讨论记录'
+      : [reviewSpan && `草稿选段（${reviewLines}）`, hasText ? '当前讨论输入' : recentRecord && '最近一条有文字的记录']
+          .filter(Boolean)
+          .join('和') || '通用业务框架';
+    const input =
+      discussionRecord ?? [activeSpan?.original, hasText ? text : recentRecord].filter(Boolean).join('\n\n');
     setLocalPreview({
-      markdown: `${localBusinessDraft(mode, input)}\n\n本机建议使用${basis}。`,
+      markdown: `${localBusinessDraft(localMode, input)}\n\n本机建议使用${basis}。`,
       basis,
       sources: sourcesSignature,
     });
@@ -405,16 +456,17 @@ export function WorkspaceEditor({
       {view && !view.blocked && (
         <div className="p5-entry">
           <div>
-            <h2>从讨论到交付</h2>
+            <h2>交付成果</h2>
             <p>老板汇报、技术核对清单和 Demo 故事线</p>
           </div>
           <button
             type="button"
-            className="p2-primary"
+            className="p2-quiet"
             aria-haspopup="dialog"
-            onClick={() => setCollaborationOpen(true)}
+            disabled={hasRecappedDraft && (Boolean(action) || conflict)}
+            onClick={() => void openCollaboration()}
           >
-            <Icon name="work" /> 深度协作
+            <Icon name="work" /> {hasRecappedDraft ? '用此稿深度协作' : '深度协作'}
           </button>
         </div>
       )}
@@ -423,9 +475,10 @@ export function WorkspaceEditor({
           key={spaceId}
           spaceId={spaceId}
           workspace={view}
-          discussion={text}
+          discussion={collaborationOpen === 'draft' ? '' : text}
+          includeCurrentDraft={collaborationOpen === 'draft'}
           scratchBySpace={collaborationScratch}
-          onClose={() => setCollaborationOpen(false)}
+          onClose={() => setCollaborationOpen(undefined)}
         />
       )}
       {switching && (
@@ -451,7 +504,7 @@ export function WorkspaceEditor({
           }}
         />
       )}
-      {session.error && (
+      {session.error && !recap && (
         <p className="p2-banner p2-error" role="alert">
           {session.error}
         </p>
@@ -522,8 +575,21 @@ export function WorkspaceEditor({
             <div className="p2-panes" data-pane={pane}>
               <section className="p2-talk" id={`${id}-talk`} aria-labelledby={`${id}-talk-title`}>
                 <div className="p2-pane-heading">
-                  <h2 id={`${id}-talk-title`}>讨论</h2>
-                  <span>{chosen ? (chosen.tier === 'heavy' ? '专业' : '轻量') : '本机记录'}</span>
+                  <div className="p6-pane-title">
+                    <h2 id={`${id}-talk-title`}>讨论</h2>
+                    <span>
+                      {chosen ? (atLimit ? '已达到本空间调用上限' : '模型可用') : modelList ? '仅本机' : '核对模型…'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="p2-quiet p6-recap-action"
+                    aria-haspopup="dialog"
+                    disabled={Boolean(action)}
+                    onClick={() => void openRecap()}
+                  >
+                    整理成草稿
+                  </button>
                 </div>
                 <SpaceSources
                   view={view}
@@ -534,12 +600,20 @@ export function WorkspaceEditor({
                   onCheck={check}
                 />
                 <div className="p2-feed" ref={feed} aria-label="讨论记录" tabIndex={0}>
-                  {view.messages.length ? (
-                    view.messages.map((message) =>
+                  {messages.length ? (
+                    messages.map((message) =>
                       message.role === 'user' ? (
                         <article className="p2-message p2-message-user" key={message.id}>
                           <h3>你的记录</h3>
                           <p>{message.text}</p>
+                          {message.localMode && (
+                            <details className="p6-local-answer" open={localNextId === message.id ? true : undefined}>
+                              <summary ref={localNextId === message.id ? localAdvice : undefined}>
+                                本机建议 · {businessModes[message.localMode].label}
+                              </summary>
+                              <WorkspaceMarkdown text={localBusinessDraft(message.localMode, message.text)} />
+                            </details>
+                          )}
                           {message.text !== emptyQuestionText && (
                             <button
                               type="button"
@@ -659,7 +733,9 @@ export function WorkspaceEditor({
                             : '写下想核对的判断或问题…'
                           : business
                             ? '补一句当前的问题，或从记录带入…'
-                            : '继续记想法，或问一个具体问题…'
+                            : chosen
+                              ? '向模型提一个具体问题，或记下新发现…'
+                              : '写一句想弄清的事，或记下新发现…'
                     }
                     onChange={(event) => session.updateText(event.target.value)}
                   />
@@ -697,35 +773,49 @@ export function WorkspaceEditor({
                         <span>
                           已尝试 {view.calls} 次{view.limit !== null ? `，上限 ${view.limit} 次` : ''}
                         </span>
+                        <button type="button" className="p2-text p6-model-settings" onClick={() => leave(onSettings)}>
+                          模型设置
+                        </button>
                       </div>
                     </details>
                   ) : (
                     modelList && (
                       <p className="p2-model-warning">
-                        {modelList.warning || '模型未配置。'}{' '}
+                        {modelList.warning || '未配置 AI。可在本机获取建议或整理草稿。'}{' '}
                         <button type="button" className="p2-text" onClick={() => leave(onSettings)}>
                           模型设置
                         </button>
                       </p>
                     )
                   )}
-                  {atLimit && chosen && <p className="p2-model-warning">已达到本空间调用上限。</p>}
-                  {recentRecord && <p className="p3-task-hint">本机建议将使用最近一条有文字的记录。</p>}
+                  {business && recentRecord && <p className="p3-task-hint">本机建议将使用最近一条有文字的记录。</p>}
                   <div className="p2-composer-actions">
                     <button
                       type="button"
-                      className={chosen || business ? 'p2-quiet' : 'p2-primary'}
+                      className="p2-quiet"
                       disabled={Boolean(action) || !hasText}
                       onClick={() => void note()}
                     >
                       保存记录
                     </button>
+                    {localNext && (
+                      <button
+                        type="button"
+                        className="p2-primary"
+                        disabled={Boolean(action) || (!hasText && !recentRecord)}
+                        onClick={() => (hasText ? void note('fit') : previewLocal('fit'))}
+                      >
+                        {hasText ? '保存并获本机建议' : '查看本机下一步'}
+                      </button>
+                    )}
                     {business && (
                       <button
                         type="button"
                         className={canPreview ? 'p2-quiet' : 'p2-primary'}
                         disabled={Boolean(action) || spanChanged}
-                        onClick={previewLocal}
+                        onClick={() => {
+                          if (isBusinessMode(mode)) previewLocal(mode);
+                        }}
                       >
                         预览本机建议
                       </button>
@@ -735,7 +825,8 @@ export function WorkspaceEditor({
                         取消调用
                       </button>
                     ) : (
-                      chosen && (
+                      chosen &&
+                      (!atLimit || !localNext) && (
                         <button type="submit" className="p2-primary" disabled={Boolean(action) || !canPreview}>
                           {action === 'preview' ? '正在准备预览…' : '预览发送'}
                         </button>
@@ -826,6 +917,32 @@ export function WorkspaceEditor({
                 </footer>
               </section>
             </div>
+            {recap && (
+              <RecapDialog
+                spaceId={spaceId}
+                initialView={recap}
+                session={{ ...session, view, draft }}
+                model={chosen}
+                onClose={() => setRecap(undefined)}
+                onResolveConflict={() => {
+                  setRecap(undefined);
+                  setPane('draft');
+                  setResolve(true);
+                }}
+                onNextStep={(record) => {
+                  setRecap(undefined);
+                  setTask('discuss');
+                  setReviewing(false);
+                  setReviewSpan(undefined);
+                  previewLocal('fit', record);
+                }}
+                onAdopt={(result) => {
+                  setRecap(undefined);
+                  setNotice('本轮新增内容已写入工作草稿。');
+                  moveToEditor(result.draft.cursor);
+                }}
+              />
+            )}
             {showPreview && (
               <SpaceDialog title="确认发送内容" onClose={() => setConfirmation(undefined)}>
                 <p>
@@ -861,7 +978,7 @@ export function WorkspaceEditor({
                     </button>
                   </aside>
                 )}
-                <BusinessMarkdown text={localPreview.markdown} />
+                <WorkspaceMarkdown text={localPreview.markdown} />
                 {localBody.length > 60000 && <p role="status">追加后手稿将超过 60,000 字，请先缩短草稿。</p>}
                 {conflict && <p role="status">请先核对草稿的新版本。</p>}
                 <footer>
@@ -910,7 +1027,7 @@ export function WorkspaceEditor({
                   <div>
                     <h3>{candidate.selection ? '建议改为' : stale ? '旧稿建议' : '拟追加到草稿'}</h3>
                     {isBusinessMode(candidate.mode) ? (
-                      <BusinessMarkdown text={candidate.answer.suggestion} />
+                      <WorkspaceMarkdown text={candidate.answer.suggestion} />
                     ) : (
                       <pre className="p2-exact" tabIndex={0}>
                         {candidate.answer.suggestion}
@@ -991,16 +1108,6 @@ export function WorkspaceEditor({
         )
       )}
     </>
-  );
-}
-
-function BusinessMarkdown({ text }: { text: string }) {
-  return (
-    <div className="p3-business-result" tabIndex={0} aria-label="建议正文">
-      <ReactMarkdown skipHtml disallowedElements={['a', 'img']} unwrapDisallowed>
-        {text}
-      </ReactMarkdown>
-    </div>
   );
 }
 

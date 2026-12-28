@@ -10,11 +10,11 @@
 
 .p5-entry {
   justify-content: space-between;
-  margin-bottom: 14px;
-  padding: 10px 13px;
-  border: 1px solid #cdd9ca;
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--p2-line);
   border-radius: 10px;
-  background: #eff4e9;
+  background: var(--p2-paper);
 }
 
 .p5-entry h2 {
@@ -418,7 +418,7 @@
 
 @media (max-width: 540px) {
   .p5-entry {
-    align-items: flex-start;
+    gap: 5px 10px;
   }
 
   .p5-entry p {

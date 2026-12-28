@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { memoryCustomerClues } from '../memory/customer.ts';
 import { validNewsDate } from '../news/service.ts';
 import { explicitCustomerClues } from '../search/knowledge-retrieval.ts';
 import { StorageError } from '../storage/files.ts';
@@ -13,7 +14,15 @@ import {
   workspaceSourceFingerprint,
   type SpaceSourceDependencies,
 } from './sources.ts';
-import { emptyQuestionText, type SpaceContext, type SpaceLineage, type SpaceRef, type SpaceReply } from './types.ts';
+import {
+  emptyQuestionText,
+  type RecapBasis,
+  type SpaceContext,
+  type SpaceLineage,
+  type SpaceRef,
+  type SpaceReply,
+  type SpaceView,
+} from './types.ts';
 
 export type { SpaceContext } from './types.ts';
 export { isSpaceReply } from './model.ts';
@@ -88,10 +97,22 @@ export function isSpaceLineage(value: unknown): value is SpaceLineage {
   });
 }
 
+function replyTexts(answer: SpaceReply) {
+  return [answer.summary, answer.suggestion, ...answer.facts, ...answer.inferences, ...answer.questions];
+}
+
 function replyCustomerClues(answer: SpaceReply) {
-  return explicitCustomerClues(
-    [answer.summary, answer.suggestion, ...answer.facts, ...answer.inferences, ...answer.questions].join('\n'),
-  );
+  return explicitCustomerClues(replyTexts(answer).join('\n'));
+}
+
+function recapCustomers(texts: string[]) {
+  const customers = new Set<string>();
+  for (const text of texts) {
+    const clues = memoryCustomerClues(text);
+    if (clues.uncertain) return undefined;
+    for (const name of clues.names) customers.add(hash(name));
+  }
+  return customers;
 }
 
 export function createSpaceContext(deps: SpaceModelDependencies & SpaceSourceDependencies): SpaceContext {
@@ -145,6 +166,53 @@ export function createSpaceContext(deps: SpaceModelDependencies & SpaceSourceDep
     return { available, customers };
   }
 
+  async function readRecapBasis(view: SpaceView, recap: RecapBasis) {
+    const guards = view.messages.flatMap((message) =>
+      message.role === 'assistant' && message.lineage ? [message.lineage] : [],
+    );
+    const { available, customers } = await readGuarded(
+      view.sources.map(({ ref }) => ref),
+      guards,
+      recap.answers.some(({ refs }) => refs.length > 0),
+    );
+    if ([...available.values()].some(({ source }) => source.unavailable)) {
+      throw new StorageError('SPACE_SOURCE_FORBIDDEN', '部分参考来源已失效或受限，整理内容已保护。', 403);
+    }
+    for (const message of recap.answers) {
+      if (!message.refs.length) continue;
+      const lineage = message.lineage;
+      const sources = message.refs.map((ref) => available.get(spaceRefKey(ref))!.basis);
+      const scopes = lineage?.customer ? [lineage.customer] : [];
+      if (
+        !lineage ||
+        sources.some(({ uncertainCustomer }) => uncertainCustomer) ||
+        workspaceSourceFingerprint(scopes, sources) !== message.sourceFingerprint
+      ) {
+        throw new StorageError(
+          'SPACE_SOURCE_CHANGED',
+          '所选答复的原始依据已变化或无法核验，请先重新核对答复，或排除该轮。',
+          403,
+        );
+      }
+      for (const { fullCustomers } of sources) for (const name of fullCustomers) customers.add(hash(name));
+    }
+    const adopted = new Set(view.recappedTurnIds);
+    const adoptedTexts = view.messages.flatMap((message) =>
+      message.role === 'user' && adopted.has(message.id) ? [message.text] : [],
+    );
+    const mentioned = recapCustomers([
+      ...adoptedTexts,
+      ...recap.texts,
+      ...recap.answers.flatMap(({ answer }) => replyTexts(answer)),
+    ]);
+    if (!mentioned) {
+      throw new StorageError('SPACE_SOURCE_CONFLICT', '整理范围的客户信息不明确，请缩小所选讨论并核对。', 403);
+    }
+    for (const customer of mentioned) customers.add(customer);
+    assertCompatibleCustomers(customers);
+    return { available, customers };
+  }
+
   return {
     async resolve(refs, guards = []) {
       if (!refs.every(isSpaceRef)) throw new StorageError('SPACE_INVALID_REFERENCE', '请选择有效的参考来源。', 400);
@@ -152,12 +220,50 @@ export function createSpaceContext(deps: SpaceModelDependencies & SpaceSourceDep
       return refs.map((ref) => available.get(spaceRefKey(ref))!.source);
     },
     models: model.models,
-    async prepare(view, ask) {
+    async verifyRecap(view, recap) {
+      await readRecapBasis(view, recap);
+    },
+    async prepare(view, ask, recap) {
       const forbidden = () =>
         new StorageError('SPACE_SOURCE_FORBIDDEN', '只有已关联且当前获准外送的资料可用于本轮。', 403);
       if (view.blocked) throw forbidden();
       if (!ask.refs.every(isSpaceRef) || new Set(ask.refs.map(spaceRefKey)).size !== ask.refs.length) {
         throw new StorageError('SPACE_INVALID_REFERENCE', '本轮参考来源重复或无效。', 400);
+      }
+      if (recap) {
+        const prepared = await model.prepare(view, ask, async () => {
+          const { available, customers } = await readRecapBasis(view, recap);
+          const scopes = [...customers].sort();
+          const entries = ask.refs.map((ref) => available.get(spaceRefKey(ref))!);
+          const sources = entries.map(({ lineage }) => lineage);
+          if (sources.reduce((total, source) => total + source.dependencies.length, 0) > lineageDependencyLimit) {
+            throw new StorageError('SPACE_SOURCE_LIMIT', '本轮参考来源的关联链过长，请减少所选讨论。', 409);
+          }
+          return {
+            input: { task: '整理选定的多轮讨论', rounds: JSON.parse(recap.material) },
+            sourceFingerprint: workspaceSourceFingerprint(
+              scopes,
+              entries.map(({ basis }) => basis),
+            ),
+            lineage: { ...(scopes[0] ? { customer: scopes[0] } : {}), sources },
+          };
+        });
+        return {
+          ...prepared,
+          async run(signal, beforeSend) {
+            const result = await prepared.run(signal, beforeSend);
+            const { lineage } = prepared;
+            const customers = recapCustomers(replyTexts(result.answer));
+            if (!customers || [...customers].some((customer) => lineage.customer !== customer)) {
+              throw new StorageError(
+                'SPACE_REPLY_CUSTOMER_CONFLICT',
+                '模型提炼超出本轮所选讨论的客户范围，未保存答复。',
+                409,
+              );
+            }
+            return { ...result, lineage };
+          },
+        };
       }
       const { mode, text: question } = ask;
       const selection = mode === 'rewrite' || mode === 'review' ? ask.selection : undefined;
@@ -209,7 +315,7 @@ export function createSpaceContext(deps: SpaceModelDependencies & SpaceSourceDep
           for (let index = view.messages.length - 1; index > 0 && history.length < 3; index--) {
             const turn = view.messages[index];
             const prior = view.messages[index - 1];
-            if (turn.role !== 'assistant' || prior.role !== 'user') continue;
+            if (turn.role !== 'assistant' || turn.recapIds || prior.role !== 'user') continue;
             const numbers = turn.refs.map((ref) => choices.get(spaceRefKey(ref)));
             if (numbers.some((number) => number === undefined) || turn.sourceFingerprint !== fingerprint(turn.refs))
               continue;

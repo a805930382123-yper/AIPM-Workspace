@@ -1,5 +1,13 @@
 # 工程方案
 
+## P6 多轮讨论与工作草稿
+
+[讨论区](../app/pages/workspaces/WorkspaceEditor.tsx)保留探索过程，用户按需获取本机业务建议或预览模型提问。[整理预览](../app/pages/workspaces/RecapDialog.tsx)默认选择未处理的已存轮次。每轮以本人消息 ID 标识，紧邻的回复随该轮进入。未发送输入、已采纳轮次、改写、选段、评审和提炼回执不进入候选。本机预览与服务端共用[整理规则](../services/workspaces/recap.ts)，按来源和性质分栏，单列问题，与已有手稿按文本去重。本机按规则整理，用户核对后决定是否采纳。
+
+- [存储](../services/workspaces/store.ts)沿用现有命令、版本、操作回执、串行和原子写入。客户端只指定轮次与可选提炼回复 ID。`adoptRecap` 重新读取可选轮次、重算增量、核对来源和客户，把正文、问题和轮次标记一起写入。同一轮不会反复追加。手动删除已采纳文字不会让该轮重新待整理。
+- [模型上下文](../services/workspaces/context.ts)将所选轮次作为独立材料。明示预览并确认后走已有调用队列、签名和额度。预览、采纳、查看已有结果均不重新调用。模型提炼不附加整份草稿、其他对话或引用原文。选中回复本身可能包含摘录，发送前按实际预览核对。采纳、后续改写、导出及 [P5 协作](../services/collaboration/context.ts)保留相应的派生依据核验。
+- [记录](../services/workspaces/record.ts)仍在原空间文件中。旧记录读取不补写。带本机建议的记录可带 `localMode`，模型提炼回执带 `recapIds`，确认采纳后才写 `recappedTurnIds`。P5 对字段有严格校验，无法读取使用新字段的空间。回退须保留完整新版数据，并将升级前备份恢复到空目录，见[使用与回退](reports/P6-20261228-delivery.md)。
+
 ## P5 深度协作与成品交付
 
 [工作空间入口](../app/pages/workspaces/WorkspaceEditor.tsx)在用户打开时载入[协作面板](../app/pages/workspaces/CollaborationDialog.tsx)。面板使用[会话状态](../app/pages/workspaces/useCollaborationSession.ts)读取进度，关闭时停止刷新。未保存输入只暂存在当前页面。重新聚焦先撤下旧预览，重新核验权限和版本。可保留的并发编辑和受保护成果分别处理。

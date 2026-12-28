@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { memoryCustomerClues } from '../memory/customer.ts';
 import { fingerprint } from '../memory/context.ts';
 import { StorageError } from '../storage/files.ts';
-import { readWorkspace } from '../workspaces/record.ts';
+import { draftBasisMessages, readWorkspace } from '../workspaces/record.ts';
 import {
   createSourceReader,
   spaceRefKey,
@@ -98,11 +98,11 @@ export function createCollaborationContext(
         dependencies,
       ]),
     ]);
-    return { view, stored, refs, byRef, assistants, customer, scopeVersion, lastNote: ownNotes.at(-1) };
+    return { view, stored, refs, byRef, customer, scopeVersion, lastNote: ownNotes.at(-1) };
   }
 
   function select(current: Awaited<ReturnType<typeof snapshot>>, input: CollaborationInput, checkAdopted: boolean) {
-    const { stored, refs, byRef, assistants, lastNote } = current;
+    const { stored, refs, byRef, lastNote } = current;
     const customer = collectCustomers([input.text], new Set(current.customer ? [current.customer] : []));
     const selected = input.refs.map((ref) => {
       const key = spaceRefKey(ref);
@@ -110,9 +110,9 @@ export function createCollaborationContext(
       if (!refs.has(key) || !entry?.source.sendable) throw forbidden();
       return entry;
     });
-    if (checkAdopted && input.useDraft) {
+    if (checkAdopted && (input.useDraft || input.useQuestions)) {
       const choices = new Set(input.refs.map(spaceRefKey));
-      for (const assistant of assistants.filter(({ adopted }) => adopted)) {
+      for (const assistant of draftBasisMessages(stored, input.useDraft)) {
         if (!assistant.refs.length) continue;
         const lineage = assistant.lineage!;
         const basis = workspaceSourceFingerprint(

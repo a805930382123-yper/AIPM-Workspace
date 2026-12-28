@@ -2,11 +2,13 @@ import { open, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { JSON_SCAN_BUDGET, reportStorageIssue, StorageError, writeFileAtomic } from '../storage/files.ts';
 import { isRecord, isUuid } from '../storage/record-validators.ts';
+import { isBusinessMode } from './business.ts';
 import { isSpaceLineage, isSpaceRef, isSpaceReply } from './context.ts';
-import type { SpaceLineage, SpaceMessage, SpaceRef, SpaceView } from './types.ts';
+import { emptyQuestionText, type SpaceLineage, type SpaceMessage, type SpaceRef, type SpaceView } from './types.ts';
 import {
   isDraftInput,
   isMode,
+  isRecapIds,
   isRefList,
   isSpan,
   isTarget,
@@ -35,10 +37,21 @@ export type WorkspaceRecord = {
   entry?: SpaceRef;
   refs: SpaceRef[];
   messages: SpaceMessage[];
+  recappedTurnIds?: string[];
   draft: SpaceView['draft'];
   limit: number | null;
   operations: Receipt[];
 };
+
+export function draftBasisMessages(record: WorkspaceRecord, includeSingleAdoptions = true) {
+  const recapped = new Set(record.recappedTurnIds);
+  return record.messages.filter(
+    (message, index): message is Extract<SpaceMessage, { role: 'assistant' }> =>
+      message.role === 'assistant' &&
+      ((!!message.adopted && (includeSingleAdoptions || !!message.recapIds)) ||
+        recapped.has(record.messages[index - 1]?.id)),
+  );
+}
 
 const isLocalUuid = (value: unknown): value is string => isUuid(value) && value.toLowerCase() === value;
 const isDigest = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value);
@@ -72,8 +85,15 @@ export function validWorkspaceLineage(value: unknown, refs: SpaceRef[]): value i
 
 function isMessage(value: unknown): value is SpaceMessage {
   if (!isRecord(value) || !isLocalUuid(value.id) || !isDateTime(value.at)) return false;
-  if (value.role === 'user') return Object.keys(value).length === 4 && messageText(value.text);
-  const { answer, model, mode, draftRevision, refs, sourceFingerprint, lineage, selection, adopted, usage } = value;
+  if (value.role === 'user') {
+    return (
+      messageText(value.text) &&
+      Object.keys(value).every((key) => ['id', 'at', 'role', 'text', 'localMode'].includes(key)) &&
+      (value.localMode === undefined || isBusinessMode(value.localMode))
+    );
+  }
+  const { answer, model, mode, draftRevision, refs, sourceFingerprint, lineage, selection, adopted, usage, recapIds } =
+    value;
   if (
     value.role !== 'assistant' ||
     Object.keys(value).some(
@@ -92,6 +112,7 @@ function isMessage(value: unknown): value is SpaceMessage {
           'selection',
           'adopted',
           'usage',
+          'recapIds',
         ].includes(key),
     ) ||
     !isSpaceReply(answer) ||
@@ -106,6 +127,7 @@ function isMessage(value: unknown): value is SpaceMessage {
     !isRefList(refs) ||
     (sourceFingerprint !== undefined && !isDigest(sourceFingerprint)) ||
     (lineage !== undefined && !validWorkspaceLineage(lineage, refs)) ||
+    (recapIds !== undefined && (mode !== 'organize' || !isRecapIds(recapIds) || !sourceFingerprint || !lineage)) ||
     (adopted !== undefined && adopted !== true) ||
     (usage !== undefined && !isUsage(usage))
   )
@@ -129,7 +151,19 @@ function isReceipt(value: unknown): value is Receipt {
 
 export function isWorkspaceRecord(value: unknown, id: string): value is WorkspaceRecord {
   if (!isRecord(value)) return false;
-  const { schemaVersion, revision, updatedAt, title, entry, refs, messages, draft, limit, operations } = value;
+  const {
+    schemaVersion,
+    revision,
+    updatedAt,
+    title,
+    entry,
+    refs,
+    messages,
+    draft,
+    limit,
+    operations,
+    recappedTurnIds,
+  } = value;
   return (
     Object.keys(value).every((key) =>
       [
@@ -141,6 +175,7 @@ export function isWorkspaceRecord(value: unknown, id: string): value is Workspac
         'entry',
         'refs',
         'messages',
+        'recappedTurnIds',
         'draft',
         'limit',
         'operations',
@@ -158,6 +193,7 @@ export function isWorkspaceRecord(value: unknown, id: string): value is Workspac
     messages.every(isMessage) &&
     new Set(messages.map((message) => message.id)).size === messages.length &&
     messages.every((message, position) => message.role === 'user' || messages[position - 1]?.role === 'user') &&
+    validRecapRecords(messages, recappedTurnIds) &&
     isRecord(draft) &&
     Object.keys(draft).length === 4 &&
     isLocalUuid(draft.revision) &&
@@ -171,6 +207,35 @@ export function isWorkspaceRecord(value: unknown, id: string): value is Workspac
     operations.filter((operation) => operation.kind === 'ask' && operation.state === 'complete').length ===
       messages.filter((message) => message.role === 'assistant').length
   );
+}
+
+function validRecapRecords(messages: SpaceMessage[], recappedTurnIds: unknown) {
+  if (recappedTurnIds !== undefined && !isRecapIds(recappedTurnIds)) return false;
+  const processed = new Set(recappedTurnIds);
+  const turns = new Map<string, { index: number; refs: SpaceRef[] }>();
+  for (const [index, message] of messages.entries()) {
+    if (message.role !== 'user') continue;
+    const reply = messages[index + 1];
+    if (reply?.role === 'assistant' && reply.recapIds) {
+      if (message.text !== emptyQuestionText || message.localMode) return false;
+      let previous = -1;
+      const refs = new Set<string>();
+      for (const id of reply.recapIds) {
+        const turn = turns.get(id);
+        if (!turn || turn.index <= previous || (reply.adopted && !processed.has(id))) return false;
+        previous = turn.index;
+        for (const ref of turn.refs) refs.add(refKey(ref));
+      }
+      const expectedRefs = [...refs];
+      if (reply.refs.length !== refs.size || reply.refs.some((ref, index) => refKey(ref) !== expectedRefs[index]))
+        return false;
+    } else {
+      if (reply?.role === 'assistant' && message.localMode) return false;
+      if (reply?.role !== 'assistant' || (reply.mode !== 'rewrite' && reply.mode !== 'review'))
+        turns.set(message.id, { index, refs: reply?.role === 'assistant' ? reply.refs : [] });
+    }
+  }
+  return [...processed].every((id) => turns.has(id));
 }
 
 function storageIssue(root: string, file: string, reason: 'read' | 'parse' | 'shape' | 'directory'): never {

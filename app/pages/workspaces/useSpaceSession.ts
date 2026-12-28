@@ -25,7 +25,7 @@ function readScratch(key: string): Scratch {
   return { text: '' };
 }
 
-export function useSpaceSession(id: string) {
+export function useSpaceSession(id: string, pauseAutosave = false) {
   const key = `aipm.workspace.scratch.${id}`;
   const [scratch, setScratch] = useState(() => readScratch(key));
   const scratchRef = useRef(scratch);
@@ -227,12 +227,12 @@ export function useSpaceSession(id: string) {
   const save = useCallback(() => execute('save', flush), [execute, flush]);
   const conflict = Boolean(view && !view.blocked && scratch.edit && scratch.edit.base !== view.draft.revision);
   useEffect(() => {
-    if (!view || view.blocked || !scratch.edit || action || conflict || savePaused) return;
+    if (!view || view.blocked || !scratch.edit || action || conflict || savePaused || pauseAutosave) return;
     const timer = window.setTimeout(() => {
       if (document.visibilityState !== 'hidden') void save();
     }, 850);
     return () => clearTimeout(timer);
-  }, [view, scratch.edit, action, conflict, savePaused, save]);
+  }, [view, scratch.edit, action, conflict, savePaused, pauseAutosave, save]);
 
   useEffect(() => {
     if (!storageFailed) return;

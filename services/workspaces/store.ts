@@ -3,6 +3,7 @@ import path from 'node:path';
 import { assertFormalWriteAllowed } from '../automation/context.ts';
 import { scanJsonRecords, SerialQueue, StorageError } from '../storage/files.ts';
 import {
+  draftBasisMessages,
   isWorkspaceRecord,
   readWorkspace,
   validWorkspaceLineage,
@@ -11,9 +12,11 @@ import {
   type Receipt,
   type WorkspaceRecord,
 } from './record.ts';
+import { buildModelRecap, buildRecap, recapTurns } from './recap.ts';
 import {
   emptyQuestionText,
   type Ask,
+  type RecapBasis,
   type SpaceContext,
   type SpaceLineage,
   type SpaceMessage,
@@ -38,6 +41,7 @@ import {
 const fallbackTitle = '工作空间';
 const protectedTitle = '参考来源受保护';
 type Assistant = Extract<SpaceMessage, { role: 'assistant' }>;
+type UserMessage = Extract<SpaceMessage, { role: 'user' }>;
 type SourceCheck = { sources: Map<string, SpaceSource>; blocked: boolean; failure?: StorageError };
 
 function conflict(message: string): never {
@@ -75,8 +79,8 @@ function unavailable(ref: SpaceRef): SpaceSource {
   return { ref, title: '', excerpt: '', sendable: false, unavailable: true, reason: '来源失效或受限' };
 }
 
-function userMessage(text: string): SpaceMessage {
-  return { id: randomUUID(), at: new Date().toISOString(), role: 'user', text };
+function userMessage(text: string, localMode?: UserMessage['localMode']): UserMessage {
+  return { id: randomUUID(), at: new Date().toISOString(), role: 'user', text, ...(localMode ? { localMode } : {}) };
 }
 
 function callCount(record: WorkspaceRecord): number {
@@ -84,7 +88,7 @@ function callCount(record: WorkspaceRecord): number {
 }
 
 function adoptedRefs(record: WorkspaceRecord): SpaceRef[] {
-  return record.messages.flatMap((message) => (message.role === 'assistant' && message.adopted ? message.refs : []));
+  return draftBasisMessages(record).flatMap((message) => message.refs);
 }
 
 function linkedRefs(record: WorkspaceRecord): Map<string, SpaceRef> {
@@ -117,7 +121,32 @@ function project(record: WorkspaceRecord, checked: SourceCheck): SpaceView {
     draft: checked.blocked ? { body: '', questions: '', cursor: 0, revision: draft.revision } : draft,
     limit,
     calls: callCount(record),
+    ...(!checked.blocked && record.recappedTurnIds ? { recappedTurnIds: record.recappedTurnIds } : {}),
   };
+}
+
+function selectRecap(view: SpaceView, selectedIds: string[], messageId?: string) {
+  const ids = new Set(selectedIds);
+  const turns = recapTurns(view).filter(({ id }) => ids.has(id));
+  if (turns.length !== ids.size) conflict('所选讨论已整理或不再可用，请重新查看整理范围。');
+  const turnIds = turns.map(({ id }) => id);
+  const replyIds = new Set(turns.flatMap(({ replyId }) => (replyId ? [replyId] : [])));
+  const answers = view.messages.filter(
+    (message): message is Assistant => message.role === 'assistant' && replyIds.has(message.id),
+  );
+  const texts = turns.map(({ text }) => text);
+  const result = messageId
+    ? view.messages.find((message): message is Assistant => message.role === 'assistant' && message.id === messageId)
+    : undefined;
+  if (
+    messageId &&
+    (!result?.recapIds || result.adopted || JSON.stringify(result.recapIds) !== JSON.stringify(turnIds))
+  ) {
+    conflict('模型提炼结果与当前所选讨论不一致，请重新查看预览。');
+  }
+  const recap = result ? buildModelRecap(view, result.id) : buildRecap(view, turnIds);
+  const basis: RecapBasis = { material: recap.material, answers: result ? [...answers, result] : answers, texts };
+  return { recap, basis, answers, result, turnIds };
 }
 
 function assertSendable(record: WorkspaceRecord, checked: SourceCheck, ask: Ask): SpaceSource[] {
@@ -315,7 +344,8 @@ export class WorkspaceStore {
       const record = await this.require(id);
       if (receipt(record, operationId, checksum)) return this.view(record);
       checkRevision(record, revision);
-      if (command.type !== 'detach') assertAccessible(await this.check(record));
+      const checked = command.type !== 'detach' ? await this.check(record) : undefined;
+      if (checked) assertAccessible(checked);
       switch (command.type) {
         case 'save': {
           const { body, questions, cursor } = command.draft;
@@ -328,7 +358,7 @@ export class WorkspaceStore {
           record.title = command.title;
           break;
         case 'note':
-          record.messages.push(userMessage(command.text));
+          record.messages.push(userMessage(command.text, command.localMode));
           break;
         case 'limit':
           record.limit = command.limit;
@@ -350,7 +380,8 @@ export class WorkspaceStore {
           const message = record.messages.find(
             (item): item is Assistant => item.role === 'assistant' && item.id === command.messageId,
           );
-          if (!message || !message.answer.suggestion.trim()) invalid('请选择一条可采纳的草稿建议。');
+          if (!message || message.recapIds || !message.answer.suggestion.trim())
+            invalid('请选择一条可采纳的草稿建议。');
           if (message.adopted) conflict('这条建议已采纳。');
           if (message.mode === 'review' && record.draft.revision !== message.draftRevision) {
             conflict('草稿已改变。这条评审针对旧稿，请核对最新草稿并重新评审。');
@@ -377,6 +408,28 @@ export class WorkspaceStore {
           message.adopted = true;
           break;
         }
+        case 'adoptRecap': {
+          const view = { ...project(record, checked!), messages: record.messages };
+          const { recap, basis, result, turnIds } = selectRecap(view, command.recapIds, command.messageId);
+          if (!recap.body && !recap.questions) invalid(recap.warning || '所选讨论没有可追加的正文或待确认问题。');
+          basis.texts.push(record.draft.body, record.draft.questions, recap.body, recap.questions);
+          if (this.context.verifyRecap) await this.context.verifyRecap(view, basis);
+          else if (basis.answers.some(({ refs }) => refs.length)) forbidden();
+          const body = [record.draft.body, recap.body].filter(Boolean).join('\n\n');
+          const questions = [record.draft.questions, recap.questions].filter(Boolean).join('\n\n');
+          if (body.length > spaceLimits.body || questions.length > spaceLimits.questions) {
+            conflict('整理后正文或待确认问题会超限，请缩小范围或先手动编辑草稿。');
+          }
+          record.draft = {
+            body,
+            questions,
+            cursor: recap.body ? body.length : record.draft.cursor,
+            revision: randomUUID(),
+          };
+          record.recappedTurnIds = [...(record.recappedTurnIds ?? []), ...turnIds];
+          if (result) result.adopted = true;
+          break;
+        }
       }
       record.operations.push({ id: operationId, digest: checksum, kind: 'command' });
       await this.save(record);
@@ -386,6 +439,16 @@ export class WorkspaceStore {
 
   private async prepare(record: WorkspaceRecord, ask: Ask, viewRevision = record.revision) {
     const checked = await this.check(record);
+    assertAccessible(checked);
+    const view = { ...project(record, checked), messages: record.messages, revision: viewRevision };
+    let basis: RecapBasis | undefined;
+    if (ask.recapIds) {
+      const { recap, basis: selected, answers, turnIds } = selectRecap(view, ask.recapIds);
+      if (!recap.material) invalid(recap.warning || '所选讨论没有可提炼的材料。');
+      basis = selected;
+      const refs = new Map(answers.flatMap((message) => message.refs.map((ref) => [refKey(ref), ref] as const)));
+      ask = { ...ask, recapIds: turnIds, refs: [...refs.values()] };
+    }
     const sources = assertSendable(record, checked, ask);
     const selection = ask.selection && {
       ...ask.selection,
@@ -401,14 +464,17 @@ export class WorkspaceStore {
           403,
         );
       }
+      const answers = draftBasisMessages(record, false);
+      if (record.recappedTurnIds) {
+        if (this.context.verifyRecap)
+          await this.context.verifyRecap(view, { material: '', answers, texts: [selection.original] });
+        else if (answers.some(({ refs }) => refs.length)) forbidden();
+      }
     }
-    const view = project(record, checked);
-    const prepared = await this.context
-      .prepare({ ...view, messages: record.messages, revision: viewRevision }, ask)
-      .catch((error: unknown) => {
-        throw safeContextError(error);
-      });
-    return { ...prepared, sources, selection };
+    const prepared = await this.context.prepare(view, ask, basis).catch((error: unknown) => {
+      throw safeContextError(error);
+    });
+    return { ...prepared, sources, selection, effectiveAsk: ask, basis };
   }
 
   async preview(idInput: string, value: unknown) {
@@ -454,7 +520,15 @@ export class WorkspaceStore {
       if (prepared.preview.proof !== proof) conflict('模型或发送内容已变化，请重新预览。');
       assertActive(signal);
       attempted = true;
-      const result = await prepared.run(signal).catch((error: unknown) => {
+      const beforeSend = ask.recapIds
+        ? async () => {
+            const latest = await this.require(id);
+            if (latest.revision !== reserved.reservationRevision) {
+              throw new StorageError('SPACE_PREVIEW_CHANGED', '讨论或草稿已有更新，请重新查看提炼范围。', 409);
+            }
+          }
+        : undefined;
+      const result = await prepared.run(signal, beforeSend).catch((error: unknown) => {
         if (
           error instanceof StorageError &&
           [
@@ -471,31 +545,44 @@ export class WorkspaceStore {
         throw safeContextError(error);
       });
       const { answer, usage, lineage } = result;
-      if (!validWorkspaceLineage(lineage, ask.refs)) {
+      if (!validWorkspaceLineage(lineage, prepared.effectiveAsk.refs)) {
         throw new StorageError('SPACE_REPLY_LINEAGE_INVALID', '无法核对本次回复的范围和依据，未保存回复。', 502);
       }
       return await this.queue.run(async () => {
         const latest = await this.require(id);
         const operation = receipt(latest, operationId, checksum);
         if (operation?.kind !== 'ask' || operation.state !== 'pending') conflict('本次确认已失效。');
+        if (ask.recapIds) checkRevision(latest, reserved.reservationRevision);
         const { selection, preview, sourceFingerprint } = prepared;
-        latest.messages.push(userMessage(ask.text.trim() ? ask.text : emptyQuestionText), {
+        if (ask.recapIds && !sourceFingerprint) conflict('无法核对本次提炼的输入，未保存答复。');
+        const reply: Assistant = {
           id: randomUUID(),
           at: new Date().toISOString(),
           role: 'assistant',
           answer,
           model: preview.model,
-          refs: ask.refs,
+          refs: prepared.effectiveAsk.refs,
           lineage,
           mode: ask.mode,
           draftRevision: reserved.draftRevision,
           ...(sourceFingerprint ? { sourceFingerprint } : {}),
+          ...(prepared.effectiveAsk.recapIds ? { recapIds: prepared.effectiveAsk.recapIds } : {}),
           ...(ask.mode === 'rewrite' && selection ? { selection } : {}),
           ...(usage ? { usage } : {}),
-        });
+        };
+        latest.messages.push(userMessage(ask.text.trim() ? ask.text : emptyQuestionText), reply);
         const checked = await this.check(latest);
-        const sources = assertSendable(latest, checked, ask);
+        const sources = assertSendable(latest, checked, prepared.effectiveAsk);
         if (digest(sources) !== digest(prepared.sources)) conflict('本轮参考来源已变化，未保存回复。');
+        if (prepared.basis && this.context.verifyRecap) {
+          await this.context.verifyRecap(
+            { ...project(latest, checked), messages: latest.messages },
+            {
+              ...prepared.basis,
+              answers: [...prepared.basis.answers, reply],
+            },
+          );
+        }
         assertActive(signal);
         operation.state = 'complete';
         await this.save(latest);

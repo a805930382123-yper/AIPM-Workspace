@@ -11,6 +11,12 @@
   overflow-wrap: anywhere;
 }
 
+@media (max-width: 390px) {
+  body:has(.p2-workspace) {
+    min-width: 0;
+  }
+}
+
 .p2-workspace h1,
 .p2-workspace h2,
 .p2-workspace h3,
@@ -238,9 +244,21 @@
   margin-bottom: 10px;
 }
 .p2-pane-heading > span,
-.p2-draft-footer > span {
+.p2-draft-footer > span,
+.p6-pane-title > span {
   color: var(--p2-muted);
   font-size: 12px;
+}
+.p6-pane-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+}
+.p2-workspace .p6-recap-action {
+  border-color: #adc1ae;
+  background: #f3f7ef;
+  color: var(--p2-green);
 }
 .p2-mobile-switch {
   display: none;
@@ -386,6 +404,20 @@
 .p2-message-answer .p2-adopted {
   margin-top: 8px;
 }
+.p6-local-answer {
+  margin-top: 8px;
+  border-top: 1px solid var(--p2-line);
+  color: var(--p2-green);
+  font-size: 13px;
+}
+.p6-local-answer summary {
+  padding-block: 7px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.p6-local-answer .p3-business-result {
+  max-height: none;
+}
 .p2-workspace .p2-bring {
   margin-top: 3px;
   min-height: 26px;
@@ -504,6 +536,9 @@
   align-items: center;
   gap: 8px;
 }
+.p6-model-settings {
+  justify-self: start;
+}
 
 .p2-draft > textarea {
   flex: 1;
@@ -578,6 +613,58 @@
 }
 .p2-dialog .p3-preview-basis {
   color: var(--p2-muted);
+  font-size: 13px;
+}
+.p6-recap-dialog {
+  overflow-wrap: anywhere;
+}
+.p6-recap-dialog > h3 {
+  margin-bottom: 6px;
+}
+.p6-recap-scope {
+  margin-bottom: 12px;
+  border-block: 1px solid var(--p2-line);
+  font-size: 13px;
+}
+.p6-recap-scope summary {
+  padding-block: 8px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.p6-recap-scope fieldset {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  max-height: 29dvh;
+  margin: 0;
+  padding: 2px 4px 8px;
+  overflow: auto;
+  border: 0;
+}
+.p6-recap-scope label {
+  align-items: flex-start;
+  padding: 5px 3px;
+}
+.p6-recap-scope label span {
+  min-width: 0;
+  white-space: pre-wrap;
+}
+.p6-recap-scope label strong {
+  display: block;
+  color: var(--p2-muted);
+}
+.p6-recap-increments {
+  display: grid;
+  gap: 11px;
+}
+.p6-recap-increments h3 {
+  margin-bottom: 5px;
+}
+.p6-recap-increments .p3-business-result {
+  max-height: 31dvh;
+}
+.p6-recap-dialog footer > p {
+  flex: 1;
   font-size: 13px;
 }
 .p3-business-result {

@@ -5,11 +5,13 @@ export function SpaceDialog({
   children,
   onClose,
   className = '',
+  closeDisabled = false,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   className?: string;
+  closeDisabled?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -31,12 +33,12 @@ export function SpaceDialog({
       aria-labelledby={titleId}
       onCancel={(event) => {
         event.preventDefault();
-        onClose();
+        if (!closeDisabled) onClose();
       }}
     >
       <header>
         <h2 id={titleId}>{title}</h2>
-        <button type="button" aria-label="关闭" onClick={onClose}>
+        <button type="button" aria-label="关闭" disabled={closeDisabled} onClick={onClose}>
           ×
         </button>
       </header>

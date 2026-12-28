@@ -56,12 +56,14 @@ export function CollaborationDialog({
   spaceId,
   workspace,
   discussion,
+  includeCurrentDraft = false,
   scratchBySpace,
   onClose,
 }: {
   spaceId: string;
   workspace: SpaceView | null;
   discussion: string;
+  includeCurrentDraft?: boolean;
   scratchBySpace: Map<string, CollaborationScratch>;
   onClose: () => void;
 }) {
@@ -79,8 +81,8 @@ export function CollaborationDialog({
   const [picked, setPicked] = useState<DeliverableKind[]>();
   const [selectedPerspectives, setSelectedPerspectives] = useState<Perspective[]>();
   const [useLastNote, setUseLastNote] = useState(false);
-  const [useDraft, setUseDraft] = useState(false);
-  const [useQuestions, setUseQuestions] = useState(false);
+  const [useDraft, setUseDraft] = useState(includeCurrentDraft);
+  const [useQuestions, setUseQuestions] = useState(includeCurrentDraft);
   const [model, setModel] = useState('local');
   const [sources, setSources] = useState<{ scope: string; keys: string[] }>();
   const [staged, setStaged] = useState<Staged>();
@@ -113,13 +115,19 @@ export function CollaborationDialog({
   const busy = Boolean(session.pending);
   const remaining =
     ready && ready.workspace.limit !== null ? Math.max(0, ready.workspace.limit - ready.workspace.calls) : null;
-  const currentBasis = discussion.trim()
-    ? { name: '当前讨论输入', included: scratch.text.includes(discussion) }
-    : hasNote
-      ? { name: '最近一条本人记录', included: useLastNote }
-      : hasDraft
-        ? { name: '已保存工作手稿', included: useDraft }
-        : '';
+  const currentBasis =
+    includeCurrentDraft && (hasDraft || hasQuestions)
+      ? {
+          name: [hasDraft && '已保存工作草稿', hasQuestions && '待确认问题'].filter(Boolean).join('与'),
+          included: (!hasDraft || useDraft) && (!hasQuestions || useQuestions),
+        }
+      : discussion.trim()
+        ? { name: '当前讨论输入', included: scratch.text.includes(discussion) }
+        : hasNote
+          ? { name: '最近一条本人记录', included: useLastNote }
+          : hasDraft
+            ? { name: '已保存工作手稿', included: useDraft }
+            : '';
   let visibleStage: Staged | undefined;
   if (ready && staged?.scope === scope) {
     if (staged.type === 'generation') {
@@ -178,7 +186,10 @@ export function CollaborationDialog({
 
   function useCurrentWork() {
     setNotice('');
-    if (discussion.trim()) {
+    if (includeCurrentDraft) {
+      setUseDraft(hasDraft);
+      setUseQuestions(hasQuestions);
+    } else if (discussion.trim()) {
       if (scratch.text.includes(discussion)) return;
       const text = [scratch.text, discussion].filter(Boolean).join('\n\n');
       if (text.length > 4000) {
@@ -397,14 +408,16 @@ export function CollaborationDialog({
               />
               {currentBasis ? (
                 <div className="p5-row">
-                  <button
-                    type="button"
-                    className="p2-quiet"
-                    disabled={busy || currentBasis.included}
-                    onClick={useCurrentWork}
-                  >
-                    使用当前工作
-                  </button>
+                  {(!includeCurrentDraft || !currentBasis.included) && (
+                    <button
+                      type="button"
+                      className="p2-quiet"
+                      disabled={busy || currentBasis.included}
+                      onClick={useCurrentWork}
+                    >
+                      使用当前工作
+                    </button>
+                  )}
                   <span className="p5-muted">
                     {currentBasis.name} · {currentBasis.included ? '已带入' : '未带入'}
                   </span>

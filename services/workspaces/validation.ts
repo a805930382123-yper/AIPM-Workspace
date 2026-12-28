@@ -2,9 +2,18 @@ import { StorageError } from '../storage/files.ts';
 import { isRecord, isUuid } from '../storage/record-validators.ts';
 import { isBusinessMode } from './business.ts';
 import { isSpaceRef } from './context.ts';
-import type { Ask, DraftInput, Mode, SpaceCommand, SpaceRef, Span, Target } from './types.ts';
+import {
+  spaceLimits,
+  type Ask,
+  type DraftInput,
+  type Mode,
+  type SpaceCommand,
+  type SpaceRef,
+  type Span,
+  type Target,
+} from './types.ts';
 
-export const spaceLimits = { body: 60_000, questions: 4_000, title: 120, message: 4_000, refs: 20 } as const;
+export { spaceLimits } from './types.ts';
 
 export function invalid(message: string): never {
   throw new StorageError('SPACE_INVALID_REQUEST', message, 400);
@@ -18,6 +27,14 @@ export function spaceUuid(value: unknown): string {
 export const within = (value: unknown, limit: number): value is string =>
   typeof value === 'string' && value.length <= limit;
 export const messageText = (value: unknown): value is string => within(value, spaceLimits.message) && !!value.trim();
+export function isRecapIds(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every((id) => isUuid(id) && id === id.toLowerCase()) &&
+    new Set(value).size === value.length
+  );
+}
 export const validLimit = (value: unknown): value is number | null =>
   value === null || (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0);
 export const isMode = (value: unknown): value is Mode =>
@@ -117,9 +134,10 @@ export function commandInput(value: unknown): { revision: string; operationId: s
       return { revision, operationId, command: { type, title: titleText(title) } };
     }
     case 'note': {
-      const { text } = fields(command, ['type', 'text']);
+      const { text, localMode } = fields(command, ['type', 'text', 'localMode']);
       if (!messageText(text)) invalid('请输入 4,000 字以内的本机记录。');
-      return { revision, operationId, command: { type, text } };
+      if (localMode !== undefined && !isBusinessMode(localMode)) invalid('请选择有效的本机业务工具。');
+      return { revision, operationId, command: { type, text, ...(localMode === undefined ? {} : { localMode }) } };
     }
     case 'attach':
     case 'detach':
@@ -135,26 +153,36 @@ export function commandInput(value: unknown): { revision: string; operationId: s
         operationId,
         command: { type, messageId: spaceUuid(fields(command, ['type', 'messageId']).messageId) },
       };
+    case 'adoptRecap': {
+      const { recapIds, messageId } = fields(command, ['type', 'recapIds', 'messageId']);
+      if (!isRecapIds(recapIds)) invalid('请选择本空间需要整理的轮次。');
+      return {
+        revision,
+        operationId,
+        command: { type, recapIds, ...(messageId === undefined ? {} : { messageId: spaceUuid(messageId) }) },
+      };
+    }
     default:
       invalid('不支持的工作空间操作。');
   }
 }
 
 function parseAsk(value: unknown): Ask {
-  const { mode, target, text, refs, history, selection } = fields(value, [
+  const { mode, target, text, refs, history, selection, recapIds } = fields(value, [
     'mode',
     'target',
     'text',
     'refs',
     'history',
     'selection',
+    'recapIds',
   ]);
   const checkedTarget = fields(target, ['endpoint', 'tier']);
   if (
     !isMode(mode) ||
     !isTarget(checkedTarget) ||
     !within(text, spaceLimits.message) ||
-    (!isBusinessMode(mode) && !text.trim()) ||
+    (!isBusinessMode(mode) && recapIds === undefined && !text.trim()) ||
     !isRefList(refs) ||
     typeof history !== 'boolean'
   ) {
@@ -167,6 +195,19 @@ function parseAsk(value: unknown): Ask {
     refs: refs.map(cleanRef),
     history,
   };
+  if (recapIds !== undefined) {
+    if (
+      mode !== 'organize' ||
+      !isRecapIds(recapIds) ||
+      text !== '' ||
+      refs.length ||
+      history ||
+      selection !== undefined
+    ) {
+      invalid('多轮提炼只使用所选的已保存讨论，其他材料请先整理或单独发起。');
+    }
+    ask.recapIds = recapIds;
+  }
   if (mode === 'rewrite' || (mode === 'review' && selection !== undefined)) {
     const span = fields(selection, ['start', 'end']);
     if (!isSpan(span)) invalid('请选择有效的草稿选段。');
