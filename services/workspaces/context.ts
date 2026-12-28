@@ -105,7 +105,7 @@ function replyCustomerClues(answer: SpaceReply) {
   return explicitCustomerClues(replyTexts(answer).join('\n'));
 }
 
-function recapCustomers(texts: string[]) {
+function customerScopes(texts: string[]) {
   const customers = new Set<string>();
   for (const text of texts) {
     const clues = memoryCustomerClues(text);
@@ -200,7 +200,7 @@ export function createSpaceContext(deps: SpaceModelDependencies & SpaceSourceDep
     const adoptedTexts = view.messages.flatMap((message) =>
       message.role === 'user' && adopted.has(message.id) ? [message.text] : [],
     );
-    const mentioned = recapCustomers([
+    const mentioned = customerScopes([
       ...adoptedTexts,
       ...recap.texts,
       ...recap.answers.flatMap(({ answer }) => replyTexts(answer)),
@@ -253,7 +253,7 @@ export function createSpaceContext(deps: SpaceModelDependencies & SpaceSourceDep
           async run(signal, beforeSend) {
             const result = await prepared.run(signal, beforeSend);
             const { lineage } = prepared;
-            const customers = recapCustomers(replyTexts(result.answer));
+            const customers = customerScopes(replyTexts(result.answer));
             if (!customers || [...customers].some((customer) => lineage.customer !== customer)) {
               throw new StorageError(
                 'SPACE_REPLY_CUSTOMER_CONFLICT',
@@ -310,22 +310,26 @@ export function createSpaceContext(deps: SpaceModelDependencies & SpaceSourceDep
             refs.map((ref) => available.get(spaceRefKey(ref))!.basis),
           );
 
-        const history: { question: string; summary: string; sourceNumbers: number[] }[] = [];
-        if (ask.history && mode !== 'rewrite') {
+        const history: { question: string; summary: string; sourceNumbers: number[]; openQuestion?: string }[] = [];
+        const currentCustomers = ask.history && mode !== 'rewrite' && customerScopes([question, selectedText ?? '']);
+        if (currentCustomers && [...currentCustomers].every((customer) => customers.has(customer))) {
           for (let index = view.messages.length - 1; index > 0 && history.length < 3; index--) {
             const turn = view.messages[index];
             const prior = view.messages[index - 1];
-            if (turn.role !== 'assistant' || turn.recapIds || prior.role !== 'user') continue;
+            if (turn.role !== 'assistant' || turn.mode !== 'discuss' || prior.role !== 'user' || prior.localMode)
+              continue;
             const numbers = turn.refs.map((ref) => choices.get(spaceRefKey(ref)));
             if (numbers.some((number) => number === undefined) || turn.sourceFingerprint !== fingerprint(turn.refs))
               continue;
             const answer = turn.answer;
-            const historicCustomers = [...explicitCustomerClues(prior.text), ...replyCustomerClues(answer)];
-            if (historicCustomers.some((name) => !customers.has(hash(name)))) continue;
+            const historicCustomers = customerScopes([prior.text, ...replyTexts(answer)]);
+            if (!historicCustomers || [...historicCustomers].some((customer) => !customers.has(customer))) continue;
+            const openQuestion = mode === 'discuss' && !history.length ? answer.questions[0] : undefined;
             history.unshift({
               question: prior.text === emptyQuestionText ? '' : excerptText(prior.text),
               summary: excerptText(answer.summary),
               sourceNumbers: numbers as number[],
+              ...(openQuestion ? { openQuestion: excerptText(openQuestion, 280) } : {}),
             });
           }
         }

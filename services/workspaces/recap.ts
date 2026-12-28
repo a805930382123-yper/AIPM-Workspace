@@ -1,5 +1,6 @@
 import { inputQuote, localBusinessSections } from './business-local.ts';
 import { businessModes, isBusinessMode } from './business.ts';
+import { discussionGuide } from './discussion.ts';
 import {
   emptyQuestionText,
   spaceLimits,
@@ -18,7 +19,10 @@ const noSelection = '请选择尚未整理的已存讨论。';
 const noNewContent = '所选讨论没有可新增的正文或待确认问题。';
 const noModelMaterial = '所选讨论的模型材料超过 30,000 字。减少所选轮次后可再提炼，本机整理仍可使用。';
 const noModelResult = '这份模型提炼已无法采纳。请重新核对待整理轮次。';
-const qualifiedNotes = '限制、修正与假设（待核）';
+const qualifiedNotes = '限制和修正';
+const modelNotes = '目前的情况（请核对）';
+const replyBoilerplate =
+  /^(?:以下是(?:根据.{0,25}整理的)?(?:小结|整理结果|建议)|总结如下|建议如下|(?:小结|说明|建议|整理结果|具体建议|下一步|结论|原因|说明和建议|待确认问题))[。．：:!！\s]*$/u;
 
 function pendingRounds(view: SpaceView): Round[] {
   if (view.blocked) return [];
@@ -106,12 +110,17 @@ function isQuestion(text: string) {
   return questionLabel.test(text) || /[?？][”’」』）)]*$/u.test(text) || asks.test(text) || pendingSuffix.test(text);
 }
 
+function questionText(text: string) {
+  return itemText(text).replace(questionLabel, '');
+}
+
 const unverified =
   /(?:仍待|尚待|待核|未定|待确认|不清楚|待定|(?:还|尚|仍)?(?:需|有待)(?:要|再|进一步)?(?:核实|确认|核对))/u;
 const insufficient =
   /(?:无法|不能|无从|尚难)(?:直接|据此)?(?:判断|确认|确定|核实|回答)|(?:没有|缺少|缺乏|尚无)(?:足够|充分|可靠|明确|可用)?(?:资料|信息|材料|证据|样本|依据|数据)|(?:资料|信息|材料|证据|依据|数据)(?:仍然|仍|尚)?(?:不足|不全|不详)|不确定|未见结论/u;
 const conjecture = /可能|也许|推测|假设|虚构|模拟(?!器)|例如|比如|示例|预计|大概|看起来/u;
-const directive = /^(?:先|再|最后|请|建议|应当|试着)|(?:可由|拟由|建议|可以考虑|应由|计划(?:于|在|先|完成|安排))/u;
+const directive =
+  /^(?:先|再|最后|请|建议|应当|试着|可以(?:先|再|试着))|(?:可由|拟由|建议|可以考虑|应由|计划(?:于|在|先|完成|安排))/u;
 const asksForAdvice = /(?:怎么|怎样|如何|有何建议|有什么建议|哪些(?:做法|方案|步骤)|区分哪|分开哪|拆分哪)/u;
 const fillerWords =
   /什么是|什么样|为什么|为何|是否|是不是|已经|能不能|能否|如何|怎么|怎样|哪些|第一步|进一步|希望|请问|助手|目前|有关|问题|情况|相关|内容|事情|值得|通常|非常|十分|重要|必要|关键|确实|建议|可以|需要|如上|如此|的|和|很/gu;
@@ -138,12 +147,17 @@ function answerLine(line: string) {
 
 type AnswerLine = ReturnType<typeof answerLine>;
 
+function ownerQuestionScope(text: string) {
+  return (
+    /^(?:由?谁|哪(?:个|支|位|家)[\p{L}]{1,8})\s*(?:来)?负责\s*(\S+)$/u.exec(text)?.[1] ??
+    /^(\S+?)\s*(?:由?谁|由?哪(?:个|支|位|家)[\p{L}]{1,8})\s*(?:来)?负责$/u.exec(text)?.[1]
+  );
+}
+
 // A specific owner or quantity requires a direct answer. Other inquiries are
 // left to the relevance check without treating a partial match as confirmation.
-function directAnswer(text: string, statements: readonly AnswerLine[]): boolean | undefined {
-  const owner =
-    /^(?:由?谁|哪(?:个|支|位|家)[\p{L}]{1,8})\s*(?:来)?负责\s*(\S+)$/u.exec(text)?.[1] ??
-    /^(\S+?)\s*(?:由?谁|由?哪(?:个|支|位|家)[\p{L}]{1,8})\s*(?:来)?负责$/u.exec(text)?.[1];
+function directAnswer(text: string, statements: readonly { line: string }[]): boolean | undefined {
+  const owner = ownerQuestionScope(text);
   if (owner) {
     return statements.some(({ line }) => {
       if (constraints.test(line) || unverified.test(line) || /(?:建议|可由|拟由|应由|应当|暂由|通常)/u.test(line))
@@ -166,6 +180,28 @@ function directAnswer(text: string, statements: readonly AnswerLine[]): boolean 
   }
 
   return undefined;
+}
+
+function confirmsChoice(question: string, latestFirst: readonly string[]) {
+  const choice =
+    /^(.+?)(?:应该|应当|要)?\s*(?:按|用|选|采用)([^，,。；;]+?)还是(?:按|用|选|采用)?([^，,。；;]+)$/u.exec(question);
+  if (!choice) return false;
+  const scope = choice[1].trim();
+  const options = [choice[2], choice[3]].map((text) => text.replace(/(?:计算|来算|算)$/u, '').trim());
+  for (const statement of latestFirst) {
+    const update =
+      /^(?:(?:更正|修正)[，,：:]\s*)?([^，,。；;]+?)(已(?:经)?确认|(?:仍|尚|还)?(?:未确认|没确认|待确认))(?=$|[，,：:])(?:[，,：:]\s*(?:按|用|选|采用)([^，,。；;]+))?$/u.exec(
+        statement,
+      );
+    if (!update) continue;
+    const subject = update[1].trim();
+    // A standalone month in a calculation question can be clarified as the accounting period.
+    const monthBoundary = /^(?:(?:上|本|当|下)(?:个完整)?月|月份)$/u.test(scope) && subject === '账期';
+    if (scope !== subject && !monthBoundary) continue;
+    const option = update[3]?.replace(/(?:计算|来算|算)$/u, '').trim();
+    return /^已/u.test(update[2]) && option !== undefined && options.includes(option);
+  }
+  return false;
 }
 
 function answersQuestion(question: string, statements: readonly AnswerLine[], steps: readonly AnswerLine[]) {
@@ -215,15 +251,15 @@ function answersQuestion(question: string, statements: readonly AnswerLine[], st
 }
 
 const simulatedTitle =
-  /^(?:模拟|虚构|假设|演练)(?:内容|记录|示例|样例|案例|场景|资料|访谈|数据|片段)?\s*(?:[：:]|[。.]?$)/u;
+  /^(?:模拟|虚构|假设|演练)(?:内容|记录|示例|样例|案例|场景|情景|资料|访谈|数据|片段)?\s*(?:[：:]|[。.]?$)/u;
 const simulatedIntro =
-  /^(?:(?:(?:以下|下文|下面|接下来|此处)(?:的)?(?:内容|文字|记录|描述|示例|案例|材料)?|(?:本|这|该)(?:个|一)?(?:段|例|内容|记录|案例|场景|部分))\s*)?(?:均|都)?(?:仅(?:供|作|用于|为)|只(?:供|作|用于|是)|纯属|属于|是|为)\s*(?:一(?:个|段|份|则)\s*)?(?:模拟|虚构|假设|演练)(?:的|性)?(?:内容|记录|示例|样例|案例|场景|资料|访谈|数据|片段)?\s*(?=[：:，,。.!！]|$)/u;
+  /^(?:(?:(?:以下|下文|下面|接下来|此处)(?:的)?(?:内容|文字|记录|描述|示例|案例|材料)?|(?:本|这|该)(?:个|一)?(?:段|例|内容|记录|案例|场景|情景|部分))\s*)?(?:均|都)?(?:仅(?:供|作|用于|为)|只(?:供|作|用于|是)|纯属|属于|是|为)\s*(?:一(?:个|段|份|则)\s*)?(?:模拟|虚构|假设|演练)(?:的|性)?(?:内容|记录|示例|样例|案例|场景|情景|资料|访谈|数据|片段)?\s*(?=[：:，,。.!！]|$)/u;
 const actualTitle =
   /^(?:(?:以下|下文|接下来)(?:是|为)?)?(?:真实|实际)(?:内容|记录|资料|观察|访谈|数据)\s*(?:[：:]|[。.]?$)/u;
 
-function noteParts(original: string) {
+function noteParts(original: string, skipQuotes = false) {
   let simulated = false;
-  return parts(original)
+  return parts(original, skipQuotes)
     .filter((text) => !thin.test(text))
     .flatMap((text) => {
       const actual = actualTitle.test(text);
@@ -283,19 +319,18 @@ function assemble(view: SpaceView, turnIds: readonly string[], model?: Assistant
   if (!rounds.length || ids.length !== turnIds.length) return emptyRecap(ids, model ? noModelResult : noSelection);
 
   const alreadyWritten = new Set(parts(view.draft.body).map(key));
-  const alreadyAsked = new Set(parts(view.draft.questions).map((question) => key(question.replace(questionLabel, ''))));
+  const alreadyAsked = new Set(parts(view.draft.questions).map((question) => key(questionText(question))));
   const questions: string[] = [];
   const groups = {
-    '目标与范围（本人提出）': [],
-    '本人陈述（待核）': [],
+    目前了解到的情况: [],
     [qualifiedNotes]: [],
-    '拟做事项（本人提出）': [],
-    '可回查的资料摘录（须复核上下文）': [],
-    '原答复的整理线索（待复核）': [],
-    '模型整理（待复核）': [],
-    待验证的推断: [],
-    '拟议步骤（原答复）': [],
-    '拟议步骤（模型提炼）': [],
+    资料摘录: [],
+    '答复里的判断（请核对）': [],
+    [modelNotes]: [],
+    可能的解释: [],
+    你打算做的事: [],
+    建议怎么做: [],
+    本机建议: [],
   } satisfies Record<string, string[]>;
   const localSteps = new Map<string, string[]>();
 
@@ -307,7 +342,7 @@ function assemble(view: SpaceView, turnIds: readonly string[], model?: Assistant
   }
 
   function ask(text: string) {
-    const clean = itemText(text).replace(questionLabel, '');
+    const clean = questionText(text);
     const fingerprint = key(clean);
     if (!fingerprint || thin.test(clean) || alreadyAsked.has(fingerprint)) return;
     alreadyAsked.add(fingerprint);
@@ -315,13 +350,92 @@ function assemble(view: SpaceView, turnIds: readonly string[], model?: Assistant
   }
 
   const notesByRound = rounds.map(({ user }) => noteParts(user.text === emptyQuestionText ? '' : user.text));
+  const userText = new Set(
+    notesByRound.flatMap((notes) => notes.filter(({ simulated }) => !simulated).map(({ text }) => key(text))),
+  );
   const simulatedTexts = new Set(
     notesByRound.flatMap((notes) =>
       notes.filter(({ simulated }) => simulated).map(({ text }) => key(text.replace(simulatedTitle, ''))),
     ),
   );
 
+  const laterNotes = rounds.map(({ user }) =>
+    noteParts(user.text, true)
+      .filter(({ simulated }) => !simulated)
+      .map(({ text }) => ({ line: key(text), question: isQuestion(text) })),
+  );
+
+  function confirmedOwnerLater(query: string, round: number) {
+    query = query.replace(/^请问\s*/u, '');
+    const scope = ownerQuestionScope(query);
+    if (!scope) return false;
+    for (const note of laterNotes
+      .slice(round + 1)
+      .flat()
+      .reverse()) {
+      const line = note.line.replace(/^(?:更正|修正|纠正)[，,：:]\s*/u, '');
+      if (/[“”‘’「」『』"'`]|^(?:据|听说|转述)|(?:说|提到|写着)[^，,：:]*负责/u.test(line)) continue;
+      const withdrawn = /^[^，,：:]+?(?:不再|并不|不会|不|还没|尚未)(?:来)?负责\s*(\S+)$/u.exec(line)?.[1];
+      const replaced = /^(\S+?)(?:不再|尚未|暂未)由[^，,：:]+负责$/u.exec(line)?.[1];
+      const open = /^(\S+?)(?:的)?负责人(?:尚未确定|还没定|(?:仍|尚)?待确认|没有定)$/u.exec(line)?.[1];
+      if (withdrawn === scope || replaced === scope || open === scope) return false;
+      if (
+        !note.question &&
+        usableAnswer(line) &&
+        !directive.test(line) &&
+        !/(?:提议|打算|准备|计划|拟|想(?:请|让|由)|应该|能否|可以|邀(?:请|约)|暂时|先让|候选)|(?:或|还是)[^，,：:]*负责/u.test(
+          line,
+        ) &&
+        directAnswer(query, [{ line }])
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function confirmedLater(question: string, round: number) {
+    const query = key(questionText(question));
+    if (confirmedOwnerLater(query, round)) return true;
+    const following = laterNotes
+      .slice(round + 1)
+      .flat()
+      .filter(({ question }) => !question)
+      .map(({ line }) => line)
+      .reverse();
+    if (confirmsChoice(query, following)) return true;
+    if (
+      !/^哪些(?:筛选)?条件(?:每次)?(?:不变|固定)[，,]\s*哪些(?:条件)?(?:每次)?(?:要|需要)?(?:重新选|调整|变化)$/u.test(
+        query,
+      )
+    ) {
+      return false;
+    }
+    const context = laterNotes[round]
+      .filter(({ question }) => !question)
+      .map(({ line }) => line)
+      .join('\n');
+    for (const line of following) {
+      const conditions =
+        /^([^，,。；;]+?)(?:固定|保持不变)[，,]\s*(?:每.{1,4}?)?只(?:需(?:要)?)?(?:换|改|调整)([^，,。；;]+)/u.exec(
+          line,
+        );
+      if (constraints.test(line) || unverified.test(line) || conjecture.test(line)) {
+        if (/固定|不变|调整|重新选/u.test(line)) return false;
+        continue;
+      }
+      if (
+        conditions &&
+        conditions[1].split(/和|与|、|及/u).every((part) => part.trim() && context.includes(part.trim()))
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function addReply(target: string[], text: string, simulated = false) {
+    if (replyBoilerplate.test(text) || (!model && userText.has(key(text)) && !simulated)) return;
     if (simulated || simulatedTexts.has(key(text))) add(groups[qualifiedNotes], `模拟内容 · ${text}`);
     else if (!isQuestion(text)) add(target, text);
   }
@@ -330,6 +444,7 @@ function assemble(view: SpaceView, turnIds: readonly string[], model?: Assistant
     return (
       !simulatedTexts.has(key(text)) &&
       !isQuestion(text) &&
+      !replyBoilerplate.test(text) &&
       !unverified.test(text) &&
       !insufficient.test(text) &&
       !conjecture.test(text)
@@ -342,12 +457,14 @@ function assemble(view: SpaceView, turnIds: readonly string[], model?: Assistant
         const original = user.text === emptyQuestionText ? '' : user.text;
         const notes = notesByRound[index];
         const toolScope: string[] = [];
-        const summaryNotes = reply ? noteParts(reply.answer.summary) : [];
+        const summaryNotes = reply ? noteParts(reply.answer.summary, true) : [];
         const statements = summaryNotes
           .flatMap(({ text, simulated }) => (simulated ? [] : text.split(/[，,]\s*(?:但是|但|而且|而|不过|至于)\s*/u)))
           .filter(usableAnswer)
           .map((text) => answerLine(key(text)));
-        const steps = reply ? replySteps(reply.answer.suggestion, isBusinessMode(reply.mode)) : [];
+        const steps = reply
+          ? replySteps(reply.answer.suggestion, reply.mode === 'discuss' || isBusinessMode(reply.mode))
+          : [];
         const simulatedSteps = new Set(
           reply
             ? noteParts(reply.answer.suggestion)
@@ -361,19 +478,29 @@ function assemble(view: SpaceView, turnIds: readonly string[], model?: Assistant
         for (const { text, simulated, marker } of notes) {
           if (!simulated) toolScope.push(text);
           if (isQuestion(text) && !simulated) {
-            if (questionLabel.test(text) || pendingSuffix.test(text) || !answersQuestion(text, statements, usableSteps))
+            if (
+              questionLabel.test(text) ||
+              pendingSuffix.test(text) ||
+              (!answersQuestion(text, statements, usableSteps) && !confirmedLater(text, index))
+            )
               ask(text);
           } else if (simulated || constraints.test(text)) {
             add(groups[qualifiedNotes], simulated && !marker ? `模拟内容 · ${text}` : text);
-          } else if (/^(?:目标|目的|需求|本轮范围|范围|期望|希望|计划做)(?:\s*[：:]|[^\s])/u.test(text)) {
-            add(groups['目标与范围（本人提出）'], text);
-          } else if (/^(?:下一步|后续|先做|拟于|拟做|准备去|请先|要先|需要先)/u.test(text)) {
-            add(groups['拟做事项（本人提出）'], text);
-          } else add(groups['本人陈述（待核）'], text);
+          } else if (
+            /^(?:下一步|后续|先做|拟于|拟做|准备去|请先|要先|需要先|我(?:打算|计划|准备)|(?:我)?想(?:用|先|试|做|跑|拿))/u.test(
+              text,
+            )
+          ) {
+            add(groups.你打算做的事, text);
+          } else add(groups.目前了解到的情况, text);
         }
 
         const localTool: { section: string; advice: string[] }[] = [];
-        if (user.localMode && user.localMode !== 'review' && toolScope.length) {
+        if (user.localMode === 'fit' && toolScope.length) {
+          const { advice } = discussionGuide(toolScope.join('\n'));
+          localTool.push({ section: '本机建议', advice: [advice] });
+          add(groups.本机建议, advice);
+        } else if (user.localMode && user.localMode !== 'review' && toolScope.length) {
           const { sections } = businessModes[user.localMode];
           localBusinessSections(user.localMode, toolScope.join('\n')).forEach((section, index) => {
             const title = sections[index];
@@ -389,12 +516,12 @@ function assemble(view: SpaceView, turnIds: readonly string[], model?: Assistant
         if (reply) {
           const { summary, inferences, questions: pending } = reply.answer;
           const excerpts = evidence(reply);
-          for (const excerpt of excerpts) add(groups['可回查的资料摘录（须复核上下文）'], excerpt);
-          for (const text of pending) if (!genericPending.test(itemText(text).replace(questionLabel, ''))) ask(text);
-          for (const { text, simulated } of summaryNotes)
-            addReply(groups['原答复的整理线索（待复核）'], text, simulated);
-          for (const text of inferences) addReply(groups['待验证的推断'], text);
-          for (const text of steps) addReply(groups['拟议步骤（原答复）'], text, simulatedSteps.has(key(text)));
+          for (const excerpt of excerpts) add(groups.资料摘录, excerpt);
+          for (const text of pending)
+            if (!genericPending.test(questionText(text)) && !confirmedLater(text, index)) ask(text);
+          addSummary(summaryNotes, steps, groups['答复里的判断（请核对）']);
+          for (const text of steps) addReply(groups.建议怎么做, text, simulatedSteps.has(key(text)));
+          for (const text of inferences) addReply(groups.可能的解释, text);
           replyMaterial = { task: reply.mode, excerpts, summary, inferences, questions: pending, steps };
         }
         const simulatedPassages = notes.filter(({ simulated }) => simulated).map(({ text }) => text);
@@ -414,29 +541,59 @@ function assemble(view: SpaceView, turnIds: readonly string[], model?: Assistant
       for (const excerpt of evidence(reply)) {
         const quoted = excerpt.replace(/^【[^】]+】\s*/u, '').trim();
         if (selectedExcerpts.has(excerpt.trim()) || selectedExcerpts.has(quoted)) {
-          add(groups['可回查的资料摘录（须复核上下文）'], excerpt);
+          add(groups.资料摘录, excerpt);
         }
       }
     }
-    for (const text of parts(summary, true)) addReply(groups['模型整理（待复核）'], text);
-    for (const text of inferences) addReply(groups['待验证的推断'], text);
-    for (const text of replySteps(suggestion, true)) addReply(groups['拟议步骤（模型提炼）'], text);
-    for (const text of pending) ask(text);
+    const simulatedSteps = new Set(
+      noteParts(suggestion, true)
+        .filter(({ simulated }) => simulated)
+        .map(({ text }) => key(text)),
+    );
+    const steps = replySteps(suggestion, true);
+    addSummary(noteParts(summary, true), steps, groups[modelNotes]);
+    for (const text of steps) addReply(groups.建议怎么做, text, simulatedSteps.has(key(text)));
+    for (const text of inferences) addReply(groups.可能的解释, text);
+    for (const text of pending) {
+      if (genericPending.test(questionText(text))) continue;
+      const fingerprint = key(questionText(text));
+      const userQuestions = laterNotes.map((notes) =>
+        notes.filter(({ line, question }) => question && key(questionText(line)) === fingerprint),
+      );
+      if (
+        userQuestions.some((notes) => notes.some(({ line }) => questionLabel.test(line) || pendingSuffix.test(line)))
+      ) {
+        ask(text);
+        continue;
+      }
+      const originalRound = rounds
+        .map(
+          ({ reply }, index) =>
+            userQuestions[index].length > 0 ||
+            reply?.answer.questions.some((question) => key(questionText(question)) === fingerprint),
+        )
+        .lastIndexOf(true);
+      if (originalRound < 0 || !confirmedLater(text, originalRound)) ask(text);
+    }
+  }
+
+  function addSummary(notes: ReturnType<typeof noteParts>, steps: readonly string[], target: string[]) {
+    const laterSteps = new Set(steps.map(key));
+    for (const { text, simulated } of notes) {
+      if (simulated || !laterSteps.has(key(text))) {
+        addReply(directive.test(text) ? groups.建议怎么做 : target, text, simulated);
+      }
+    }
   }
 
   const sections = Object.entries(groups).flatMap(([heading, entries]) =>
-    entries.length
-      ? [
-          `### ${heading}`,
-          entries.map(heading === '可回查的资料摘录（须复核上下文）' ? quotedItem : listItem).join('\n'),
-        ]
-      : [],
+    entries.length ? [`### ${heading}`, entries.map(heading === '资料摘录' ? quotedItem : listItem).join('\n')] : [],
   );
   const tools = [...localSteps].flatMap(([heading, entries]) =>
     entries.length ? [`#### ${heading}`, entries.map(listItem).join('\n')] : [],
   );
-  if (tools.length) sections.push('### 本机工具建议（待验证）', ...tools);
-  const heading = model ? '讨论提炼 · 模型草稿' : '讨论整理 · 本机草稿';
+  if (tools.length) sections.push('### 本机工具建议', ...tools);
+  const heading = model ? '讨论小结（模型整理）' : '讨论小结';
   const simulationNotice =
     model && simulatedTexts.size ? ['所选讨论含模拟材料。采用模型整理前，请逐项核对哪些内容来自实际记录。'] : [];
   const body = sections.length ? [`## ${heading}`, ...simulationNotice, ...sections].join('\n\n') : '';

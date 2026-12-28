@@ -15,6 +15,7 @@ export function RecapDialog({
   model,
   onClose,
   onAdopt,
+  nextStepId,
   onNextStep,
   onResolveConflict,
 }: {
@@ -24,7 +25,8 @@ export function RecapDialog({
   model?: ModelOption;
   onClose: () => void;
   onAdopt: (result: SpaceView) => void;
-  onNextStep: (text: string) => void;
+  nextStepId?: string;
+  onNextStep: () => void;
   onResolveConflict: () => void;
 }) {
   const { view, draft, action, conflict, error } = session;
@@ -244,32 +246,28 @@ export function RecapDialog({
               </button>
             </p>
           )}
-          {questionOnly?.text && (
+          {questionOnly?.text && questionOnly.id === nextStepId && (
             <p className="p3-preview-basis">
-              <button
-                type="button"
-                className="p2-text"
-                disabled={Boolean(action)}
-                onClick={() => onNextStep(questionOnly.text)}
-              >
+              <button type="button" className="p2-text" disabled={Boolean(action)} onClick={onNextStep}>
                 查看这条问题的本机下一步
               </button>
             </p>
           )}
           {recap && (recap.body || recap.questions) && (
             <div className="p6-recap-increments">
-              <section>
-                <h3>新增正文</h3>
-                {recap.body ? <WorkspaceMarkdown label="新增正文预览" text={recap.body} /> : <p>无新增正文</p>}
-              </section>
-              <section>
-                <h3>新增待确认问题</h3>
-                {recap.questions ? (
-                  <WorkspaceMarkdown label="新增待确认问题预览" text={recap.questions} />
-                ) : (
-                  <p>无新增问题</p>
-                )}
-              </section>
+              <p className="p3-preview-basis">采纳后，下面的新内容会加到现有工作草稿。</p>
+              {recap.body && (
+                <section>
+                  <h3>这次会加到正文</h3>
+                  <WorkspaceMarkdown label="新增正文预览" text={recap.body} />
+                </section>
+              )}
+              {recap.questions && (
+                <section>
+                  <h3>还有哪些问题没弄清楚</h3>
+                  <WorkspaceMarkdown label="新增问题预览" text={recap.questions} />
+                </section>
+              )}
             </div>
           )}
           {action === 'ask' ? (

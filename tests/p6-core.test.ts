@@ -143,7 +143,7 @@ test('P6 appends exact local preview, preserves manual changes, and reopens cove
   const ids = recapTurns(ready).map(({ id }) => id);
   const preview = buildRecap(ready, [...ids].reverse());
   assert.deepEqual(preview.turnIds, ids);
-  assert.match(preview.body, /本机工具建议[\s\S]*两期/u);
+  assert.match(preview.body, /本机建议[\s\S]*两期报表[\s\S]*可改的模板/u);
   assert.equal(preview.questions, '');
   assert.doesNotMatch(preview.body, /由谁核对固定筛选/u);
   assert.equal((await f.store.get(ready.id)).draft.body, draft.body);
@@ -233,7 +233,7 @@ test('P6 sends selected rounds only after signed approval and distinguishes save
   const modelPreview = buildModelRecap(reply, answer.id);
   const adopted = await f.command(reply, { type: 'adoptRecap', recapIds: ids, messageId: answer.id });
   assert.equal(adopted.draft.body, `${ready.draft.body}\n\n${modelPreview.body}`);
-  assert.match(adopted.draft.body, /模型草稿[\s\S]*匿名样本/u);
+  assert.match(adopted.draft.body, /讨论小结（模型整理）[\s\S]*匿名样本/u);
   assert.doesNotMatch(adopted.draft.body, /未有证据的模型说法/u);
   assert.match(adopted.draft.questions, /哪些样本需要复核/u);
   assert.deepEqual((await f.reopen().get(reply.id)).recappedTurnIds, ids);

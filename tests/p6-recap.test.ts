@@ -76,10 +76,10 @@ test('purchase reporting combines saved notes and structured answers without reo
 
   const result = buildRecap(space, ['handoff', 'scope', 'report']);
   assert.deepEqual(result.turnIds, ['report', 'scope', 'handoff']);
-  assert.match(result.body, /本机草稿[\s\S]*目标与范围（本人提出）[\s\S]*采购月报要复用门店/u);
-  assert.match(result.body, /拟做事项（本人提出）[\s\S]*请财务提供一行/u);
-  assert.match(result.body, /待验证的推断[\s\S]*常用供应商筛选可能可复用/u);
-  assert.match(result.body, /本机工具建议（待验证）[\s\S]*数据与口径[\s\S]*动态周期[\s\S]*一行能独立对上的明细/u);
+  assert.match(result.body, /讨论小结[\s\S]*目前了解到的情况[\s\S]*采购月报要复用门店/u);
+  assert.match(result.body, /你打算做的事[\s\S]*请财务提供一行/u);
+  assert.match(result.body, /可能的解释[\s\S]*常用供应商筛选可能可复用/u);
+  assert.match(result.body, /本机建议[\s\S]*最近两期报表[\s\S]*可改的模板[\s\S]*补跑旧报表/u);
   assert.match(result.questions, /由谁负责权限复查/u);
   assert.match(result.questions, /缺失的指标能否/u);
   assert.doesNotMatch(result.questions, /区分哪些固定条件|若先试用|补跑历史月/u);
@@ -184,7 +184,7 @@ test('a purchase reporting consultation keeps actionable validation and only the
     ['plan'],
   );
   assert.equal(result.questions, '- 上月按自然月还是财务结算月计算？');
-  assert.match(result.body, /拟议步骤（原答复）[\s\S]*存成常用条件[\s\S]*两个月的人工月报比对金额和操作耗时/u);
+  assert.match(result.body, /建议怎么做[\s\S]*存成常用条件[\s\S]*两个月的人工月报比对金额和操作耗时/u);
 });
 
 test('natural-language simulation stays in scope until an explicit return to actual records', () => {
@@ -199,16 +199,16 @@ test('natural-language simulation stays in scope until an explicit return to act
     answer('model-output', { summary: simulated }, { recapIds: ['exercise'], mode: 'organize' }),
   ]);
   const local = buildRecap(space, ['exercise']);
-  assert.match(local.body, /本人陈述（待核）\n\n- 剧团实际只确认周五排练。/u);
-  assert.match(local.body, /限制、修正与假设（待核）[\s\S]*仅供模拟[\s\S]*模拟内容 · 供应商已经承诺当天送达/u);
+  assert.match(local.body, /目前了解到的情况\n\n- 剧团实际只确认周五排练。/u);
+  assert.match(local.body, /限制和修正[\s\S]*仅供模拟[\s\S]*模拟内容 · 供应商已经承诺当天送达/u);
   assert.doesNotMatch(local.body, /拟评估任务：订货与到货交接/u);
   assert.equal(local.questions, '');
   const [round] = JSON.parse(local.material);
   assert.deepEqual(round.simulatedPassages, ['以下内容仅供模拟，不代表真实情况。', simulated, '模拟订单需要催货吗？']);
   const model = buildModelRecap(space, 'model-output');
   assert.match(model.body, /所选讨论含模拟材料/u);
-  assert.match(model.body, /限制、修正与假设（待核）[\s\S]*模拟内容 · 供应商已经承诺当天送达/u);
-  assert.doesNotMatch(model.body, /模型整理（待复核）/u);
+  assert.match(model.body, /限制和修正[\s\S]*模拟内容 · 供应商已经承诺当天送达/u);
+  assert.doesNotMatch(model.body, /### 目前的情况（请核对）/u);
 });
 
 test('a fictional example stays separate from actual sourcing and an ordinary simulator reference', () => {
@@ -220,16 +220,16 @@ test('a fictional example stays separate from actual sourcing and an ordinary si
     answer('result', { summary: fictional }, { recapIds: ['example', 'tool'], mode: 'organize' }),
   ]);
   const local = buildRecap(space, ['example', 'tool']);
-  assert.match(local.body, /本人陈述（待核）\n\n- 实际记录：只收到询价。\n- 需要优化模拟器。\n- 库存本月下降。/u);
-  assert.match(local.body, /限制、修正与假设（待核）[\s\S]*模拟内容 · 供应商已经承诺当天送达/u);
+  assert.match(local.body, /目前了解到的情况\n\n- 实际记录：只收到询价。\n- 需要优化模拟器。\n- 库存本月下降。/u);
+  assert.match(local.body, /限制和修正[\s\S]*模拟内容 · 供应商已经承诺当天送达/u);
   const [exercise, regular] = JSON.parse(local.material);
   assert.deepEqual(exercise.simulatedPassages, ['下面是虚构案例。', fictional]);
   assert.ok(exercise.localTool.length);
   assert.doesNotMatch(JSON.stringify(exercise.localTool), /订货与到货交接|承诺当天送达/u);
   assert.equal(regular.simulatedPassages, undefined);
   const model = buildModelRecap(space, 'result');
-  assert.match(model.body, /限制、修正与假设（待核）[\s\S]*模拟内容 · 供应商已经承诺当天送达/u);
-  assert.doesNotMatch(model.body, /模型整理（待复核）/u);
+  assert.match(model.body, /限制和修正[\s\S]*模拟内容 · 供应商已经承诺当天送达/u);
+  assert.doesNotMatch(model.body, /### 目前的情况（请核对）/u);
 });
 
 test('customer fields preserve the original identity in writable Markdown without interpreting other syntax', () => {
@@ -274,10 +274,10 @@ test('stock recap keeps the latest correction, a simulated block, and a verifiab
   );
   assert.match(
     recap.body,
-    /限制、修正与假设[\s\S]*没有证据证明缺货是根因[\s\S]*模拟内容 · 供应商已承诺当天送达[\s\S]*更正：把零库存改为库存状态未知/u,
+    /限制和修正[\s\S]*没有证据证明缺货是根因[\s\S]*模拟内容 · 供应商已承诺当天送达[\s\S]*更正：把零库存改为库存状态未知/u,
   );
-  assert.match(recap.body, /可回查的资料摘录[\s\S]*【资料 1 · 盘点样本】4 月 1 日仅一店上报/u);
-  assert.match(recap.body, /同店同品和可比周期/u);
+  assert.match(recap.body, /资料摘录[\s\S]*【资料 1 · 盘点样本】4 月 1 日仅一店上报/u);
+  assert.match(recap.body, /同店同品的可比时段[\s\S]*异常与销量变化谁在前/u);
   assert.match(recap.questions, /缺货持续时间和实际收货明细[\s\S]*可售量和日切口径/u);
   assert.doesNotMatch(recap.body + recap.material, /没有选的材料|供应商已经履约|本轮未补充问题/u);
 });
@@ -372,7 +372,7 @@ test('model draft uses its own structured result instead of relisting the old di
   assert.deepEqual(recap.turnIds, ['old-statement', 'old-question']);
   assert.match(
     recap.body,
-    /模型草稿[\s\S]*【资料 1】只示范 4 月 1 日的库存[\s\S]*模型整理（待复核）[\s\S]*报价范围保持未决[\s\S]*待验证的推断[\s\S]*样本可能受周末上报延迟影响[\s\S]*先核对当日入库记录/u,
+    /讨论小结（模型整理）[\s\S]*【资料 1】只示范 4 月 1 日的库存[\s\S]*目前的情况（请核对）[\s\S]*报价范围保持未决[\s\S]*可能的解释[\s\S]*样本可能受周末上报延迟影响[\s\S]*先核对当日入库记录/u,
   );
   assert.match(recap.questions, /试点覆盖哪一个仓库/u);
   assert.doesNotMatch(

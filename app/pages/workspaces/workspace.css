@@ -418,6 +418,20 @@
 .p6-local-answer .p3-business-result {
   max-height: none;
 }
+.p7-discussion-guide {
+  display: grid;
+  gap: 5px;
+  margin-block-start: 9px;
+  padding-block-start: 8px;
+  border-top: 1px solid var(--p2-line);
+}
+.p7-discussion-guide h4 {
+  color: var(--p2-green);
+  font-size: 13px;
+}
+.p7-discussion-guide button {
+  justify-self: start;
+}
 .p2-workspace .p2-bring {
   margin-top: 3px;
   min-height: 26px;
@@ -520,9 +534,14 @@
 }
 .p2-composer-actions > span,
 .p2-selection,
-.p2-model-warning {
+.p2-model-warning,
+.p7-history {
   color: var(--p2-muted);
   font-size: 12px;
+}
+.p7-history {
+  justify-self: start;
+  min-height: 24px;
 }
 .p2-option-fields {
   display: grid;
@@ -615,7 +634,8 @@
   color: var(--p2-muted);
   font-size: 13px;
 }
-.p6-recap-dialog {
+.p6-recap-dialog,
+.p7-send-preview {
   overflow-wrap: anywhere;
 }
 .p6-recap-dialog > h3 {

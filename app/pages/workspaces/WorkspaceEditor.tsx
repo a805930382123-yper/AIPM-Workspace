@@ -5,6 +5,7 @@ import {
   localBusinessDraft,
   type BusinessMode,
 } from '../../../services/workspaces/business';
+import { discussionGuide } from '../../../services/workspaces/discussion';
 import {
   emptyQuestionText,
   type Ask,
@@ -88,7 +89,7 @@ export function WorkspaceEditor({
   const composer = useRef<HTMLTextAreaElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const feed = useRef<HTMLDivElement>(null);
-  const localAdvice = useRef<HTMLElement>(null);
+  const localAdvice = useRef<HTMLHeadingElement>(null);
   const mode = reviewing ? 'review' : task;
   const business = isBusinessMode(mode) ? businessModes[mode] : undefined;
   const hasText = Boolean(text.trim());
@@ -106,6 +107,29 @@ export function WorkspaceEditor({
     const next = all[index + 1];
     return next?.role !== 'assistant' || !next.recapIds;
   });
+  const discussion = (view && !view.blocked ? view.messages : []).flatMap(
+    (user, index, all): { user: UserMessage; reply?: AnswerMessage }[] => {
+      if (
+        user.role !== 'user' ||
+        !user.text.trim() ||
+        user.text === emptyQuestionText ||
+        (user.localMode && user.localMode !== 'fit')
+      )
+        return [];
+      const reply = all[index + 1];
+      if (reply?.role !== 'assistant') return [{ user }];
+      return reply.mode === 'discuss' && !reply.selection && !reply.recapIds ? [{ user, reply }] : [];
+    },
+  );
+  const latestDiscussion = discussion.at(-1);
+  const followUp = latestDiscussion?.reply?.answer.questions.findIndex((line) => line.trim()) ?? -1;
+  const localGuide =
+    mode === 'discuss' && latestDiscussion && localNextId === latestDiscussion.user.id && followUp < 0
+      ? discussionGuide(
+          latestDiscussion.user.text,
+          discussion.slice(-4, -1).map(({ user }) => user.text),
+        )
+      : undefined;
   const lastRecord = [...messages]
     .reverse()
     .find((message): message is UserMessage => message.role === 'user' && message.text !== emptyQuestionText);
@@ -140,7 +164,7 @@ export function WorkspaceEditor({
     );
   const stale = Boolean(candidate && outdated(candidate));
   const atLimit = Boolean(view && view.limit !== null && view.calls >= view.limit);
-  const localNext = mode === 'discuss' && Boolean(modelList) && (!chosen || atLimit);
+  const localNext = mode === 'discuss';
   const hasRecappedDraft = Boolean(view?.recappedTurnIds?.length && (draft?.body.trim() || draft?.questions.trim()));
   const hasModelInput =
     mode === 'rewrite'
@@ -152,7 +176,7 @@ export function WorkspaceEditor({
             (includeHistory && messages.some(({ role }) => role === 'assistant'))));
   const canPreview = Boolean(chosen && !atLimit && !conflict && !spanChanged && hasModelInput);
   const messageCount = messages.length;
-  const showLocalAdvice = Boolean(localNextId && lastRecord?.id === localNextId);
+  const openGuideId = localGuide && localNextId;
   const showPreview =
     confirmation &&
     confirmation.request.revision === view?.revision &&
@@ -177,22 +201,39 @@ export function WorkspaceEditor({
 
   useEffect(() => {
     const list = feed.current;
-    if (!list) return;
-    const next = localAdvice.current;
-    if (showLocalAdvice && next) {
-      list.scrollTop += next.getBoundingClientRect().top - list.getBoundingClientRect().top - 10;
-      next.focus({ preventScroll: true });
-    } else list.scrollTop = list.scrollHeight;
-  }, [messageCount, showLocalAdvice]);
+    if (list) list.scrollTop = list.scrollHeight;
+  }, [messageCount]);
 
   useEffect(() => {
-    if (recap && (!view || view.blocked)) {
-      queueMicrotask(() => setRecap((current) => (current === recap ? undefined : current)));
+    const list = feed.current;
+    const next = localAdvice.current;
+    if (openGuideId && list && next) {
+      list.scrollTop += next.getBoundingClientRect().top - list.getBoundingClientRect().top - 10;
+      next.focus({ preventScroll: true });
     }
-  }, [recap, view]);
+  }, [openGuideId]);
+
+  useEffect(() => {
+    if (view && !view.blocked) return;
+    if (recap) queueMicrotask(() => setRecap((current) => (current === recap ? undefined : current)));
+    if (localNextId) queueMicrotask(() => setLocalNextId((current) => (current === localNextId ? undefined : current)));
+  }, [recap, localNextId, view]);
 
   function switchPane(next: 'talk' | 'draft') {
     setPane(next);
+  }
+
+  function focusComposer() {
+    switchPane('talk');
+    window.requestAnimationFrame(() => composer.current?.focus());
+  }
+
+  function selectTask(next: typeof task) {
+    setTask(next);
+    setReviewing(false);
+    setReviewSpan(undefined);
+    setLocalPreview(undefined);
+    setLocalNextId(undefined);
   }
 
   function moveToEditor(cursor: number) {
@@ -218,10 +259,8 @@ export function WorkspaceEditor({
     const saved = await command({ type: 'note', text, ...(localMode ? { localMode } : {}) });
     if (saved && !saved.blocked) {
       session.clearText(text);
-      if (localMode) {
-        setLocalNextId(saved.messages.at(-1)?.id);
-        setNotice('记录及本机建议已保存。');
-      } else setNotice('记录已保存到本机。');
+      if (localMode) setLocalNextId(saved.messages.at(-1)?.id);
+      setNotice('记录已保存到本机。');
     }
   }
 
@@ -364,16 +403,14 @@ export function WorkspaceEditor({
     session.updateDraft(value);
   }
 
-  function previewLocal(localMode: BusinessMode, discussionRecord?: string) {
-    if (spanChanged && !discussionRecord) return;
+  function previewLocal(localMode: BusinessMode) {
+    if (spanChanged) return;
     if (memory.choices.length) void memory.reload();
-    const basis = discussionRecord
-      ? '所选讨论记录'
-      : [reviewSpan && `草稿选段（${reviewLines}）`, hasText ? '当前讨论输入' : recentRecord && '最近一条有文字的记录']
-          .filter(Boolean)
-          .join('和') || '通用业务框架';
-    const input =
-      discussionRecord ?? [activeSpan?.original, hasText ? text : recentRecord].filter(Boolean).join('\n\n');
+    const basis =
+      [reviewSpan && `草稿选段（${reviewLines}）`, hasText ? '当前讨论输入' : recentRecord && '最近一条有文字的记录']
+        .filter(Boolean)
+        .join('和') || '通用业务框架';
+    const input = [activeSpan?.original, hasText ? text : recentRecord].filter(Boolean).join('\n\n');
     setLocalPreview({
       markdown: `${localBusinessDraft(localMode, input)}\n\n本机建议使用${basis}。`,
       basis,
@@ -400,19 +437,16 @@ export function WorkspaceEditor({
   }
 
   function rewrite() {
-    setTask('rewrite');
-    setReviewing(false);
-    setReviewSpan(undefined);
-    switchPane('talk');
-    window.requestAnimationFrame(() => composer.current?.focus({ preventScroll: true }));
+    selectTask('rewrite');
+    focusComposer();
   }
 
   function openReview(span?: SelectedText) {
     setLocalPreview(undefined);
+    setLocalNextId(undefined);
     setReviewing(true);
     setReviewSpan(span);
-    switchPane('talk');
-    window.requestAnimationFrame(() => composer.current?.focus());
+    focusComposer();
   }
 
   return (
@@ -606,13 +640,37 @@ export function WorkspaceEditor({
                         <article className="p2-message p2-message-user" key={message.id}>
                           <h3>你的记录</h3>
                           <p>{message.text}</p>
-                          {message.localMode && (
-                            <details className="p6-local-answer" open={localNextId === message.id ? true : undefined}>
-                              <summary ref={localNextId === message.id ? localAdvice : undefined}>
-                                本机建议 · {businessModes[message.localMode].label}
-                              </summary>
+                          {message.localMode && message.localMode !== 'fit' && (
+                            <details className="p6-local-answer">
+                              <summary>本机建议 · {businessModes[message.localMode].label}</summary>
                               <WorkspaceMarkdown text={localBusinessDraft(message.localMode, message.text)} />
                             </details>
+                          )}
+                          {localGuide && message.id === openGuideId && (
+                            <section className="p7-discussion-guide" aria-labelledby={`${id}-guide`}>
+                              <h4 id={`${id}-guide`} ref={localAdvice} tabIndex={-1}>
+                                本机建议
+                              </h4>
+                              <p>{localGuide.advice}</p>
+                              <p>{localGuide.question}</p>
+                              {localGuide.next && (
+                                <button
+                                  type="button"
+                                  className="p2-quiet"
+                                  disabled={Boolean(action)}
+                                  onClick={() => {
+                                    const next = localGuide.next;
+                                    if (next === 'review') openReview();
+                                    else if (next) {
+                                      selectTask(next);
+                                      focusComposer();
+                                    }
+                                  }}
+                                >
+                                  转到「{businessModes[localGuide.next].label}」
+                                </button>
+                              )}
+                            </section>
                           )}
                           {message.text !== emptyQuestionText && (
                             <button
@@ -636,6 +694,11 @@ export function WorkspaceEditor({
                           )}
                           busy={Boolean(action)}
                           oldReview={message.mode === 'review' && !message.adopted && outdated(message)}
+                          followUp={
+                            mode === 'discuss' && message.id === latestDiscussion?.reply?.id && followUp >= 0
+                              ? { index: followUp, id: `${id}-follow-up`, onRespond: focusComposer }
+                              : undefined
+                          }
                           onCompare={() => void compare(message.id)}
                         />
                       ),
@@ -651,12 +714,7 @@ export function WorkspaceEditor({
                       <select
                         value={mode}
                         disabled={Boolean(action)}
-                        onChange={(event) => {
-                          setTask(event.target.value as typeof task);
-                          setReviewing(false);
-                          setReviewSpan(undefined);
-                          setLocalPreview(undefined);
-                        }}
+                        onChange={(event) => selectTask(event.target.value as typeof task)}
                       >
                         {Object.entries(modes).map(([key, label]) => (
                           <option key={key} value={key}>
@@ -724,6 +782,7 @@ export function WorkspaceEditor({
                     value={text}
                     maxLength={4000}
                     aria-label="讨论输入"
+                    aria-describedby={mode === 'discuss' && followUp >= 0 ? `${id}-follow-up` : undefined}
                     placeholder={
                       mode === 'rewrite'
                         ? '希望这段文字怎么改？'
@@ -759,17 +818,6 @@ export function WorkspaceEditor({
                             ))}
                           </select>
                         </label>
-                        {mode !== 'rewrite' && (
-                          <label className="p2-check">
-                            <input
-                              type="checkbox"
-                              checked={includeHistory}
-                              disabled={Boolean(action)}
-                              onChange={(event) => (business ? setBusinessHistory : setHistory)(event.target.checked)}
-                            />{' '}
-                            附上允许发送的近期讨论
-                          </label>
-                        )}
                         <span>
                           已尝试 {view.calls} 次{view.limit !== null ? `，上限 ${view.limit} 次` : ''}
                         </span>
@@ -788,6 +836,17 @@ export function WorkspaceEditor({
                       </p>
                     )
                   )}
+                  {chosen && mode !== 'rewrite' && (
+                    <label className="p2-check p7-history">
+                      <input
+                        type="checkbox"
+                        checked={includeHistory}
+                        disabled={Boolean(action)}
+                        onChange={(event) => (business ? setBusinessHistory : setHistory)(event.target.checked)}
+                      />{' '}
+                      附上允许发送的近期讨论
+                    </label>
+                  )}
                   {business && recentRecord && <p className="p3-task-hint">本机建议将使用最近一条有文字的记录。</p>}
                   <div className="p2-composer-actions">
                     <button
@@ -798,14 +857,19 @@ export function WorkspaceEditor({
                     >
                       保存记录
                     </button>
-                    {localNext && (
+                    {localNext && (hasText || followUp < 0) && (
                       <button
                         type="button"
-                        className="p2-primary"
-                        disabled={Boolean(action) || (!hasText && !recentRecord)}
-                        onClick={() => (hasText ? void note('fit') : previewLocal('fit'))}
+                        className={canPreview ? 'p2-quiet' : 'p2-primary'}
+                        disabled={Boolean(action) || (!hasText && !latestDiscussion)}
+                        aria-expanded={hasText ? undefined : Boolean(openGuideId)}
+                        onClick={() =>
+                          hasText
+                            ? void note('fit')
+                            : setLocalNextId(openGuideId ? undefined : latestDiscussion?.user.id)
+                        }
                       >
-                        {hasText ? '保存并获本机建议' : '查看本机下一步'}
+                        {hasText ? '保存并获本机建议' : openGuideId ? '收起本机建议' : '查看本机下一步'}
                       </button>
                     )}
                     {business && (
@@ -929,12 +993,15 @@ export function WorkspaceEditor({
                   setPane('draft');
                   setResolve(true);
                 }}
-                onNextStep={(record) => {
+                nextStepId={latestDiscussion?.user.id}
+                onNextStep={() => {
                   setRecap(undefined);
-                  setTask('discuss');
-                  setReviewing(false);
-                  setReviewSpan(undefined);
-                  previewLocal('fit', record);
+                  selectTask('discuss');
+                  if (followUp >= 0) focusComposer();
+                  else {
+                    switchPane('talk');
+                    setLocalNextId(latestDiscussion?.user.id);
+                  }
                 }}
                 onAdopt={(result) => {
                   setRecap(undefined);
@@ -944,18 +1011,21 @@ export function WorkspaceEditor({
               />
             )}
             {showPreview && (
-              <SpaceDialog title="确认发送内容" onClose={() => setConfirmation(undefined)}>
-                <p>
+              <SpaceDialog title="确认发送内容" className="p7-send-preview" onClose={() => setConfirmation(undefined)}>
+                <p>发送到 {confirmation.preview.model.label}</p>
+                <p className="p3-preview-basis">
                   {modeName(confirmation.request.ask.mode)} / {modelName(confirmation.preview.model)}
                 </p>
                 <p>{confirmation.preview.cost}</p>
-                <pre className="p2-exact" aria-label="实际发送内容" tabIndex={0}>
+                <p className="p3-preview-basis">
+                  {confirmation.request.ask.history ? '附上允许发送的近期讨论' : '近期讨论未附上'} · 已选资料{' '}
+                  {confirmation.request.ask.refs.length} 项
+                </p>
+                <pre className="p2-exact" aria-label="实际发送内容" tabIndex={0} data-focus>
                   {confirmation.preview.content}
                 </pre>
                 <footer>
-                  <button data-focus onClick={() => setConfirmation(undefined)}>
-                    取消
-                  </button>
+                  <button onClick={() => setConfirmation(undefined)}>取消</button>
                   <button className="p2-primary" disabled={Boolean(action)} onClick={() => void send(confirmation)}>
                     确认发送
                   </button>
@@ -1116,14 +1186,17 @@ function Answer({
   sources,
   busy,
   oldReview,
+  followUp,
   onCompare,
 }: {
   message: AnswerMessage;
   sources: string[];
   busy: boolean;
   oldReview: boolean;
+  followUp?: { index: number; id: string; onRespond: () => void };
   onCompare: () => void;
 }) {
+  const questionLabel = message.mode === 'discuss' ? '还要确认' : '待确认';
   return (
     <article className="p2-message p2-message-answer">
       <h3>
@@ -1138,7 +1211,7 @@ function Answer({
         [
           [isBusinessMode(message.mode) ? '输入摘录' : '事实', message.answer.facts],
           ['推断', message.answer.inferences],
-          ['待确认', message.answer.questions],
+          [questionLabel, message.answer.questions],
         ] as const
       ).map(([label, lines]) =>
         lines.length ? (
@@ -1146,7 +1219,18 @@ function Answer({
             <h4>{label}</h4>
             <ul>
               {lines.map((line, index) => (
-                <li key={index}>{line}</li>
+                <li key={index}>
+                  {label === questionLabel && followUp?.index === index ? (
+                    <>
+                      <span id={followUp.id}>{line}</span>{' '}
+                      <button type="button" className="p2-text" disabled={busy} onClick={followUp.onRespond}>
+                        接着回答
+                      </button>
+                    </>
+                  ) : (
+                    line
+                  )}
+                </li>
               ))}
             </ul>
           </div>

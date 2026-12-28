@@ -288,10 +288,7 @@ test('多轮本机预览可排除，取消保持未保存内容，一次采纳�
   await edit('编辑 Markdown 草稿', `${originalBody}\n人工增加一行。`);
   await click('整理成草稿');
   assert.match(dialog().querySelector('[aria-label="新增正文预览"]')!.textContent!, /采购月报.*库存缺货.*交接登记/su);
-  assert.match(
-    dialog().querySelector('[aria-label="新增待确认问题预览"]')!.textContent!,
-    /账期.*周末到货.*照片已归档/su,
-  );
+  assert.match(dialog().querySelector('[aria-label="新增问题预览"]')!.textContent!, /账期.*周末到货.*照片已归档/su);
   assert.doesNotMatch(dialog().textContent!, /本标签页尚未|人工原稿/u);
   assert.deepEqual(
     scopes().map(({ checked }) => checked),
@@ -344,14 +341,18 @@ test('只有未答问句时可直接看本机下一步，普通保存仍只保�
   assert.match(dialog().textContent!, /只有新增待确认问题/u);
   assert.equal(dialog().querySelector('[aria-label="新增正文预览"]'), null);
   await click('查看这条问题的本机下一步', dialog());
-  assert.match(dialog().textContent!, /所选讨论记录.*周期报表/su);
+  assert.equal(document.querySelector('dialog[open]'), null);
+  assert.match(
+    document.querySelector('[aria-label="讨论记录"] [aria-labelledby$="-guide"]')!.textContent!,
+    /报表.*模板/u,
+  );
   assert.equal(ui.commands.length, 0);
-  await click('取消', dialog());
+  await click('收起本机建议');
 
   await edit('讨论输入', outage);
   await click('保存并获本机建议');
   assert.deepEqual(ui.commands.at(-1), { type: 'note', text: outage, localMode: 'fit' });
-  assert.match(document.querySelector('.p6-local-answer')!.textContent!, /销售变化与库存点位|先锁定同店同品|延期订单/u);
+  assert.match(document.querySelector('.p7-discussion-guide')!.textContent!, /可售库存/u);
   await act(async () => {
     const task = document.querySelector<HTMLSelectElement>('.p3-task-bar select')!;
     task.value = 'feedback';
@@ -361,7 +362,8 @@ test('只有未答问句时可直接看本机下一步，普通保存仍只保�
   await click('保存记录');
   assert.deepEqual(ui.commands.at(-1), { type: 'note', text: ticket });
   await click('整理成草稿');
-  assert.match(dialog().textContent!, /含本机建议.*本机工具建议/su);
+  assert.match(dialog().textContent!, /含本机建议/u);
+  assert.match(dialog().querySelector('[aria-label="新增正文预览"]')!.textContent!, /本机建议/u);
   assert.equal(ui.sends.length, 0);
 });
 
