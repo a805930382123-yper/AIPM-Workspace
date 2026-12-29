@@ -12,8 +12,15 @@ import type {
   SavedDeliverable,
 } from '../../../services/collaboration/types';
 import { dateText } from '../../api/client';
-import { cancelCollaboration, cancelHandoff, downloadCollaboration, editCollaboration } from '../../api/collaboration';
+import {
+  cancelCollaboration,
+  cancelHandoff,
+  downloadCollaboration,
+  editCollaboration,
+  prepareCollaborationFeishuCopy,
+} from '../../api/collaboration';
 import { DemoTrial } from './DemoTrial';
+import { FeishuCopyActions } from './FeishuCopyActions';
 import { checklistPreview } from './checklistPreview';
 import { deliverableLabels, handoffLabels, saveCollaborationFile } from './collaborationDisplay';
 import type { useCollaborationSession } from './useCollaborationSession';
@@ -144,6 +151,7 @@ function RunResults({
   const [target, setTarget] = useState<HandoffTarget>('feishu');
   const safeItems = run.items.filter((item) => item.status === 'succeeded' && item.result);
   const selected = safeItems.find((item) => item.kind === kind) ?? safeItems[0];
+  const copyKind = selected?.kind;
   const result = selected?.result;
   const leadingTitle = result ? `# ${result.title}\n` : '';
   const displayedMarkdown = result?.markdown.startsWith(leadingTitle)
@@ -155,6 +163,15 @@ function RunResults({
   const conflict = Boolean(unsaved && edit?.base !== result?.revision);
   const active = run.items.some(running);
   const busy = Boolean(session.pending);
+  const copyDisabled = conflict
+    ? '请先核对并保存成果。'
+    : unsaved
+      ? '请先保存成果。'
+      : editing
+        ? '请先退出编辑。'
+        : busy
+          ? '请等当前操作完成。'
+          : undefined;
   const bundleItems = safeItems.filter((item) => !selection || selection.includes(item.kind));
   const bundleHasUnsaved = bundleItems.some(({ kind, result }) => {
     const edit = edits[`${run.id}/${kind}`];
@@ -265,6 +282,22 @@ function RunResults({
               </button>
             )}
           </div>
+          {trialScope !== undefined && (copyKind === 'brief' || copyKind === 'checklist') && (
+            <FeishuCopyActions
+              key={JSON.stringify([spaceId, run.id, copyKind])}
+              scope={JSON.stringify([trialScope, result.revision, copyDisabled])}
+              description="仅复制这份成果，请先核对敏感信息。"
+              disabledReason={copyDisabled}
+              prepare={(signal) =>
+                prepareCollaborationFeishuCopy(
+                  spaceId,
+                  { runId: run.id, kind: copyKind, revision: result.revision },
+                  signal,
+                )
+              }
+              recheck={session.refresh}
+            />
+          )}
           {selected.kind === 'demo' &&
             trialScope !== undefined &&
             (editing || unsaved ? (

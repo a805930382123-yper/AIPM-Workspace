@@ -1,0 +1,139 @@
+.p9b-copy {
+  min-width: 0;
+}
+
+.p2-draft > .p9b-copy {
+  margin-bottom: 10px;
+}
+
+.p9b-copy-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+}
+
+.p9b-copy-actions button[aria-disabled='true'] {
+  opacity: 0.65;
+}
+
+.p9b-copy > p,
+.p9b-copy-dialog .p9b-copy-notice {
+  color: var(--p2-muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.p9b-copy > p {
+  margin: 5px 0 0;
+}
+
+.p9b-copy > .p9b-copy-success {
+  color: var(--p2-green);
+  font-weight: 600;
+}
+
+.p9b-copy > p[role='alert'],
+.p9b-copy-dialog > p[role='alert'] {
+  color: #803d31;
+}
+
+.p9b-copy-dialog {
+  overflow-wrap: anywhere;
+}
+
+.p9b-copy-dialog > textarea {
+  max-height: 48dvh;
+  margin-top: 5px;
+}
+
+.p9b-copy-dialog .p9b-copy-preview {
+  container: feishu-preview / inline-size;
+  max-height: 54dvh;
+  padding: 12px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  border: 1px solid var(--p2-line);
+  border-radius: 8px;
+  background: var(--p2-paper);
+  line-height: 1.6;
+}
+
+.p9b-copy-dialog .p9b-copy-preview :is(h1, h2, h3, h4, h5, h6) {
+  margin-block: 14px 6px;
+  font-size: 15px;
+  line-height: 1.35;
+}
+
+.p9b-copy-dialog .p9b-copy-preview h1 {
+  font-size: 22px;
+}
+
+.p9b-copy-dialog .p9b-copy-preview h2 {
+  font-size: 17px;
+}
+
+.p9b-copy-dialog .p9b-copy-preview :is(p, pre, ul, ol, blockquote, .p9b-copy-table) {
+  margin-block: 0 10px;
+}
+
+.p9b-copy-dialog .p9b-copy-preview > div > :first-child {
+  margin-block-start: 0;
+}
+
+.p9b-copy-dialog .p9b-copy-preview > div > :last-child {
+  margin-block-end: 0;
+}
+
+.p9b-copy-preview blockquote {
+  margin-inline: 0;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--p2-line);
+}
+
+.p9b-copy-preview :is(ul, ol) {
+  padding-inline-start: 24px;
+}
+
+.p9b-copy-preview pre {
+  white-space: pre-wrap;
+}
+
+.p9b-copy-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.p9b-copy-table table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+
+.p9b-copy-table table:has(tr > :nth-child(4)) {
+  min-width: 28rem;
+}
+
+/* Match the minimum width of tables with four or more columns. */
+@container feishu-preview (width < 28rem) {
+  .p9b-copy-table:has(tr > :nth-child(4))::before {
+    position: sticky;
+    inset-inline-start: 0;
+    display: block;
+    margin-block-end: 4px;
+    color: var(--p2-muted);
+    font-size: 12px;
+    content: '左右滑动查看表格';
+  }
+}
+
+.p9b-copy-preview :is(th, td) {
+  padding: 6px 8px;
+  border: 1px solid var(--p2-line);
+  text-align: start;
+  vertical-align: top;
+}
+
+.p9b-copy-preview th {
+  background: var(--p2-green-soft);
+}

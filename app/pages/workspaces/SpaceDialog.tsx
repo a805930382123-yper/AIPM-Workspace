@@ -32,6 +32,7 @@ export function SpaceDialog({
       className={`p2-dialog ${className}`.trimEnd()}
       aria-labelledby={titleId}
       onCancel={(event) => {
+        event.stopPropagation();
         event.preventDefault();
         if (!closeDisabled) onClose();
       }}

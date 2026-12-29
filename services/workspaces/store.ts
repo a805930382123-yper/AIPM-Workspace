@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { assertFormalWriteAllowed } from '../automation/context.ts';
+import { formatFeishuCopy } from '../feishu-copy.ts';
 import { scanJsonRecords, SerialQueue, StorageError } from '../storage/files.ts';
 import {
   draftBasisMessages,
@@ -599,6 +600,25 @@ export class WorkspaceStore {
       });
       throw error;
     }
+  }
+
+  async feishuCopy(idInput: string, value: unknown) {
+    const revision = exportInput(value);
+    const id = spaceUuid(idInput);
+    return this.queue.run(async () => {
+      const record = await this.require(id);
+      checkRevision(record, revision);
+      assertAccessible(await this.check(record));
+      const { body, questions } = record.draft;
+      const title = record.title ?? '';
+      const firstMessage = record.messages[0];
+      // The record stores the generated title and a user rename in the same field.
+      const fromIdea =
+        firstMessage?.role === 'user' &&
+        title === titleText(firstMessage.text) &&
+        record.operations[0].digest === digest(['create', firstMessage.text, undefined]);
+      return formatFeishuCopy({ kind: 'draft', title: fromIdea ? '' : title, body, questions });
+    });
   }
 
   async export(idInput: string, value: unknown): Promise<{ markdown: string; title: string }> {

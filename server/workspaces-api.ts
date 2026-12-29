@@ -2,6 +2,7 @@ import express, { type Express, type Request } from 'express';
 import { StorageError } from '../services/storage/files.ts';
 import type { createWorkspaceEvidence } from '../services/workspaces/evidence.ts';
 import type { WorkspaceStore } from '../services/workspaces/store.ts';
+import { invalid } from '../services/workspaces/validation.ts';
 import { localOrigin } from './automation-api.ts';
 
 export function registerWorkspaceRoutes(
@@ -51,5 +52,9 @@ export function registerWorkspaceRoutes(
     }
   });
   routes.post('/:id/export', json, async (req, res) => res.json(await store.export(req.params.id, req.body)));
+  routes.post('/:id/feishu-copy', json, async (req, res) => {
+    if (Object.keys(req.query).length) invalid('工作空间请求包含无效字段。');
+    return res.json(await store.feishuCopy(req.params.id, req.body));
+  });
   app.use('/api/workspaces', routes);
 }

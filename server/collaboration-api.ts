@@ -17,6 +17,7 @@ import {
   isSavedDeliverable,
   validMarkdown,
 } from '../services/collaboration/validation.ts';
+import { formatFeishuCopy } from '../services/feishu-copy.ts';
 import { StorageError } from '../services/storage/files.ts';
 import { isRecord } from '../services/storage/record-validators.ts';
 import { localOrigin } from './automation-api.ts';
@@ -126,6 +127,23 @@ export function registerCollaborationRoutes(
     const { filename, bytes, contentType } = await renderBundle(bundle, format);
     await store.bundle(space(req), request);
     return res.attachment(filename).type(contentType).send(bytes);
+  });
+  routes.post('/feishu-copy', json, async (req, res) => {
+    const { runId, kind, revision } = fields(req.body, ['runId', 'kind', 'revision']);
+    if (kind !== 'brief' && kind !== 'checklist') throw invalid();
+    const spaceId = space(req);
+    const request: CollaborationFileRequest = {
+      runId: id(runId),
+      items: [{ kind, revision: id(revision) }],
+      format: 'markdown',
+    };
+    const {
+      method,
+      items: [{ title, markdown }],
+    } = await store.bundle(spaceId, request);
+    const result = formatFeishuCopy({ kind, title, markdown, method });
+    await store.bundle(spaceId, request);
+    return res.json(result);
   });
   routes.post('/demo/preview', json, async (req, res) => {
     const { runId, revision } = fields(req.body, demoFields);

@@ -3,7 +3,9 @@
 <!-- ENG03 inserted:start -->
 ## 当前状态摘要
 
-- **P9a 试跑 Demo（2026-12-29）**　已通过本地验收。采购月报、门店缺货用虚构数据交互，其他故事线按步骤走查。可下载离线单页或开发包。已修复预览按钮、窄屏和自动摘句问题。定向 205/205，整仓 1831/1831，三组回放与 P8 往返通过。无真实外送，未切换日常版。下一批飞书文档待授权。[任务卡](handoffs/P9a-20261229-task.md) · [试用](reports/P9a-20261229-delivery.md) · [验收](reports/P9a-20261229-review.md) · [路线图](reference/workspace-v2/03-transition.md)
+- **P9b 一键复制到飞书（2026-12-29）**　已通过本地验收。工作草稿、老板汇报和技术核对清单可直接复制或先看排版，由本人选文档粘贴。已修复编辑后带出自动摘句、漏掉手写内容和窄屏预览问题。定向 226/226，整仓 1852/1852，三组回放、浏览器模拟粘贴及 P9a 备份往返通过。未接真实模型和飞书，未切换日常版。下一批 P9c（企微反馈和排期）待授权。[任务卡](handoffs/P9b-20261229-task.md) · [用法](reports/P9b-20261229-delivery.md) · [验收](reports/P9b-20261229-review.md) · [路线图](reference/workspace-v2/03-transition.md)
+
+- **P9a 试跑 Demo（2026-12-29）**　已通过本地验收。采购月报、门店缺货用虚构数据交互，其他故事线按步骤走查。可下载离线单页或开发包。已修复预览按钮、窄屏和自动摘句问题。定向 205/205，整仓 1831/1831，三组回放与 P8 往返通过。无真实外送，未切换日常版。[任务卡](handoffs/P9a-20261229-task.md) · [试用](reports/P9a-20261229-delivery.md) · [验收](reports/P9a-20261229-review.md) · [路线图](reference/workspace-v2/03-transition.md)
 
 - **P8 讨论中找回依据（2026-12-29）**　已通过本地验收。保存讨论后只在有新线索时轻提醒一次。可核对原话，主动顺着讨论，或略过。只用获准的本机资料，归属不清不补查历史。覆盖报表门店范围、签收与可配、包装换版，其他问题可手查。定向 188/188，整仓 1814/1814，三组回放、浏览器与 P7 备份往返通过。真实模型调用为 0。未切换日常版，后续批次待授权。[任务卡](handoffs/P8-20261229-task.md) · [使用与回退](reports/P8-20261229-delivery.md) · [验收](reports/P8-20261229-review.md) · [路线图](reference/workspace-v2/03-transition.md)
 
@@ -39,17 +41,7 @@
 
 - **FMCG01 动销率双来源口径对比（原批次 PASS，`b4d1385`）**：保留人工指标证据字段、双源精确引用与守卫复核。V2 将口径对比放在 Wiki 顶栏右侧工具区，可由指标详情预填并续读缺货案例。[任务卡](handoffs/FMCG01-20261218-task.md) · [验收](reports/FMCG01-20261218-review.md)
 
-- **PB07 验证结果进入产品决策和 PRD 整体 PASS（2026-12-18）**：修复 `verificationQuotes()` 零匹配吐无关例句（仅保留 `score > 0` 并跳过受限 Raw，保留手工选 Raw 与侧边回源）；新增服务端托管验证决策接口 `POST /api/product-blueprints/:id/verifications/decision`（4 类人工判断、适用范围、3 类决策与理由，严禁 `PUT`/Studio 伪造改删或偷换已回填事实，绝不自动改 `value.confidence`/`pain.kind`/周任务，`app/api.ts` 保持 130 项导出）；以统一 `verificationRestricted()` 将主 Raw、工作事项独有 Raw `B` 与历史 `sourceRawIds` 受限同步传播至事实正文/引文与两份托管决策，队列内先验来源再判只读重放或 `409`；PRD 在原问题旁展示事实与决策（同事实不重复、已结案退出待确认、四态分原因回流），Markdown 兼容非受限旧构想且受限态含 `namesFor` 零泄露，`blueprint_meta` 升 `v3`；返修关闭清空 `links.workItemIds` 后快照漏记 `B` 缺陷（新快照固化 `verificationWorkItemIds`/`workRawIds` 并兜底两类存量旧快照）；验证面板上线 `1440×900` `2×2` 并排工作台（`390×844` 单列）与画布第 5 区联动；定向 88/88（PB07 15/15）、补测 13/13、全量 1,384/1,384、双视口 Edge 全通，真实模型请求 0。[任务卡](handoffs/PB07-20261218-task.md) · [施工报告](reports/PB07-20261218-builder.md) · [独立验收](reports/PB07-20261218-review.md)
-
-- **PERF01 首页轻量读取、隐藏页暂停轮询与慢请求基线对照优化整体 PASS（2026-12-18）**：`GET /api/wiki` 增量支持 `summary=true` 与 `limit=1..100`（零 `body`、前置 `no-store`，保留无参全量契约），首页切为 `?summary=true&limit=4`（10× 下 `2,918 B` ≤ `32 KiB`，零全量拉取），Wiki/Prompt/PromptAI/Raw 全入口同步轻量切换且详情按需拉正文，`app/api.ts` 锁定 130 项导出；抽出 `visibilityPolling` 收口首页 4s 与自动化 7 处 3s 轮询（隐藏 60s 零新请求、中止零误报、恢复单次刷新）；周计划批核验采用单请求去重与 `blueprint_meta` `v2` 双入口版本戳（保留损坏优先与三类错误拒写口径），10× `/api/weekly-plans/current` P95 由 `1,003.11` 降至 `67.78–73.75 ms`（读盘 `2,558 → 68`）、`/api/home/today` 同步提速 ~10×，冷启动无劣化、12/12 跨版本 `digest` 一致；定向 136/136、全量 1,369/1,369、10× 与 CORE02 双视口 Edge 全通，真实模型请求 0。[任务卡](handoffs/PERF01-20261217-task.md) · [施工报告](reports/PERF01-20261218-builder.md) · [独立验收](reports/PERF01-20261218-review.md)
-
-- **SEARCH01 工作区 7 类快搜直达与问答检索独立评测调优整体 PASS（2026-12-15，历史 25 问：未验证）**：顶栏补齐双视口 32px 等高轻权重「搜索」入口与 7 类分类计数、互斥空态、预览返回保词回焦及 7 类直达守卫；`search-summary` 零正文（周仅 `weekKey`）、5 条 `inspect-*` 与 Raw/Wiki 预览补齐前置 `no-store`/`localOrigin`/受限 `403`，修复周计划含受限构想落地页投影零泄露；冻结 20 题独立合成评测集并完成无硬编码通用召回与约束调优（保留 `intl-zh-v3`）；Round 2 双路复验关闭顶栏高度与谓词约束 2 项缺陷，定向 93/93、全量 1,364/1,364、留出 10/10、合成正负各 10/10 且受限泄露 0、补充 5/5、双视口 Edge 全通，真实模型请求 0。[任务卡](handoffs/SEARCH01-20261215-task.md) · [施工报告](reports/SEARCH01-20261215-builder.md) · [独立验收](reports/SEARCH01-20261215-review.md)
-
-- **HOME01 首页今日工作清单、继续上次工作与周计划直达整体 PASS（2026-12-15）**：新增 `GET /api/home/today`（5 源桶权威去重、3 档排序、单源重试与上海跨年时钟）及 `GET /api/home/recent`（7 类受限复核、仅存三字段指针），移除旧重复面板并下移资讯/统计/运行状态，补齐 7 类直达、返回保留筛选、周计划关联跳转与历史周回顾联动；定向 75/75、全量 1,357/1,357、双视口 Edge 首轮 0 缺陷通过，真实模型请求 0。[任务卡](handoffs/HOME01-20261215-task.md) · [施工报告](reports/HOME01-20261215-builder.md) · [独立验收](reports/HOME01-20261215-review.md)
-
-- **FLOW01 核对来源、切页与返回续做整体 PASS（2026-12-14）**：审阅与 Prompt 侧边预览保焦点/滚动及整页离页守卫、产品构想 Studio 按构想/轮次隔离与 v2 历史轮次找回、知识库问答按请求 ID 自动回 `ask` 子页只读恢复进度与历史入口（恢复 0 额外生成请求）；Round 2 关闭 3 项真机缺陷，定向 82/82、4 并发全量 1,347/1,347、双视口 Edge 全通，真实模型请求 0。[任务卡](handoffs/FLOW01-20261214-task.md) · [施工报告](reports/FLOW01-20261214-builder.md) · [独立验收](reports/FLOW01-20261214-review.md)
-
-- **FIX01 独立完整开发副本恢复整体 PASS（2026-12-14）**：标准全克隆基线 `0bc5137`（含 Agent Router V2 与 `GPT-6.3-Astra Medium` 升级），三份受损源码零 NUL 匹配、6,561/6,561 逐字节及重插冷读 0 漂移，首轮 `check` 1,336/1,336、`hygiene` 与双视口 Edge 三页通过；旧目录原位保全，后续路线按批授权推进。[优化路线图](batches/AIPM-OPT-ROADMAP-20261212.md) · [任务卡](handoffs/FIX01-20261212-task.md) · [施工记录](reports/FIX01-20261214-builder.md) · [独立验收](reports/FIX01-20261214-review.md) · [Router 核查](reports/AGENT-ROUTER-20261212-check.md)
+- **12 月 14–18 日的六批交付**　产品决策与 PRD（PB07）、首页性能（PERF01）、搜索（SEARCH01）、首页（HOME01）、切页续做（FLOW01）与完整副本恢复（FIX01）均已验收。SEARCH01 的历史 25 问未验证。[原始摘要及验收链接](archive/status-2026-12a.md)
 
 - **UX01–UX03 收官 PASS（2026-12-11）**：全站暖石与动效通过，1,336/1,336、三离线 eval、双视口 Edge 达标。[UX01](reports/UX01-20261210-review.md)·[UX02](reports/UX02-20261210-review.md)·[UX03](reports/UX03-20261210-review.md)
 

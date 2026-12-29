@@ -18,10 +18,18 @@ import {
   type SpaceView,
   type Span,
 } from '../../../services/workspaces/types';
-import { askSpace, exportSpace, getSpace, getSpaceModels, previewSpaceAsk } from '../../api/workspaces';
+import {
+  askSpace,
+  exportSpace,
+  getSpace,
+  getSpaceModels,
+  prepareWorkspaceFeishuCopy,
+  previewSpaceAsk,
+} from '../../api/workspaces';
 import { Icon } from '../../components/Icon';
 import { CollaborationDialog, type CollaborationScratch } from './CollaborationDialog';
 import { DiscussionEvidence } from './DiscussionEvidence';
+import { FeishuCopyActions } from './FeishuCopyActions';
 import { MemoryPanel } from './MemoryPanel';
 import { RecapDialog } from './RecapDialog';
 import { SpaceDialog } from './SpaceDialog';
@@ -166,6 +174,15 @@ export function WorkspaceEditor({
   const contentChanged = Boolean(
     draft && view && (draft.body !== view.draft.body || draft.questions !== view.draft.questions),
   );
+  const copyDisabled = conflict
+    ? '请先核对并保存草稿。'
+    : contentChanged
+      ? '请先保存草稿。'
+      : action
+        ? '请等当前操作完成。'
+        : !(view?.draft.body.trim() || view?.draft.questions.trim())
+          ? '先写并保存草稿或待确认问题。'
+          : undefined;
   const candidate = view?.messages.find(
     (message): message is AnswerMessage => message.id === candidateId && message.role === 'assistant',
   );
@@ -197,6 +214,17 @@ export function WorkspaceEditor({
     (confirmation.request.ask.mode !== 'review' || !confirmation.request.ask.selection || !contentChanged);
   const showLocalPreview = localPreview && localPreview.sources === sourcesSignature && !spanChanged;
   const localBody = showLocalPreview && draft ? [draft.body, localPreview.markdown].filter(Boolean).join('\n\n') : '';
+  const copyPaused = Boolean(
+    collaborationOpen ||
+    switching ||
+    memoryOpen ||
+    recap ||
+    showPreview ||
+    showLocalPreview ||
+    (candidate && !candidate.adopted) ||
+    (resolve && conflict) ||
+    settings,
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -980,6 +1008,14 @@ export function WorkspaceEditor({
                     导出 Markdown
                   </button>
                 </div>
+                <FeishuCopyActions
+                  key={spaceId}
+                  scope={JSON.stringify([view.revision, sourcesSignature, pane, copyPaused, copyDisabled])}
+                  description="含正文和待确认问题，请先核对敏感信息。"
+                  disabledReason={copyPaused ? '请先返回工作草稿。' : copyDisabled}
+                  prepare={(signal) => prepareWorkspaceFeishuCopy(spaceId, view.revision, signal)}
+                  recheck={session.refresh}
+                />
                 {conflict && (
                   <div className="p2-conflict" role="alert">
                     草稿有新版本，你的编辑已保留。 <button onClick={() => setResolve(true)}>核对服务端版本</button>

@@ -1,4 +1,5 @@
 import type { EvidenceRequest, EvidenceResult } from '../../services/workspaces/evidence-types';
+import type { FeishuCopy } from '../../services/feishu-copy';
 import type {
   Ask,
   ModelOption,
@@ -66,6 +67,8 @@ export const askSpace = (
   input: { revision: string; ask: Ask; proof: string; operationId: string },
   signal: AbortSignal,
 ) => post<SpaceView>(`${path(id)}/ask`, input, signal);
+export const prepareWorkspaceFeishuCopy = (id: string, revision: string, signal: AbortSignal) =>
+  post<FeishuCopy>(`${path(id)}/feishu-copy`, { revision }, signal);
 export async function exportSpace(id: string, revision: string, signal: AbortSignal) {
   const { markdown, title } = await post<{ markdown: string; title?: unknown }>(
     `${path(id)}/export`,

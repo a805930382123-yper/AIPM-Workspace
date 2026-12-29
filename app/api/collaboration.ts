@@ -13,6 +13,7 @@ import type {
   HandoffPreviewRequest,
 } from '../../services/collaboration/types';
 import type { DemoFileRequest, DemoPreview, DemoRequest } from '../../services/collaboration/demo-types';
+import type { FeishuCopy } from '../../services/feishu-copy';
 import { api, apiFile } from './client';
 import { getWeeklyPlanWriteToken } from './weekly-plans';
 
@@ -44,6 +45,11 @@ export const editCollaboration = async (id: string, input: CollaborationEditRequ
   api<CollaborationView>(`${path(id)}/edit`, await request(input, signal));
 export const downloadCollaboration = async (id: string, input: CollaborationFileRequest, signal: AbortSignal) =>
   apiFile(`${path(id)}/file`, await request(input, signal));
+export const prepareCollaborationFeishuCopy = async (
+  id: string,
+  input: { runId: string; kind: 'brief' | 'checklist'; revision: string },
+  signal: AbortSignal,
+) => api<FeishuCopy>(`${path(id)}/feishu-copy`, await request(input, signal));
 export const previewDemo = async (id: string, input: DemoRequest, signal: AbortSignal) =>
   api<DemoPreview>(`${path(id)}/demo/preview`, await request(input, signal));
 export const downloadDemo = async (id: string, input: DemoFileRequest, signal: AbortSignal) =>
