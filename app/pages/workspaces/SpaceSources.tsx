@@ -33,6 +33,8 @@ export function SpaceSources({
   onSelect,
   onCommand,
   onCheck,
+  onFindEvidence,
+  canFindEvidence,
 }: {
   view: SpaceView;
   locked: boolean;
@@ -40,6 +42,8 @@ export function SpaceSources({
   onSelect: (keys: string[]) => void;
   onCommand: RunCommand;
   onCheck: () => Promise<SpaceView | undefined>;
+  onFindEvidence?: (trigger: HTMLButtonElement) => void;
+  canFindEvidence?: boolean;
 }) {
   const [finding, setFinding] = useState(false);
   const [reading, setReading] = useState<string>();
@@ -80,6 +84,19 @@ export function SpaceSources({
           {selectedCount > 0 && <span>本轮已选 {selectedCount}</span>}
         </summary>
         <div className="p2-source-list">
+          {!view.blocked && onFindEvidence && (
+            <div className="p8-find-evidence">
+              <button
+                type="button"
+                className="p2-quiet"
+                disabled={!canFindEvidence}
+                onClick={(event) => onFindEvidence(event.currentTarget)}
+              >
+                找相关依据
+              </button>
+              {!canFindEvidence && <p className="p2-sources-note">先保存一句普通讨论，就能查找依据。</p>}
+            </div>
+          )}
           {sources.length ? (
             <ul>
               {sources.map((source) => {

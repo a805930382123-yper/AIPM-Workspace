@@ -21,11 +21,13 @@ import {
 import { askSpace, exportSpace, getSpace, getSpaceModels, previewSpaceAsk } from '../../api/workspaces';
 import { Icon } from '../../components/Icon';
 import { CollaborationDialog, type CollaborationScratch } from './CollaborationDialog';
+import { DiscussionEvidence } from './DiscussionEvidence';
 import { MemoryPanel } from './MemoryPanel';
 import { RecapDialog } from './RecapDialog';
 import { SpaceDialog } from './SpaceDialog';
 import { SpaceSources, sourceKey } from './SpaceSources';
 import { WorkspaceMarkdown } from './WorkspaceMarkdown';
+import { useDiscussionEvidence } from './useDiscussionEvidence';
 import { useMemory } from './useMemory';
 import { useRecentSpaces } from './useRecentSpaces';
 import { useSpaceSession } from './useSpaceSession';
@@ -86,10 +88,12 @@ export function WorkspaceEditor({
   const [resolve, setResolve] = useState(false);
   const [compareFailure, setCompareFailure] = useState('');
   const [notice, setNotice] = useState('');
+  const [savedEvidenceTurn, setSavedEvidenceTurn] = useState<{ turnId: string; resumeKey: string }>();
   const composer = useRef<HTMLTextAreaElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const feed = useRef<HTMLDivElement>(null);
   const localAdvice = useRef<HTMLHeadingElement>(null);
+  const evidencePanel = useRef<HTMLElement>(null);
   const mode = reviewing ? 'review' : task;
   const business = isBusinessMode(mode) ? businessModes[mode] : undefined;
   const hasText = Boolean(text.trim());
@@ -144,6 +148,15 @@ export function WorkspaceEditor({
     ) ??
     defaultOption;
   const sourcesSignature = JSON.stringify(view?.sources);
+  const evidence = useDiscussionEvidence(
+    spaceId,
+    view?.revision,
+    latestDiscussion?.user.id,
+    sourcesSignature,
+    savedEvidenceTurn,
+  );
+  const evidenceId = `${id}-evidence`;
+  const evidenceFollowing = mode === 'discuss' && evidence.following;
   const memory = useMemory(
     memoryOpen,
     spaceId,
@@ -228,6 +241,17 @@ export function WorkspaceEditor({
     window.requestAnimationFrame(() => composer.current?.focus());
   }
 
+  function revealEvidence(trigger: HTMLButtonElement, request: Promise<boolean | undefined> | undefined) {
+    if (document.activeElement !== trigger) return;
+    void request?.then((finished) => {
+      if (!finished) return;
+      window.requestAnimationFrame(() => {
+        if (document.activeElement === trigger || (!trigger.isConnected && document.activeElement === document.body))
+          evidencePanel.current?.focus();
+      });
+    });
+  }
+
   function selectTask(next: typeof task) {
     setTask(next);
     setReviewing(false);
@@ -258,6 +282,9 @@ export function WorkspaceEditor({
     if (!text.trim()) return;
     const saved = await command({ type: 'note', text, ...(localMode ? { localMode } : {}) });
     if (saved && !saved.blocked) {
+      const turn = saved.messages.at(-1);
+      if (evidenceFollowing && evidence.resumeKey && (!localMode || localMode === 'fit') && turn?.role === 'user')
+        setSavedEvidenceTurn({ turnId: turn.id, resumeKey: evidence.resumeKey });
       session.clearText(text);
       if (localMode) setLocalNextId(saved.messages.at(-1)?.id);
       setNotice('记录已保存到本机。');
@@ -322,6 +349,15 @@ export function WorkspaceEditor({
         signal,
       );
       signal.throwIfAborted();
+      const turn = result.messages.at(-2);
+      if (
+        !result.blocked &&
+        evidenceFollowing &&
+        evidence.resumeKey &&
+        confirm.request.ask.mode === 'discuss' &&
+        turn?.role === 'user'
+      )
+        setSavedEvidenceTurn({ turnId: turn.id, resumeKey: evidence.resumeKey });
       session.apply(result);
       return result;
     });
@@ -632,6 +668,8 @@ export function WorkspaceEditor({
                   onSelect={setRefs}
                   onCommand={command}
                   onCheck={check}
+                  canFindEvidence={evidence.available}
+                  onFindEvidence={(trigger) => revealEvidence(trigger, evidence.manual())}
                 />
                 <div className="p2-feed" ref={feed} aria-label="讨论记录" tabIndex={0}>
                   {messages.length ? (
@@ -646,7 +684,7 @@ export function WorkspaceEditor({
                               <WorkspaceMarkdown text={localBusinessDraft(message.localMode, message.text)} />
                             </details>
                           )}
-                          {localGuide && message.id === openGuideId && (
+                          {localGuide && !evidenceFollowing && message.id === openGuideId && (
                             <section className="p7-discussion-guide" aria-labelledby={`${id}-guide`}>
                               <h4 id={`${id}-guide`} ref={localAdvice} tabIndex={-1}>
                                 本机建议
@@ -695,8 +733,18 @@ export function WorkspaceEditor({
                           busy={Boolean(action)}
                           oldReview={message.mode === 'review' && !message.adopted && outdated(message)}
                           followUp={
-                            mode === 'discuss' && message.id === latestDiscussion?.reply?.id && followUp >= 0
-                              ? { index: followUp, id: `${id}-follow-up`, onRespond: focusComposer }
+                            mode === 'discuss' &&
+                            !evidenceFollowing &&
+                            message.id === latestDiscussion?.reply?.id &&
+                            followUp >= 0
+                              ? {
+                                  index: followUp,
+                                  id: `${id}-follow-up`,
+                                  onRespond: () => {
+                                    evidence.dismiss();
+                                    focusComposer();
+                                  },
+                                }
                               : undefined
                           }
                           onCompare={() => void compare(message.id)}
@@ -707,6 +755,20 @@ export function WorkspaceEditor({
                     <p className="p2-empty">先记下一个问题，背景可以随后补上。</p>
                   )}
                 </div>
+                <DiscussionEvidence
+                  id={evidenceId}
+                  panel={evidencePanel}
+                  evidence={evidence}
+                  discussing={mode === 'discuss'}
+                  original={
+                    latestDiscussion?.reply?.answer.questions[followUp] ??
+                    localGuide?.question ??
+                    latestDiscussion?.user.text ??
+                    ''
+                  }
+                  onAnswer={focusComposer}
+                  onReveal={revealEvidence}
+                />
                 <form className="p2-composer" onSubmit={(event) => void prepare(event)}>
                   <div className="p3-task-bar">
                     <label>
@@ -782,7 +844,13 @@ export function WorkspaceEditor({
                     value={text}
                     maxLength={4000}
                     aria-label="讨论输入"
-                    aria-describedby={mode === 'discuss' && followUp >= 0 ? `${id}-follow-up` : undefined}
+                    aria-describedby={
+                      evidenceFollowing
+                        ? `${evidenceId}-question`
+                        : mode === 'discuss' && followUp >= 0
+                          ? `${id}-follow-up`
+                          : undefined
+                    }
                     placeholder={
                       mode === 'rewrite'
                         ? '希望这段文字怎么改？'
@@ -857,7 +925,7 @@ export function WorkspaceEditor({
                     >
                       保存记录
                     </button>
-                    {localNext && (hasText || followUp < 0) && (
+                    {localNext && (hasText || (!evidenceFollowing && followUp < 0)) && (
                       <button
                         type="button"
                         className={canPreview ? 'p2-quiet' : 'p2-primary'}

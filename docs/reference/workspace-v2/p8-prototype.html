@@ -1,0 +1,1301 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>P8 体验样例 · 讨论时找回依据</title>
+    <link rel="icon" href="data:," />
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        color-scheme: light;
+        --ink: #1d302b;
+        --quiet: #54665d;
+        --green: #185b43;
+        --tint: #e8f3eb;
+        --edge: #d8e1d9;
+        --canvas: #f5f7f4;
+        --paper: #fff;
+        --note: #f9fbf7;
+      }
+      body {
+        margin: 0;
+        background: var(--canvas);
+        color: var(--ink);
+        font:
+          16px/1.7 'Segoe UI',
+          'Microsoft YaHei UI',
+          'PingFang SC',
+          sans-serif;
+        overflow-wrap: anywhere;
+      }
+      h1,
+      h2,
+      h3,
+      p,
+      blockquote,
+      figure {
+        margin: 0;
+      }
+      button,
+      select {
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+      }
+      button {
+        background: transparent;
+        border: 0;
+        padding: 0;
+        font-size: 14px;
+        font-weight: 600;
+        line-height: 1.55;
+        text-align: left;
+      }
+      button,
+      .row,
+      .brand,
+      .tag,
+      .hint,
+      .tabs,
+      .label,
+      .bar,
+      .trail,
+      .lead,
+      .scope,
+      .rail {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+      svg {
+        width: 18px;
+        height: 18px;
+        flex-shrink: 0;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.7;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      button:hover {
+        color: var(--green);
+      }
+      button:focus-visible,
+      select:focus-visible {
+        outline: 3px solid #308060;
+        outline-offset: 3px;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      .wrap {
+        width: min(1120px, calc(100% - 76px));
+        margin-inline: auto;
+      }
+      .bar {
+        min-height: 63px;
+        justify-content: space-between;
+        border-bottom: 1px solid var(--edge);
+        padding-block: 9px;
+      }
+      .brand {
+        font-size: 15px;
+        font-weight: 660;
+        gap: 10px;
+      }
+      .brand svg {
+        width: 29px;
+        height: 29px;
+        border-radius: 8px;
+        padding: 5px;
+        background: var(--green);
+        color: #fff;
+      }
+      .brand span {
+        font-weight: 450;
+        font-size: 14px;
+        color: var(--quiet);
+        border-left: 1px solid #cad7cd;
+        padding-left: 12px;
+        margin-left: 2px;
+      }
+      .hint,
+      .muted,
+      small,
+      .trail {
+        color: var(--quiet);
+        font-size: 13px;
+        line-height: 1.65;
+      }
+      .hint svg,
+      .label svg,
+      .flat svg,
+      .trail svg {
+        width: 16px;
+        height: 16px;
+      }
+      .head {
+        padding-block: 28px 23px;
+      }
+      h1 {
+        font-size: clamp(26px, 2.5vw, 34px);
+        line-height: 1.36;
+        letter-spacing: -0.04em;
+        font-weight: 680;
+      }
+      .head p {
+        color: var(--quiet);
+        font-size: 15px;
+        margin-top: 6px;
+      }
+      .rail {
+        flex-wrap: wrap;
+        justify-content: space-between;
+        padding-bottom: 14px;
+        gap: 16px;
+      }
+      .tabs {
+        gap: 6px;
+        padding: 4px;
+        border: 1px solid var(--edge);
+        background: #e9eeea;
+        border-radius: 11px;
+      }
+      .tabs button {
+        justify-content: center;
+        min-height: 34px;
+        padding: 5px 17px;
+        color: #415e50;
+        border-radius: 7px;
+      }
+      .tabs [aria-pressed='true'] {
+        color: var(--green);
+        background: white;
+        box-shadow: 0 1px 4px #173c2919;
+      }
+      .scope {
+        color: var(--quiet);
+        font-size: 14px;
+      }
+      select {
+        max-width: 100%;
+        background: var(--paper);
+        font-weight: 500;
+        color: #253c30;
+        border: 1px solid #c9d6cd;
+        border-radius: 8px;
+        padding: 7px 13px;
+        height: 40px;
+      }
+      .board {
+        display: grid;
+        grid-template-columns: 1.14fr 1fr;
+        border: 1px solid #d3dfd5;
+        border-radius: 17px;
+        overflow: hidden;
+        background: white;
+        box-shadow: 0 6px 20px #21382205;
+      }
+      .conversation,
+      .library {
+        min-width: 0;
+        padding: 23px 28px 26px;
+      }
+      .library {
+        border-left: 1px solid var(--edge);
+        background: var(--note);
+      }
+      .row {
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .top {
+        min-height: 32px;
+        margin-bottom: 14px;
+      }
+      h2 {
+        font-size: 18px;
+        line-height: 1.45;
+        font-weight: 670;
+      }
+      .flat {
+        color: var(--green);
+        font-weight: 550;
+        font-size: 13px;
+        min-height: 30px;
+        gap: 5px;
+      }
+      .flat:hover {
+        text-decoration: underline;
+        text-underline-offset: 4px;
+      }
+      .ask {
+        border-radius: 10px;
+        padding: 15px 17px;
+        background: #f1f4f1;
+        font-weight: 500;
+        font-size: 17px;
+      }
+      .label {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--green);
+        letter-spacing: 0.015em;
+        gap: 6px;
+      }
+      .reply {
+        margin-top: 21px;
+      }
+      .reply p {
+        margin: 7px 0 15px;
+        font-size: 15.5px;
+      }
+      .prompt {
+        font-size: 18px;
+        font-weight: 630;
+        line-height: 1.65;
+        border-left: 3px solid #448465;
+        padding: 1px 0 1px 13px;
+      }
+      .controls {
+        margin-top: 22px;
+      }
+      .controls:empty {
+        display: none;
+      }
+      #ordinary:not(:empty) {
+        margin-top: 17px;
+      }
+      #ordinary .choice {
+        margin-top: 6px;
+      }
+      #ordinary .answer {
+        margin-bottom: 9px;
+      }
+      .tip {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        flex-wrap: wrap;
+        padding: 5px 10px 5px 12px;
+        border-radius: 9px;
+        background: #eff5ef;
+        color: #375845;
+        font-size: 14px;
+        line-height: 1.6;
+      }
+      .tip > span {
+        flex: 1 1 215px;
+        display: flex;
+        gap: 7px;
+        align-items: baseline;
+      }
+      .tip svg {
+        width: 16px;
+        height: 16px;
+        align-self: flex-start;
+        margin-top: 3px;
+      }
+      .tip-actions {
+        display: flex;
+        gap: 12px;
+        margin-left: auto;
+      }
+      .peek {
+        padding: 14px 16px;
+        background: var(--note);
+        border: 1px solid var(--edge);
+        border-radius: 10px;
+      }
+      .peek h3 {
+        font-size: 15px;
+      }
+      .peek blockquote {
+        font-size: 15px;
+        margin-block: 7px 10px;
+      }
+      .peek .primary {
+        min-height: 35px;
+        padding: 7px 12px;
+        font-size: 14px;
+      }
+      .manual {
+        margin-top: 4px;
+        padding-top: 10px;
+        border-top: 1px solid var(--edge);
+      }
+      .manual .flat {
+        font-weight: 500;
+      }
+      .primary {
+        min-height: 43px;
+        border-radius: 9px;
+        background: var(--green);
+        color: #fff;
+        padding: 10px 18px;
+        font-size: 15px;
+        justify-content: center;
+      }
+      .primary:hover {
+        background: #103f2d;
+        color: white;
+      }
+      .controls .muted {
+        margin-top: 8px;
+      }
+      .branch {
+        display: grid;
+        gap: 8px;
+        margin-top: 10px;
+      }
+      .before {
+        font-size: 14px;
+        color: var(--quiet);
+        margin-top: 9px;
+      }
+      .before summary {
+        cursor: pointer;
+        color: var(--green);
+        font-weight: 550;
+        width: fit-content;
+        padding-block: 6px;
+      }
+      .before summary:hover {
+        text-decoration: underline;
+        text-underline-offset: 4px;
+      }
+      .before p {
+        border-left: 2px solid #c0cfc6;
+        padding-left: 10px;
+        margin-top: 4px;
+      }
+      .branch .choice:last-child {
+        background: var(--note);
+        color: var(--quiet);
+        border: 1px dashed #bdcfc1;
+      }
+      .branch .choice:last-child:hover {
+        color: var(--green);
+        background: var(--tint);
+        border-color: #629c7d;
+      }
+      .choice {
+        display: flex;
+        width: 100%;
+        padding: 10px 13px;
+        background: #fff;
+        color: var(--green);
+        font-weight: 550;
+        border: 1px solid #b9d3c1;
+        border-radius: 9px;
+        justify-content: space-between;
+        min-height: 45px;
+      }
+      .choice:hover {
+        background: var(--tint);
+        border-color: #629c7d;
+      }
+      .answer {
+        padding: 9px 12px;
+        color: #214934;
+        background: var(--tint);
+        border-radius: 8px;
+        font-size: 15px;
+      }
+      .next {
+        font-size: 15.5px;
+        margin: 12px 0;
+      }
+      .next b {
+        color: var(--green);
+      }
+      .trail {
+        margin: -5px 0 14px;
+        font-size: 13px;
+      }
+      .file {
+        border: 1px solid #dce5db;
+        border-radius: 11px;
+        background: white;
+        padding: 14px 17px;
+        margin-bottom: 12px;
+      }
+      .file.new {
+        border-color: #93b7a1;
+      }
+      .file h3 {
+        font-size: 16px;
+        font-weight: 650;
+        line-height: 1.55;
+      }
+      .tag {
+        font-size: 12px;
+        color: var(--quiet);
+        margin: 4px 0;
+        flex-wrap: wrap;
+        gap: 4px 10px;
+      }
+      .tag span {
+        color: var(--green);
+        font-weight: 560;
+      }
+      .file blockquote {
+        margin: 10px 0 7px;
+        color: #2a4235;
+        font-size: 15px;
+        line-height: 1.7;
+      }
+      .file .row {
+        row-gap: 1px;
+      }
+      mark {
+        color: inherit;
+        background: #ddf0df;
+        padding: 0 1px;
+      }
+      .plain {
+        color: var(--quiet);
+        font-weight: 500;
+      }
+      .insight {
+        padding: 2px 4px 2px 1px;
+        color: #395147;
+        font-size: 14px;
+      }
+      .insight strong {
+        color: var(--green);
+        font-weight: 600;
+      }
+      .quiet {
+        border-top: 1px dashed #cbd7ce;
+        margin-top: 19px;
+        padding-top: 16px;
+      }
+      .quiet p {
+        font-size: 14px;
+        color: var(--quiet);
+        margin-top: 5px;
+      }
+      .place {
+        display: grid;
+        gap: 12px;
+        padding-block: 18px;
+        border-top: 1px solid var(--edge);
+        align-content: start;
+      }
+      .place > svg {
+        width: 27px;
+        height: 27px;
+        color: var(--green);
+      }
+      .place h3 {
+        font-size: 17px;
+      }
+      .place p {
+        color: var(--quiet);
+        font-size: 15px;
+      }
+      .caption {
+        margin-block: 16px 24px;
+        line-height: 1.75;
+        font-size: 13px;
+        color: var(--quiet);
+        display: flex;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 4px 18px;
+      }
+      .caption span:first-child {
+        color: #3b5a48;
+      }
+      dialog {
+        color: var(--ink);
+        border: 1px solid var(--edge);
+        border-radius: 14px;
+        background: white;
+        padding: 24px 27px;
+        width: min(520px, calc(100% - 34px));
+        max-height: 90dvh;
+        line-height: 1.8;
+      }
+      dialog::backdrop {
+        background: #162e2366;
+      }
+      dialog h2 {
+        font-size: 21px;
+      }
+      .close {
+        padding: 6px;
+        border-radius: 50%;
+      }
+      .close:hover {
+        background: var(--tint);
+      }
+      #sourceText {
+        margin: 16px 0;
+        padding: 18px;
+        border: 1px solid var(--edge);
+        border-radius: 8px;
+        font-size: 16px;
+        background: var(--note);
+      }
+      #sourceText p + p {
+        margin-top: 10px;
+      }
+      #sourceMeta {
+        margin-top: 5px;
+      }
+      #sourceWhy {
+        font-size: 15px;
+        color: #305740;
+      }
+      dialog .primary {
+        margin: 20px 0 0 auto;
+      }
+      #update {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+      }
+      @media (max-width: 980px) {
+        .wrap {
+          width: calc(100% - 42px);
+        }
+        .conversation,
+        .library {
+          padding: 20px;
+        }
+        .tabs button {
+          padding: 5px 12px;
+        }
+      }
+      @media (max-width: 790px) {
+        .wrap {
+          width: min(615px, calc(100% - 32px));
+        }
+        .head {
+          padding-block: 20px 17px;
+        }
+        .board {
+          grid-template-columns: 1fr;
+        }
+        .conversation,
+        .library {
+          padding: 19px 21px;
+        }
+        .library {
+          border-left: 0;
+          border-top: 1px solid var(--edge);
+        }
+        .bar {
+          min-height: 55px;
+        }
+        .rail {
+          gap: 12px;
+        }
+        .tabs {
+          width: 100%;
+          gap: 3px;
+        }
+        .tabs button {
+          flex: 1;
+          min-height: 38px;
+          padding: 6px;
+        }
+        .scope {
+          width: 100%;
+          justify-content: space-between;
+        }
+        .primary {
+          min-height: 45px;
+        }
+        .flat {
+          min-height: 38px;
+        }
+        .top {
+          margin-bottom: 9px;
+        }
+        .trail {
+          margin-bottom: 12px;
+        }
+        .mobileJump {
+          display: flex !important;
+        }
+      }
+      @media (max-width: 540px) {
+        .wrap {
+          width: calc(100% - 26px);
+        }
+        .brand {
+          font-size: 14px;
+          gap: 7px;
+        }
+        .brand span {
+          font-size: 12px;
+          padding-left: 7px;
+        }
+        .brand svg {
+          width: 25px;
+          height: 25px;
+        }
+        .bar .hint {
+          font-size: 12px;
+          gap: 3px;
+        }
+        .bar .hint svg,
+        .bar .hint .extra,
+        .tabs svg {
+          display: none;
+        }
+        .head p {
+          font-size: 14px;
+        }
+        h1 {
+          font-size: 23px;
+        }
+        .tabs button {
+          padding: 6px 3px;
+          font-size: 14px;
+          min-height: 36px;
+        }
+        .conversation,
+        .library {
+          padding: 13px 16px 20px;
+        }
+        .ask {
+          padding: 11px 13px;
+          font-size: 16px;
+        }
+        .reply {
+          margin-top: 16px;
+        }
+        .reply p {
+          font-size: 15px;
+          margin-bottom: 11px;
+        }
+        .controls {
+          margin-top: 16px;
+        }
+        .prompt {
+          font-size: 17px;
+        }
+        .file {
+          padding: 13px 14px 9px;
+        }
+        .file .row {
+          row-gap: 0;
+        }
+        .file blockquote {
+          margin-bottom: 5px;
+        }
+        .caption {
+          margin-top: 13px;
+        }
+        select {
+          font-size: 14px;
+        }
+        dialog {
+          padding: 17px;
+        }
+        .controls .primary {
+          width: 100%;
+        }
+        .tip {
+          row-gap: 1px;
+          padding-block: 10px 1px;
+        }
+        .tip .flat {
+          min-height: 36px;
+        }
+        .peek .primary {
+          width: auto;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <svg style="position: absolute; width: 0; height: 0" aria-hidden="true">
+      <defs>
+        <symbol id="i-books" viewBox="0 0 24 24">
+          <path d="M3 4h4v16H3zM9 4h4v16H9zM16 5l4-1 3 15-4 1z" />
+        </symbol>
+        <symbol id="i-lock" viewBox="0 0 24 24">
+          <rect x="5" y="10" width="14" height="11" rx="2" />
+          <path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2" />
+        </symbol>
+        <symbol id="i-table" viewBox="0 0 24 24">
+          <rect x="3" y="4" width="18" height="16" rx="2" />
+          <path d="M3 10h18M9 10v10M3 15h18" />
+        </symbol>
+        <symbol id="i-stock" viewBox="0 0 24 24">
+          <path d="M3 20V8l9-5 9 5v12h-5V10H8v10zm5-6h8m-8 4h8" />
+        </symbol>
+        <symbol id="i-box" viewBox="0 0 24 24">
+          <path d="M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5m-9 5v10M7.5 4.5L17 10v5" />
+        </symbol>
+        <symbol id="i-find" viewBox="0 0 24 24">
+          <circle cx="10" cy="10" r="7" />
+          <path d="m15 15 6 6" />
+        </symbol>
+        <symbol id="i-tip" viewBox="0 0 24 24">
+          <path d="M9 17c0-3-4-4-4-8a7 7 0 1 1 14 0c0 4-4 5-4 8zM10 21h4" />
+        </symbol>
+        <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l5 5v13H6zM14 3v5h5M9 12h7m-7 4h5" /></symbol>
+        <symbol id="i-back" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 2 8M3 4v6h6" /></symbol>
+        <symbol id="i-arrow" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></symbol>
+        <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10" /></symbol>
+        <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" /></symbol>
+      </defs>
+    </svg>
+    <div class="wrap">
+      <header class="bar">
+        <div class="brand">
+          <svg aria-hidden="true"><use href="#i-books" /></svg>AIPM 工作台 <span>P8 交互样例</span>
+        </div>
+        <span class="hint"
+          ><svg aria-hidden="true"><use href="#i-lock" /></svg>虚构资料<span class="extra"
+            >仅在本机演示</span
+          ></span
+        >
+      </header>
+      <main>
+        <div class="head">
+          <h1>有新线索时，轻轻提醒一句</h1>
+          <p>试试「查看依据」或「略过」，再切到「只有重复内容」，看看什么时候提醒才有用。</p>
+        </div>
+        <div class="rail">
+          <nav class="tabs" aria-label="切换业务案例">
+            <button data-action="scene" data-id="0" aria-pressed="true">
+              <svg aria-hidden="true"><use href="#i-table" /></svg>采购月报
+            </button>
+            <button data-action="scene" data-id="1" aria-pressed="false">
+              <svg aria-hidden="true"><use href="#i-stock" /></svg>运营缺货
+            </button>
+            <button data-action="scene" data-id="2" aria-pressed="false">
+              <svg aria-hidden="true"><use href="#i-box" /></svg>包装放行
+            </button>
+          </nav>
+          <label class="scope"
+            >模拟资料状态
+            <select id="mode" aria-label="模拟资料状态">
+              <option value="ready">有值得注意的新线索</option>
+              <option value="duplicate">只有重复内容</option>
+              <option value="similar">只有相似词</option>
+              <option value="link">只有云端链接</option>
+              <option value="empty">没有相关记录</option>
+              <option value="failure">资料读取失败</option>
+              <option value="revoked">资料已撤权</option>
+            </select>
+          </label>
+        </div>
+        <div class="board">
+          <section class="conversation" aria-labelledby="discuss">
+            <div class="row top">
+              <h2 id="discuss">讨论</h2>
+              <button class="flat plain" data-action="reset">
+                <svg aria-hidden="true"><use href="#i-back" /></svg>重置案例
+              </button>
+            </div>
+            <p class="ask" id="ask"></p>
+            <div class="reply" id="reply"></div>
+            <div class="controls" id="controls"></div>
+            <div id="ordinary"></div>
+          </section>
+          <section class="library" aria-labelledby="library" id="materials">
+            <div class="row top">
+              <h2 id="library" tabindex="-1">参考资料</h2>
+              <span id="scopeText" class="muted"></span>
+            </div>
+            <div id="files"></div>
+          </section>
+        </div>
+        <div class="caption">
+          <span>建议和回答均为预设示例。实际讨论中，你可以用自己的话回答。</span
+          ><span>不读真实档案，不调用模型，刷新即重置。</span>
+        </div>
+        <div id="update" role="status"></div>
+      </main>
+    </div>
+    <dialog aria-labelledby="sourceTitle" id="source">
+      <div class="row">
+        <h2 id="sourceTitle"></h2>
+        <button class="close" aria-label="关闭" data-action="close">
+          <svg aria-hidden="true"><use href="#i-x" /></svg>
+        </button>
+      </div>
+      <p id="sourceMeta" class="muted"></p>
+      <div id="sourceText"></div>
+      <p id="sourceWhy"></p>
+      <button class="primary" data-action="close">回到讨论</button>
+    </dialog>
+    <script>
+      const scenes = [
+        {
+          ask: '采购每月都要重选门店和品类，要不要给助手做长期记忆？',
+          idea: '先找出每次重复的步骤。如果经常选同一组条件，可以先试试保存常用筛选。',
+          first: '做月报时，哪些条件每月都一样，哪些需要临时改？',
+          hint: '调区后补跑旧月报，门店范围可能会变。',
+          originalAnswer: '门店和品类固定，每月只换月份。',
+          followup: '可以先试一个能修改的筛选模板。现有月报支持保存这组条件、下次只改月份吗？',
+          files: [
+            {
+              title: '采购访谈纪要',
+              type: '纪要工作副本',
+              date: '11 月 6 日',
+              version: '第 2 版',
+              before: '访谈对象负责两个片区的常温食品采购。',
+              quote: '每个月都要把那批门店和品类重新勾一遍，再改月份。',
+              key: '门店和品类重新勾一遍',
+              after: '这次访谈只看了她个人制作月报的过程。',
+              why: '能确认这位采购员在重复勾选。要判断其他采购是否有同样的困扰，还得再问。',
+            },
+            {
+              title: '区域交接记录',
+              type: '业务记录',
+              date: '12 月 3 日',
+              version: '第 1 版',
+              before: '本月起两家门店改由其他片区负责。',
+              quote: '这月换了负责区域，补跑上月的报表时，门店要换回去。',
+              key: '门店要换回去',
+              after: '交接会上还没定下来，以后复盘用哪套门店范围。',
+              why: '这条记录描述了一次人工处理。它提醒我们核对历史范围，不能据此认定公司已有统一规定。',
+            },
+          ],
+          limited: '采购员提到了重复勾选。先确认现有报表能不能保存这组筛选，可能比新做一套记忆功能更快。',
+          limitedAsk: '现在的月报能保存门店和品类、下次只改月份吗？',
+          impact:
+            '如果总是沿用最新筛选，调区后再算上月数据，可能会漏掉原来负责的店。先弄清门店范围，再定怎么保存。',
+          question: '调区后补跑上月月报，用上月负责的门店，还是现在的门店？',
+          limit: '一条是个人操作，一条是调区特例。两者都不能替全公司定报表口径。',
+          answers: [
+            [
+              '按上月当时负责的门店算。',
+              '拿一份调区前的月报做 Demo。换到上月，逐店对照清单和合计。若历史范围取不到，先列出差异让采购确认。',
+            ],
+            [
+              '按现在负责的门店看历史表现。',
+              '用今天的门店清单查上月销售。Demo 里先显示门店范围及变更提示，核对调区涉及的两家店有没有算对。',
+            ],
+            [
+              '我还没问过。',
+              '拿一家刚调走的店，问采购同事：“要是今天重做上月报表，这家店还算在你名下吗？能用上次的报表给我看一下吗？”',
+            ],
+          ],
+          next: '先弄清楚该算哪些店，再决定需要保存筛选条件，还是保存每个月的门店范围。',
+        },
+        {
+          ask: '门店早上已经签收，十点报表还显示缺货。我该让技术查数据延迟吗？',
+          idea: '把同一门店、同一商品的签收记录和可配库存对起来。签收后，数量可能还没有进入可配库存。',
+          first: '签收和缺货提示各是什么时间？',
+          hint: '到货后可能还要等质检放行。',
+          originalAnswer: '9 点 05 分签收，10 点看到缺货。',
+          followup: '先确认报表用的是哪个时间点的数据。页面上显示的最后更新时间是什么时候？',
+          files: [
+            {
+              title: '门店早班交接',
+              type: '纪要工作副本',
+              date: '12 月 9 日',
+              version: '第 1 版',
+              before: '反馈来自同一门店，核对商品为演示装燕麦饮。',
+              quote: 'A17 批次 9 点 05 分签收。10 点打开报表，可配数量还是 0。',
+              key: '可配数量还是 0',
+              after: '当班同事没有记录报表的数据更新时间。',
+              why: '能确认看到页面的时间和数值。打开页面的时间，未必就是报表最后一次取数的时间。',
+            },
+            {
+              title: '到货抽检说明',
+              type: '流程说明',
+              date: '11 月 21 日',
+              version: '第 3 版',
+              before: '常规到货和抽检到货分开处理。',
+              quote: '被抽检的批次要等质检放行，才计入可配数量。',
+              key: '等质检放行',
+              after: '未抽检的批次按普通收货流程入账。',
+              why: '说明了一种可能的例外，但这份通用说明没有记录 A17 是否被抽检。',
+            },
+          ],
+          limited: '目前知道员工什么时候看到了 0，还不知道报表实际取了哪个时间点的数据。',
+          limitedAsk: '报表上标的最后更新时间是什么时候？',
+          impact: '即使系统同步正常，被抽检的货也可能暂时不可配。先确认这批货是否符合这个例外，别急着承诺修复。',
+          question: 'A17 当时有没有在等质检放行？',
+          limit: '流程说明只解释抽检批次的规则，不能证明这批货被抽检，也不能证明同步异常。',
+          answers: [
+            [
+              '有，10 点 20 分才放行。',
+              '十点看到 0 可能符合流程。核对放行后的第一笔可配入账，再和下一次报表更新时间比。',
+            ],
+            [
+              '没有，这批货免检。',
+              '先排除抽检。请门店给出入账时间和报表取数时间。如果入账在前、取数在后，再带上同店同品的明细交给技术。',
+            ],
+            [
+              '还没问到仓库。',
+              '可以先在群里问：“能帮我查一下 A17 这批货要不要抽检，以及几点变成可配的吗？我再对一下报表更新时间。”',
+            ],
+          ],
+          next: '给群里回复时，先说已核实的时间点，把原因留到核对后再说。',
+        },
+        {
+          ask: '包装评审已经过了，能直接把群里最新的第 4 版发给印厂吗？',
+          idea: '先确认评审通过的是哪份文件。外观通过时，标签或其他材料可能还没有核完。',
+          first: '评审记录里写清楚了通过的文件版本吗？',
+          hint: '新版改的正是上次待核对的背面标签。',
+          originalAnswer: '纪要写的是第 3 版正面排版通过。',
+          followup: '先把两份文件放在一起看。第 4 版具体改了哪些地方？',
+          files: [
+            {
+              title: '包装评审纪要',
+              type: '纪要工作副本',
+              date: '12 月 12 日',
+              version: '第 1 版',
+              before: '本次重点评审包装正面的视觉效果。',
+              quote: '同意第 3 版正面排版，背面标签等质检再核一遍。',
+              key: '第 3 版正面排版',
+              after: '印刷文件由项目负责人另行确认。',
+              why: '这次只确认了正面排版。纪要里没有第 4 版的印刷放行结论。',
+            },
+            {
+              title: '打样文件交接',
+              type: '业务记录',
+              date: '12 月 15 日',
+              version: '第 1 版',
+              before: '新版文件已发到项目群，旧文件仍可下载。',
+              quote: '第 4 版改了背面的营养成分表，先发给质检核对。',
+              key: '先发给质检核对',
+              after: '新文件沿用了上一版的正面设计。',
+              why: '记录了文件更新及送检的用途。资料里没有最终放行单，无法据此作出送印决定。',
+            },
+          ],
+          limited: '第 3 版的正面排版通过了，背面标签还需核对。不能从这里推断整套文件已经获准印刷。',
+          limitedAsk: '第 4 版相对第 3 版具体改了哪里？',
+          impact:
+            '通过的是第 3 版的正面。第 4 版改动的恰好是还需核对的背面。直接按群里的最新文件送印，可能用错版本。',
+          question: '有没有明确写着“第 4 版可送印”的放行记录？',
+          limit: '评审通过、文件更新和印刷放行是三件事。目前两份材料只涉及前两件。',
+          answers: [
+            [
+              '我找到了第 4 版的放行单。',
+              '先比对放行单和待发文件的版本号、文件名和修改时间，再由负责人核对是否为同一份文件。',
+            ],
+            [
+              '暂时只找到评审纪要。',
+              '先请项目负责人确认背面标签是否核完、哪一版获准送印。暂时别把群里最新的文件当成定稿。',
+            ],
+            [
+              '我不确定谁来确认。',
+              '拿着第 4 版文件问项目负责人：“这份文件的背面改过，谁能确认质检已经通过，并指出最终送印的文件名？”',
+            ],
+          ],
+          next: '本次讨论只梳理判断依据，不会实际向印厂发送文件。',
+        },
+      ];
+      const unavailable = {
+        duplicate: ['没有新的依据', '现有记录说的是同一件事，已在讨论里提过。'],
+        similar: ['只有个别词相同', '没有找到能对上这项业务的原话。'],
+        link: [
+          '暂时只能看到云端链接',
+          '本机没有可核对的正文，未打开外部文档。',
+          '先回到原文核对关键一句，再决定是否补充到讨论。',
+        ],
+        empty: [
+          '没有找到相关记录',
+          '这次没有找到匹配的内容。其他记录里仍可能提到过。',
+          '可以换个业务词，或继续沿用原来的问题。',
+        ],
+        failure: [
+          '资料暂时读不到',
+          '这次查找没有完成，无法判断有没有相关记录。',
+          '稍后再查。也可以先沿着原来的思路讨论。',
+        ],
+        revoked: [
+          '原来的资料已不可用',
+          '已收起相关标题、摘录和由此产生的建议。',
+          '仍可从你最初的问题继续讨论。',
+        ],
+      };
+      function initial(scene = 0, mode = 'ready', dismissed = []) {
+        return { scene, mode, dismissed, peek: false, found: false, omit: false, answer: null, replied: false };
+      }
+      function update(s, action, id) {
+        if (action === 'scene') return Number(id) === s.scene ? s : initial(Number(id), 'ready', s.dismissed);
+        if (action === 'reset')
+          return initial(
+            s.scene,
+            'ready',
+            s.dismissed.filter((n) => n !== s.scene),
+          );
+        if (action === 'mode') return { ...initial(s.scene, id, s.dismissed), replied: s.replied };
+        if (action === 'peek') return { ...s, peek: true };
+        if (action === 'dismiss' || action === 'find' || action === 'reply') {
+          const dismissed =
+            s.mode !== 'ready' || s.dismissed.includes(s.scene) ? s.dismissed : [...s.dismissed, s.scene];
+          return {
+            ...s,
+            dismissed,
+            peek: false,
+            found: action === 'find' && s.mode === 'ready',
+            replied: s.replied || action === 'reply',
+          };
+        }
+        if (s.mode !== 'ready') return s;
+        if (!s.found) return s;
+        if (action === 'omit') return { ...s, omit: !s.omit, answer: null };
+        if (action === 'choose' && !s.omit) return { ...s, answer: Number(id) };
+        if (action === 'change') return { ...s, answer: null };
+        return s;
+      }
+      function describe(s) {
+        const c = scenes[s.scene],
+          issue = unavailable[s.mode];
+        const matched = s.found && !issue;
+        const both = matched && !s.omit;
+        return {
+          c,
+          issue,
+          matched,
+          both,
+          tip: !issue && !s.peek && !matched && !s.replied && !s.dismissed.includes(s.scene),
+          sources: issue && !['duplicate', 'similar'].includes(s.mode) ? [] : both ? [0, 1] : [0],
+          text: both ? c.impact : matched ? c.limited : c.idea,
+          prompt: both ? c.question : matched ? c.limitedAsk : c.first,
+          answer: both && s.answer !== null ? c.answers[s.answer] : null,
+        };
+      }
+    </script>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const icon = (name) => '<svg aria-hidden="true"><use href="#i-' + name + '"/></svg>';
+      let state = initial();
+      function highlight(f) {
+        return f.quote.replace(f.key, '<mark>' + f.key + '</mark>');
+      }
+      function fileBlock(f, i) {
+        return (
+          '<article class="file' +
+          (i ? ' new' : '') +
+          '"><h3>' +
+          f.title +
+          '</h3>' +
+          '<div class="tag"><span>' +
+          (i ? '补充找到' : '当前工作已关联') +
+          '</span>' +
+          f.type +
+          ' · ' +
+          f.date +
+          '</div>' +
+          '<blockquote>“' +
+          highlight(f) +
+          '”</blockquote><div class="row">' +
+          '<button class="flat" data-action="read" data-id="' +
+          i +
+          '" aria-label="核对原话，' +
+          f.title +
+          '">' +
+          icon('file') +
+          '核对原话</button>' +
+          (i ? '<button class="flat plain" data-action="omit">先略过这条</button>' : '') +
+          '</div></article>'
+        );
+      }
+      function render(message = '') {
+        const { c, issue, matched, both, sources, text, prompt, answer, tip } = describe(state);
+        $('mode').value = state.mode;
+        document
+          .querySelectorAll('[data-action=scene]')
+          .forEach((el) => el.setAttribute('aria-pressed', String(Number(el.dataset.id) === state.scene)));
+        $('ask').textContent = c.ask;
+        $('reply').innerHTML =
+          '<div class="label">' +
+          icon(matched ? 'books' : 'file') +
+          (matched ? '参考资料后的推测' : '当前思路') +
+          '</div><p>' +
+          text +
+          '</p><h3 class="prompt" tabindex="-1" id="nextQuestion">' +
+          prompt +
+          '</h3>';
+        const newLook =
+          '<details class="before"><summary>对比原来的问题</summary><p>' + c.first + '</p></details>';
+        if (tip) {
+          $('controls').innerHTML = `
+            <aside class="tip" aria-label="一条新线索">
+              <span>${icon('tip')}${c.hint}</span>
+              <div class="tip-actions">
+                <button class="flat" data-action="peek">查看依据</button>
+                <button class="flat plain" data-action="dismiss" title="这条线索不再重复提醒">略过</button>
+              </div>
+            </aside>`;
+        } else if (state.peek && !issue) {
+          const f = c.files[1];
+          $('controls').innerHTML = `
+            <section class="peek" aria-labelledby="peekTitle">
+              <div class="row">
+                <h3 id="peekTitle" tabindex="-1">${f.title} <small>　${f.date}</small></h3>
+                <button class="flat plain" data-action="dismiss">略过</button>
+              </div>
+              <blockquote>“${highlight(f)}”</blockquote>
+              <div class="row">
+                <button class="flat" data-action="read" data-id="1">${icon('file')}核对原话</button>
+                <button class="primary" data-action="find">顺着这条讨论</button>
+              </div>
+            </section>`;
+        } else if (!matched) {
+          $('controls').replaceChildren();
+        } else if (answer) {
+          $('controls').innerHTML =
+            '<div class="answer"><b>你的示例回答</b>　' +
+            answer[0] +
+            '</div>' +
+            '<p class="next" id="decision" tabindex="-1"><b>' +
+            (state.answer === 2 ? '下次可以这样问' : '下一步可以这样验证') +
+            '</b><br>' +
+            answer[1] +
+            '</p>' +
+            '<p class="muted">' +
+            c.next +
+            '</p><div class="row"><button class="flat" style="margin-top:9px" data-action="change">换一种回答</button>' +
+            newLook +
+            '</div>';
+        } else if (both) {
+          $('controls').innerHTML =
+            '<div class="row"><p class="muted">选一句示例回答，继续讨论</p><button class="flat mobileJump" style="display:none" data-action="jump">先看资料 ↓</button></div>' +
+            '<div class="branch">' +
+            c.answers
+              .map(
+                (a, i) =>
+                  '<button class="choice" data-action="choose" data-id="' +
+                  i +
+                  '">' +
+                  a[0] +
+                  icon('arrow') +
+                  '</button>',
+              )
+              .join('') +
+            '</div>' +
+            newLook;
+        } else {
+          $('controls').innerHTML =
+            '<button class="primary" data-action="omit">' + icon('back') + '恢复略过的记录</button>' + newLook;
+        }
+        $('ordinary').innerHTML = matched
+          ? ''
+          : state.replied
+            ? '<p class="answer">你的示例回答　' +
+              c.originalAnswer +
+              '</p><p id="nextReply" tabindex="-1">' +
+              c.followup +
+              '</p>'
+            : '<p class="muted">直接回答原来的问题</p><button class="choice" data-action="reply">' +
+              c.originalAnswer +
+              icon('arrow') +
+              '</button>';
+        $('scopeText').textContent = !sources.length
+          ? ''
+          : both
+            ? '参考 2 份'
+            : matched
+              ? '参考 1 份，已略过 1 份'
+              : '当前工作已关联 1 份';
+        let display = sources.map((i) => fileBlock(c.files[i], i)).join('');
+        if (both) {
+          display += '<div class="insight"><strong>还不能确定的事</strong><br>' + c.limit + '</div>';
+        } else if (matched) {
+          display +=
+            '<div class="quiet"><h3 class="label">已略过补充记录</h3><p>本次只依据第一份材料提问。原记录没有被删除。</p><button class="flat" data-action="omit">恢复这条记录</button></div>';
+        } else if (!state.peek) {
+          display +=
+            '<div class="manual"><button class="flat plain" data-action="peek">' +
+            icon('find') +
+            '找相关依据</button></div>';
+        } else if (issue) {
+          display +=
+            '<div class="place">' +
+            icon(state.mode === 'revoked' ? 'lock' : 'find') +
+            '<h3 id="peekTitle" tabindex="-1">' +
+            issue[0] +
+            '</h3><p>' +
+            issue[1] +
+            '</p>' +
+            (issue[2] ? '<p>' + issue[2] + '</p>' : '') +
+            '<button class="flat" data-action="dismiss">收起</button></div>';
+        }
+        $('files').innerHTML = display;
+        $('update').textContent = message;
+      }
+      function showFile(i) {
+        const { sources, c, issue } = describe(state);
+        if (!sources.includes(i) && !(i === 1 && state.peek && !issue)) return;
+        const f = c.files[i];
+        $('sourceTitle').textContent = f.title;
+        $('sourceMeta').textContent = [f.type, f.date, f.version, '虚构样例'].join(' · ');
+        $('sourceText').innerHTML = '<p>' + f.before + '</p><p>' + highlight(f) + '</p><p>' + f.after + '</p>';
+        $('sourceWhy').textContent = f.why;
+        $('source').showModal();
+      }
+      $('source').addEventListener('close', () => {
+        for (const id of ['sourceTitle', 'sourceMeta', 'sourceText', 'sourceWhy']) $(id).replaceChildren();
+      });
+      $('mode').addEventListener('change', (e) => {
+        state = update(state, 'mode', e.target.value);
+        render('模拟资料状态已切换。');
+      });
+      document.addEventListener('click', (e) => {
+        const b = e.target.closest('button[data-action]');
+        if (!b) return;
+        const { action, id } = b.dataset;
+        if (action === 'read') {
+          showFile(Number(id));
+          return;
+        }
+        if (action === 'close') {
+          $('source').close();
+          return;
+        }
+        if (action === 'jump') {
+          $('library').focus();
+          return;
+        }
+        state = update(state, action, id);
+        const msg =
+          action === 'scene'
+            ? '已切换业务案例。'
+            : action === 'reset'
+              ? '案例已重置。'
+              : action === 'peek'
+                ? '已查看本次查找结果，原问题不变。'
+                : action === 'dismiss'
+                  ? '已收起，仍可从参考资料手动查找。'
+                  : action === 'find'
+                    ? '已参考这条记录，追问已更新。'
+                    : action === 'choose'
+                      ? '已展示可用的下一步。'
+                      : '讨论已更新。';
+        render(msg);
+        if (action === 'scene' || action === 'reset') return;
+        const focus =
+          action === 'choose'
+            ? $('decision')
+            : action === 'reply'
+              ? $('nextReply')
+              : action === 'peek'
+                ? $('peekTitle')
+                : $('nextQuestion');
+        if (focus) {
+          focus.focus({ preventScroll: true });
+          const rect = focus.getBoundingClientRect();
+          if (rect.top < 40 || rect.bottom > window.innerHeight - 35) focus.scrollIntoView({ block: 'center' });
+        }
+      });
+      render();
+    </script>
+  </body>
+</html>

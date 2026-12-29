@@ -1,3 +1,4 @@
+import type { EvidenceRequest, EvidenceResult } from '../../services/workspaces/evidence-types';
 import type {
   Ask,
   ModelOption,
@@ -56,6 +57,8 @@ export const commandSpace = (
 ) => post<SpaceView>(`${path(id)}/commands`, input, signal);
 export const getSpaceModels = (signal?: AbortSignal) =>
   api<{ options: ModelOption[]; warning?: string }>(`${base}/models`, { cache: 'no-store', signal });
+export const findSpaceEvidence = (id: string, input: EvidenceRequest, signal: AbortSignal) =>
+  post<EvidenceResult>(`${path(id)}/evidence`, input, signal);
 export const previewSpaceAsk = (id: string, input: { revision: string; ask: Ask }, signal: AbortSignal) =>
   post<Preview>(`${path(id)}/preview`, input, signal);
 export const askSpace = (

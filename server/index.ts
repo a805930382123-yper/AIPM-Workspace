@@ -89,6 +89,7 @@ import { PersonalWeeklyStore } from '../services/planner/personal-weekly.ts';
 import { registerPlannerRoutes } from './planner-api.ts';
 import { registerPersonalWeeklyRoutes } from './personal-weekly-api.ts';
 import { createSpaceContext } from '../services/workspaces/context.ts';
+import { createWorkspaceEvidence } from '../services/workspaces/evidence.ts';
 import { WorkspaceStore } from '../services/workspaces/store.ts';
 import { registerWorkspaceRoutes } from './workspaces-api.ts';
 import { CollaborationStore } from '../services/collaboration/store.ts';
@@ -470,7 +471,12 @@ const spaces = new WorkspaceStore(root, createSpaceContext(spaceDependencies), (
   collaboration.modelCalls(id),
 );
 const collaboration = new CollaborationStore(root, spaces, spaceDependencies);
-registerWorkspaceRoutes(app, spaces, (req) => canWriteWeek(req));
+registerWorkspaceRoutes(
+  app,
+  spaces,
+  (req) => canWriteWeek(req),
+  createWorkspaceEvidence(root, spaces, { ...spaceSources, raws: store }),
+);
 registerCollaborationRoutes(app, collaboration, (req) => canWriteWeek(req));
 registerMemoryRoutes(app, new MemoryStore(root, spaces, spaceSources), (req) => canWriteWeek(req));
 registerResearchRoutes(app, { root, news, spaces }, (req) => canWriteWeek(req));
