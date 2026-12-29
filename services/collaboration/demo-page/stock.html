@@ -1,0 +1,71 @@
+<form id="demo-form" class="controls" autocomplete="off">
+  <div class="filter-grid stock-filters">
+    <label>
+      门店
+      <select name="store">
+        <option value="east">东湾路店</option>
+        <option value="pine">松林广场店</option>
+      </select>
+    </label>
+    <label>
+      商品规格
+      <select name="sku">
+        <option value="330">青柚气泡水 330 mL</option>
+        <option value="500">青柚气泡水 500 mL</option>
+      </select>
+    </label>
+    <label>
+      观察样例
+      <select name="observation">
+        <option value="fresh">新鲜零库存</option>
+        <option value="stale">快照过期</option>
+        <option value="missing">快照缺失</option>
+      </select>
+    </label>
+  </div>
+  <div class="actions">
+    <button type="button" id="run-demo">查询库存</button>
+  </div>
+</form>
+
+<section id="result" class="outcome" aria-labelledby="outcome-title">
+  <h2 id="outcome-title">库存与门店记录</h2>
+  <p id="stock-message" role="status" class="muted">查询库存后可对照快照与门店记录。</p>
+  <div id="stock-data" hidden>
+    <p id="stock-context" class="method"></p>
+    <dl class="metrics stock-metrics">
+      <div>
+        <dt>快照可售量</dt>
+        <dd id="available-quantity"></dd>
+      </div>
+      <div>
+        <dt>库存快照时间</dt>
+        <dd id="snapshot-time"></dd>
+      </div>
+      <div>
+        <dt>上报时间</dt>
+        <dd id="reported-time"></dd>
+      </div>
+    </dl>
+    <p id="stock-guidance" class="method"></p>
+    <details id="stock-details">
+      <summary>对照盘点或到货流水</summary>
+      <p id="stock-record"></p>
+    </details>
+    <section class="note" aria-labelledby="verification-note-label">
+      <label for="verification-note" id="verification-note-label">人工核实备注</label>
+      <textarea
+        id="verification-note"
+        rows="2"
+        maxlength="280"
+        placeholder="例如，请店员核实到货是否上架"
+        aria-describedby="note-scope"
+      ></textarea>
+      <p id="note-scope" class="method">备注只留在本页，门店核实和补货由人工另行处理。</p>
+      <div class="actions">
+        <button type="button" id="save-note" class="secondary">保留备注</button>
+        <p id="note-message" role="status" class="muted"></p>
+      </div>
+    </section>
+  </div>
+</section>

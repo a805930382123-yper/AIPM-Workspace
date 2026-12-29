@@ -41,7 +41,7 @@ type Staged = Preparation & { scope: string; operationId: string };
 const purpose: Record<DeliverableKind, string> = {
   brief: '讲清建议、风险和要请谁拍板的事',
   checklist: '核对口径、权限、样例和验收',
-  demo: '串起角色、操作和页面反馈',
+  demo: '整理操作和页面反馈，保存后可试跑',
 };
 const suggestedFor: Record<DeliverableKind, Perspective[]> = {
   brief: ['business', 'product'],
@@ -561,6 +561,7 @@ export function CollaborationDialog({
           <CollaborationResults
             spaceId={spaceId}
             view={ready?.view}
+            paused={Boolean(visibleStage)}
             session={session}
             runId={runId}
             onRun={setRunId}

@@ -1,0 +1,65 @@
+<form id="demo-form" class="controls" autocomplete="off">
+  <fieldset>
+    <legend>固定筛选</legend>
+    <div class="filter-grid monthly-filters">
+      <label>
+        组织
+        <select name="organization">
+          <option value="east">华东采购组</option>
+          <option value="south">华南采购组</option>
+          <option value="restricted">总部组（无权限）</option>
+        </select>
+      </label>
+      <label>
+        品类
+        <select name="category">
+          <option value="all">全部品类</option>
+          <option value="beverage">饮料</option>
+          <option value="snack">零食</option>
+        </select>
+      </label>
+      <label>
+        供应商
+        <select name="supplier">
+          <option value="all">全部供应商</option>
+          <option value="qinghe">青禾食品</option>
+          <option value="shanyu">山屿商贸</option>
+        </select>
+      </label>
+    </div>
+  </fieldset>
+  <div class="actions report-actions">
+    <label>
+      本次账期
+      <select name="period">
+        <option value="2026-11">2026-11 最新</option>
+        <option value="2026-10">2026-10 已关账</option>
+        <option value="2026-12">2026-12 未关账</option>
+      </select>
+    </label>
+    <button type="button" id="run-demo">运行月报</button>
+  </div>
+</form>
+
+<section id="result" class="outcome" aria-labelledby="outcome-title">
+  <h2 id="outcome-title">采购额对比</h2>
+  <p id="report-message" role="status" class="muted">运行月报后可核对两期采购额。</p>
+  <div id="report-data" hidden>
+    <dl class="metrics report-metrics">
+      <div>
+        <dt id="current-period"></dt>
+        <dd id="current-total"></dd>
+      </div>
+      <div>
+        <dt id="comparison-period"></dt>
+        <dd id="comparison-total"></dd>
+      </div>
+    </dl>
+    <p class="method">各期按净收货额统计（不含税，扣除已确认退货），单位为元。履约率待补。</p>
+    <p id="report-snapshot" class="method"></p>
+    <details id="report-details">
+      <summary>核对供应商汇总与采购行</summary>
+      <div id="report-tables" class="report-tables"></div>
+    </details>
+  </div>
+</section>

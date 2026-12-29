@@ -1,4 +1,5 @@
 import express, { type Express, type Request } from 'express';
+import type { DemoFileRequest, DemoRequest } from '../services/collaboration/demo-types.ts';
 import type { CollaborationStore } from '../services/collaboration/store.ts';
 import type {
   CollaborationFileRequest,
@@ -22,6 +23,7 @@ import { localOrigin } from './automation-api.ts';
 
 const previewFields = ['spaceRevision', 'input'];
 const retryFields = ['spaceRevision', 'runId', 'revision'];
+const demoFields = ['runId', 'revision'];
 const handoffFields = ['runId', 'kind', 'revision', 'target'];
 const operationFields = ['proof', 'operationId'];
 
@@ -124,6 +126,20 @@ export function registerCollaborationRoutes(
     const { filename, bytes, contentType } = await renderBundle(bundle, format);
     await store.bundle(space(req), request);
     return res.attachment(filename).type(contentType).send(bytes);
+  });
+  routes.post('/demo/preview', json, async (req, res) => {
+    const { runId, revision } = fields(req.body, demoFields);
+    const request: DemoRequest = { runId: id(runId), revision: id(revision) };
+    const { previewDemo } = await import('../services/collaboration/demo.ts');
+    return res.json(await previewDemo(store, space(req), request));
+  });
+  routes.post('/demo/file', json, async (req, res) => {
+    const { runId, revision, format } = fields(req.body, [...demoFields, 'format']);
+    if (format !== 'html' && format !== 'zip') throw invalid();
+    const request: DemoFileRequest = { runId: id(runId), revision: id(revision), format };
+    const { downloadDemo } = await import('../services/collaboration/demo.ts');
+    const { bytes, filename, contentType } = await downloadDemo(store, space(req), request);
+    return res.set('X-Content-Type-Options', 'nosniff').attachment(filename).type(contentType).send(bytes);
   });
   routes.post('/handoff/preview', json, async (req, res) =>
     res.json(await store.previewHandoff(space(req), handoff(fields(req.body, handoffFields)))),

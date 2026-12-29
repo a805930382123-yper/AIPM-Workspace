@@ -1,0 +1,44 @@
+.p9-demo-trial {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding-top: 10px;
+  scroll-margin-top: 12px;
+  border-top: 1px solid var(--p2-line);
+}
+
+.p5-document:has(> .p9-demo-trial) > .p5-markdown {
+  display: none;
+}
+
+.p9-demo-trial > button {
+  justify-self: start;
+}
+
+.p9-demo-trial iframe {
+  display: block;
+  width: 100%;
+  height: clamp(27rem, calc(100dvh - 13rem), 44rem);
+  border: 1px solid var(--p2-line);
+  border-radius: 8px;
+  background: var(--p2-white);
+}
+
+.p9-demo-files {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.25rem), 1fr));
+  gap: 8px;
+}
+
+.p9-demo-files > div {
+  padding: 8px;
+  border: 1px solid var(--p2-line);
+  border-radius: 8px;
+  background: var(--p2-paper);
+}
+
+.p9-demo-files p {
+  margin-top: 4px;
+  color: var(--p2-muted);
+  font-size: 13px;
+}

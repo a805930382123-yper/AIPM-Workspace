@@ -13,6 +13,7 @@ import type {
 } from '../../../services/collaboration/types';
 import { dateText } from '../../api/client';
 import { cancelCollaboration, cancelHandoff, downloadCollaboration, editCollaboration } from '../../api/collaboration';
+import { DemoTrial } from './DemoTrial';
 import { checklistPreview } from './checklistPreview';
 import { deliverableLabels, handoffLabels, saveCollaborationFile } from './collaborationDisplay';
 import type { useCollaborationSession } from './useCollaborationSession';
@@ -49,6 +50,7 @@ const running = (item: Deliverable) => item.status === 'queued' || item.status =
 export function CollaborationResults({
   spaceId,
   view,
+  paused,
   session,
   runId,
   onRun,
@@ -59,6 +61,7 @@ export function CollaborationResults({
 }: {
   spaceId: string;
   view: CollaborationView | undefined;
+  paused: boolean;
   session: Session;
   runId: string | undefined;
   onRun: (id: string) => void;
@@ -95,6 +98,7 @@ export function CollaborationResults({
         <RunResults
           key={run.id}
           run={run}
+          trialScope={paused ? undefined : JSON.stringify([session.epoch, view.spaceRevision, view.contextRevision])}
           receipts={view.handoffs.filter((item) => item.runId === run.id)}
           spaceId={spaceId}
           session={session}
@@ -112,6 +116,7 @@ export function CollaborationResults({
 
 function RunResults({
   run,
+  trialScope,
   receipts,
   spaceId,
   session,
@@ -123,6 +128,7 @@ function RunResults({
   onHandoff,
 }: {
   run: CollaborationRun;
+  trialScope: string | undefined;
   receipts: HandoffReceipt[];
   spaceId: string;
   session: Session;
@@ -259,6 +265,19 @@ function RunResults({
               </button>
             )}
           </div>
+          {selected.kind === 'demo' &&
+            trialScope !== undefined &&
+            (editing || unsaved ? (
+              unsaved && <p className="p5-muted">请先保存成果，再试跑 Demo。</p>
+            ) : (
+              <DemoTrial
+                key={JSON.stringify([spaceId, run.id, result.revision, trialScope])}
+                spaceId={spaceId}
+                runId={run.id}
+                revision={result.revision}
+                session={session}
+              />
+            ))}
           {editing || unsaved ? (
             <>
               {conflict && edit && (

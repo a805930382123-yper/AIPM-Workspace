@@ -7,6 +7,7 @@ import { getSpace, getSpaceModels } from '../../api/workspaces';
 
 type Snapshot = { key: string; view: CollaborationView; workspace: SpaceView; models: ModelOption[] };
 type Action = 'preview' | 'execute' | 'cancel' | 'save' | 'download' | 'handoff';
+type ScopedAction = { signal: AbortSignal; onError: (message: string) => void };
 
 export function useCollaborationSession(spaceId: string, workspaceKey: string | undefined) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
@@ -55,7 +56,9 @@ export function useCollaborationSession(spaceId: string, workspaceKey: string | 
 
   useEffect(() => {
     let mounted = true;
+    let focusInTrial = false;
     function verify() {
+      focusInTrial = false;
       read.current?.abort();
       read.current = null;
       work.current?.abort();
@@ -65,11 +68,24 @@ export function useCollaborationSession(spaceId: string, workspaceKey: string | 
       setEpoch((value) => value + 1);
       void refresh();
     }
+    function blur() {
+      queueMicrotask(() => {
+        focusInTrial = document.hasFocus() && document.activeElement?.matches('iframe[data-demo-trial]') === true;
+      });
+    }
+    function focus() {
+      if (focusInTrial && document.visibilityState === 'visible') {
+        // Returning from the trial frame stays in this document. Recheck without reloading the frame.
+        focusInTrial = false;
+        void refresh();
+      } else verify();
+    }
     queueMicrotask(() => {
       if (mounted) verify();
     });
     document.addEventListener('visibilitychange', verify);
-    window.addEventListener('focus', verify);
+    window.addEventListener('blur', blur);
+    window.addEventListener('focus', focus);
     return () => {
       mounted = false;
       read.current?.abort();
@@ -77,7 +93,8 @@ export function useCollaborationSession(spaceId: string, workspaceKey: string | 
       work.current?.abort();
       work.current = null;
       document.removeEventListener('visibilitychange', verify);
-      window.removeEventListener('focus', verify);
+      window.removeEventListener('blur', blur);
+      window.removeEventListener('focus', focus);
     };
   }, [refresh]);
 
@@ -87,32 +104,42 @@ export function useCollaborationSession(spaceId: string, workspaceKey: string | 
     return () => window.clearInterval(timer);
   }, [active, refresh, workspaceKey]);
 
-  async function transact<T>(action: Action, request: (signal: AbortSignal) => Promise<T>) {
-    if (!workspaceKey || work.current) return;
+  async function transact<T>(action: Action, request: (signal: AbortSignal) => Promise<T>, scope?: ScopedAction) {
+    if (!workspaceKey || work.current || scope?.signal.aborted) return;
     read.current?.abort();
     read.current = null;
     const controller = new AbortController();
+    const signal = scope ? AbortSignal.any([controller.signal, scope.signal]) : controller.signal;
     work.current = controller;
     setPending(action);
     setError('');
+    const finish = () => {
+      if (work.current !== controller) return;
+      work.current = null;
+      setPending(null);
+    };
+    scope?.signal.addEventListener('abort', finish, { once: true });
     let recheck = false;
     try {
-      const result = await request(controller.signal);
-      if (!controller.signal.aborted) return result;
+      const result = await request(signal);
+      if (!signal.aborted) return result;
     } catch (failure) {
-      if (controller.signal.aborted) return;
-      if (failure instanceof ApiError && (failure.status === 403 || failure.status === 409)) {
+      if (signal.aborted) return;
+      const message = failure instanceof Error ? failure.message : '操作未完成，请重试。';
+      if (
+        failure instanceof ApiError &&
+        (failure.status === 403 || failure.status === 409 || (scope && failure.status === 404))
+      ) {
         setEpoch((value) => value + 1);
         setSnapshot(null);
         recheck = true;
       }
-      setError(failure instanceof Error ? failure.message : '操作未完成，请重试。');
+      if (scope && !recheck) scope.onError(message);
+      else setError(message);
     } finally {
-      if (work.current === controller) {
-        work.current = null;
-        setPending(null);
-        if (recheck) void refresh();
-      }
+      scope?.signal.removeEventListener('abort', finish);
+      finish();
+      if (recheck) void refresh();
     }
   }
 

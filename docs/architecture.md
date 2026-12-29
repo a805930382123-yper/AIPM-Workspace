@@ -1,5 +1,13 @@
 # 工程方案
 
+## P9a 从已保存的故事线试跑 Demo
+
+- [工作台入口](../app/pages/workspaces/DemoTrial.tsx)放在已保存的 Demo 成果上。用户点击时才请求预览。切换成果、版本或工作空间会中止上一份请求。回到工作台时沿用协作权限复核，框内外切换焦点时保留正在看的结果。离开后不保存试跑状态。
+- [协作路由](../server/collaboration-api.ts)在 `/api/collaboration/:spaceId` 下增加两个本机 POST。预览 `/demo/preview` 只收 `runId` 和成果 `revision`。下载 `/demo/file` 还需 `format` 为 `html` 或 `zip`。沿用来源、会话令牌、JSON 和不缓存规则。[生成服务](../services/collaboration/demo.ts)在生成前后各调用一次 `store.bundle`，核对来源和已保存版本。请求不能提供正文或文件路径。
+- 从 Markdown 顶层「操作与页面反馈」段的列表取步骤。只给匹配本机单一场景步骤的采购月报、门店缺货启用专用交互。其他内容逐步走查。省略本机通用模板自动嵌入的原问，保留用户操作文字。没有可用步骤时提示编辑。原始成果、工作草稿和资料不被改写。
+- [离线页面](../services/collaboration/demo-page.ts)将固定样式和脚本嵌入 HTML，策略只允许匹配摘要的内容，禁止网络、外部资源和表单提交。步骤只作文本。预览使用 `sandbox="allow-scripts"` 的内嵌页面。下载的单页与 ZIP 中的 `index.html` 使用同一生成逻辑。仅开发包另附固定的 `README.md` 和完整保存稿 `story.txt`。后者可能含资料摘录。已经下载的文件由用户保管，工作台不能撤回。
+- 没有新增服务、依赖、数据库或存储格式。随服务端分发时需带上 [demo-page](../services/collaboration/demo-page/) 下的 HTML、CSS 和 JavaScript 文件。独立运行下载的页面无需安装工作台或开发工具。本批没有接入外部账号、模型、真实业务数据或自动派发。
+
 ## P8 讨论中的本机依据
 
 - [工作空间接口](../server/workspaces-api.ts)增加只读的 `POST /api/workspaces/:id/evidence`，沿用本机来源和会话令牌校验，响应不缓存。客户端只提交空间版本、已保存的轮次标识、动作及相应凭据。[服务](../services/workspaces/evidence.ts)重新读取最新普通讨论和最多三条前文。搜索词不取自未发输入、手稿、记忆或其他空间。
