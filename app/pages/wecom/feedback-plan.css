@@ -1,0 +1,93 @@
+.feedback-plan,
+.feedback-plan-fields {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.feedback-plan-fields {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.feedback-plan-fields label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  color: var(--feedback-ink);
+  font-size: 14px;
+}
+
+.feedback-plan-fields input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 7px 10px;
+  border: 1px solid var(--feedback-edge);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--feedback-ink);
+  font: inherit;
+  font-size: 16px;
+}
+
+.feedback-plan-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.feedback-plan-quick button,
+.feedback-plan-action {
+  min-height: 44px;
+}
+
+.feedback-plan-quick button[aria-pressed='true'] {
+  border-color: var(--feedback-accent);
+  background: var(--feedback-tint);
+  color: var(--feedback-accent);
+}
+
+.feedback-plan-schedule {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 8px;
+}
+
+.feedback-plan-summary {
+  display: grid;
+  gap: 5px;
+  padding: 10px 12px;
+  border: 1px solid var(--feedback-edge);
+  border-radius: var(--radius-control);
+  background: var(--feedback-tint);
+  color: var(--feedback-ink);
+  overflow-wrap: anywhere;
+}
+
+.feedback-plan-summary p,
+.feedback-plan-error {
+  margin: 0;
+  font-size: 14px;
+}
+
+.feedback-plan-error {
+  color: var(--danger);
+}
+
+.feedback-plan-action {
+  justify-self: end;
+}
+
+.feedback-plan :is(button, input):focus-visible {
+  outline: 2px solid var(--feedback-accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 480px) {
+  .feedback-plan-action {
+    justify-self: stretch;
+  }
+}

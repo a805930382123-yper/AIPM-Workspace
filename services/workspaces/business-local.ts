@@ -1,4 +1,5 @@
 import type { BusinessMode } from './business.ts';
+import { assessFeedback } from './wecom-feedback.ts';
 
 type WorkPattern = {
   name: string;
@@ -173,45 +174,39 @@ export function localBusinessSections(mode: BusinessMode, text: string): readonl
       ];
     }
     case 'feedback': {
-      const missing =
-        /(?:缺|少|没有|没给|未提供|未给|不全|拿不到|不给).{0,8}(?:字段|样本|明细|权限|截图|原问|指标)|(?:字段|样本|明细|权限|截图|原问|指标).{0,6}(?:缺|没给|未提供|不全|拿不到)/u.test(
-          text,
-        );
-      const reproducible =
-        /(?:可以|已|能|能够|每次都|稳定)(?:稳定)?复现/u.test(text) &&
-        !/(?:不|没|无法|尚未|未能|待|不能).{0,5}复现/u.test(text);
-      const entryStatements = text
-        .split(/[，。！？；\r\n,;!?]/u)
-        .filter((part) => /入口|操作说明|使用说明|指南/u.test(part));
-      const known =
-        entryStatements.some(
-          (part) => /已(?:经)?(?:核实|验证|确认)|实测可用/u.test(part) && /可用|支持|能查|可以查|可查|查到/u.test(part),
-        ) &&
-        !entryStatements.some((part) =>
-          /没有|还没|尚未|未核实|未验证|待(?:核实|验证|实测)|没找到|找不到|查不到|不确定|是否|能否|无可用|不(?:可用|能查|可查)/u.test(
-            part,
-          ),
-        );
+      const assessment = assessFeedback(text);
       let reply = `收到。${work.ask} 发一份脱敏样例就可以，我按同样条件核对后回告。`;
+      let technical = `- 记录原问、发生时间、角色权限、操作顺序、实际与预期结果，保留可分享的数据对账出处。\n- 排查：${work.trace}\n- 对账：${work.check}`;
       let next = '先问清期待结果和对账出处。用同样条件回放，能重复后再交技术。已有路径对得上时给操作指引。';
-      if (missing) {
+      if (assessment === 'missing') {
         reply = '方便补这次的完整问法、周期和对照表的一行脱敏明细吗？我先按同样的范围和口径核对。';
         next = '先补口径或样本，再判断是取数条件、能力覆盖还是输出表现。';
-      } else if (reproducible) {
+      } else if (assessment === 'reproducible') {
         reply =
           '收到你说能重复出现的情况，我会用同样权限和筛选回放。烦请保留一份脱敏的原问和结果，核对后我在这里补充。';
         next = '按记录声称能复现的条件，用同等权限的测试账号回放并对账，确认后交技术定位。';
-      } else if (known) {
+      } else if (assessment === 'verified-entry') {
         reply =
           '可以先从已核实的查询入口查，沿用原来的周期和范围。如果结果仍有差异，发一下脱敏的实际结果和对照明细，我按同样条件核对。';
         next = '先用现有入口和同样权限走一遍。结果相符后再给操作指引，有差异则转技术核对。';
-      } else if (entryStatements.length) {
+      } else if (assessment === 'check-entry') {
         reply = '想查哪项指标、哪个范围和时段？如果已经试过某个页面，也可以说下卡在哪一步。我确认查询路径后回你。';
+        technical =
+          '- 记录查询目标、范围、时段、当前角色和已尝试的页面。\n- 用同等权限核对可见菜单及入口支持的查询范围。';
         next = '先确认查询目标和可用路径，再用同等权限验证该入口是否支持本次查询。';
+      } else if (assessment === 'entry-error') {
+        reply = '方便说下是在哪个页面打不开，以及当时的脱敏提示吗？';
+        technical = '- 记录当前角色、入口位置、发现异常的时间和脱敏提示。\n- 用同等权限回到该页面核对能否打开。';
+        next = '先核对入口当前是否可用，记录复查结果。';
+      } else if (assessment === 'request') {
+        reply = '收到这个需求。方便给一个日常会用到的例子，说明现在最花时间的是哪一步吗？';
+        next = '先核对当前做法和能力覆盖，再用实际案例评估这项需求。';
+      } else if (assessment === 'check') {
+        next = '先问清期待结果和对账出处。记录异常发生的条件，用同样范围和权限回放，按复核结果交技术。';
       }
       return [
         `> ${reply}`,
-        `- 记录原问、发生时间、角色权限、操作顺序、实际与预期结果，保留可分享的数据对账出处。\n- 排查：${work.trace}\n- 对账：${work.check}`,
+        technical,
         `- 本次建议：${next}\n- 回告时只说已核到的现象、当前能用的走法和仍待谁确认的材料。`,
       ];
     }

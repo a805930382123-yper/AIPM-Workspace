@@ -18,6 +18,9 @@ import { HomeDialog } from './HomeDialog';
 import { SpaceSourceActions } from '../../components/SpaceSourceActions';
 import './homeCalendar.css';
 
+const FeedbackDialog = lazy(() =>
+  import('../wecom/FeedbackDialog').then(({ FeedbackDialog }) => ({ default: FeedbackDialog })),
+);
 const WecomImport = lazy(() => import('./WecomImport').then(({ WecomImport }) => ({ default: WecomImport })));
 const PendingImports = lazy(() =>
   import('./PendingImports').then(({ PendingImports }) => ({ default: PendingImports })),
@@ -117,8 +120,10 @@ export function HomeCalendarSection({
   const [dragged, setDragged] = useState<PlannerItem>();
   const [dropDate, setDropDate] = useState<string>();
   const [importOpen, setImportOpen] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [pendingVisited, setPendingVisited] = useState(false);
   if (accessDenied && importOpen) setImportOpen(false);
+  if (accessDenied && feedbackOpen) setFeedbackOpen(false);
   const focusAfterRefresh = useRef<string | undefined>(undefined);
   const titleInput = useRef<HTMLInputElement>(null);
   const detailInput = useRef<HTMLInputElement>(null);
@@ -427,12 +432,33 @@ export function HomeCalendarSection({
             >
               记一件事
             </button>
+            <button
+              type="button"
+              className="secondary-button"
+              aria-haspopup="dialog"
+              disabled={accessDenied || busy}
+              onClick={() => setFeedbackOpen(true)}
+            >
+              企微反馈
+            </button>
             <PersonalWeeklyPreview todayKey={todayKey} accessDenied={accessDenied} />
             {actions}
           </div>
         </div>
       </section>
 
+      {feedbackOpen && !accessDenied && (
+        <Suspense fallback={<p role="status">正在打开企微反馈…</p>}>
+          <FeedbackDialog
+            onClose={() => setFeedbackOpen(false)}
+            onSaved={(date) => {
+              if (date) setSelection(date);
+              else pendingSummary.current?.parentElement?.setAttribute('open', '');
+              refresh();
+            }}
+          />
+        </Suspense>
+      )}
       <section className="home-focus-calendar" aria-labelledby="home-focus-calendar-title">
         <div className="home-focus-toolbar">
           <div>

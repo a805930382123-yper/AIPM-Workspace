@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import {
   businessModes,
   isBusinessMode,
@@ -40,6 +40,9 @@ import { useMemory } from './useMemory';
 import { useRecentSpaces } from './useRecentSpaces';
 import { useSpaceSession } from './useSpaceSession';
 
+const FeedbackDialog = lazy(() =>
+  import('../wecom/FeedbackDialog').then(({ FeedbackDialog }) => ({ default: FeedbackDialog })),
+);
 const modes = { discuss: '讨论', organize: '轻量整理', rewrite: '改写选段' } as const;
 const modeName = (mode: Mode) => (isBusinessMode(mode) ? businessModes[mode].label : modes[mode]);
 const businessChoices = Object.entries(businessModes).filter(([key]) => key !== 'review');
@@ -88,6 +91,8 @@ export function WorkspaceEditor({
   const [reviewSpan, setReviewSpan] = useState<SelectedText>();
   const [confirmation, setConfirmation] = useState<Confirmation>();
   const [localPreview, setLocalPreview] = useState<LocalPreview>();
+  const [feedbackInput, setFeedbackInput] = useState<string>();
+  if (feedbackInput !== undefined && (!view || view.blocked)) setFeedbackInput(undefined);
   const [candidateId, setCandidateId] = useState<string>();
   const [settings, setSettings] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
@@ -216,6 +221,7 @@ export function WorkspaceEditor({
   const localBody = showLocalPreview && draft ? [draft.body, localPreview.markdown].filter(Boolean).join('\n\n') : '';
   const copyPaused = Boolean(
     collaborationOpen ||
+    feedbackInput !== undefined ||
     switching ||
     memoryOpen ||
     recap ||
@@ -578,6 +584,11 @@ export function WorkspaceEditor({
           scratchBySpace={collaborationScratch}
           onClose={() => setCollaborationOpen(undefined)}
         />
+      )}
+      {feedbackInput !== undefined && view && !view.blocked && (
+        <Suspense fallback={<p role="status">正在打开企微反馈…</p>}>
+          <FeedbackDialog initialText={feedbackInput} onClose={() => setFeedbackInput(undefined)} />
+        </Suspense>
       )}
       {switching && (
         <SpaceSwitcher
@@ -943,8 +954,25 @@ export function WorkspaceEditor({
                       附上允许发送的近期讨论
                     </label>
                   )}
-                  {business && recentRecord && <p className="p3-task-hint">本机建议将使用最近一条有文字的记录。</p>}
+                  {business && recentRecord && (
+                    <p className="p3-task-hint">
+                      {mode === 'feedback'
+                        ? '「预览本机建议」会使用最近一条记录。'
+                        : '本机建议将使用最近一条有文字的记录。'}
+                    </p>
+                  )}
                   <div className="p2-composer-actions">
+                    {mode === 'feedback' && (
+                      <button
+                        type="button"
+                        className="p2-primary"
+                        aria-haspopup="dialog"
+                        disabled={Boolean(action)}
+                        onClick={() => setFeedbackInput(text)}
+                      >
+                        处理群反馈
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="p2-quiet"
@@ -971,7 +999,7 @@ export function WorkspaceEditor({
                     {business && (
                       <button
                         type="button"
-                        className={canPreview ? 'p2-quiet' : 'p2-primary'}
+                        className={mode === 'feedback' || canPreview ? 'p2-quiet' : 'p2-primary'}
                         disabled={Boolean(action) || spanChanged}
                         onClick={() => {
                           if (isBusinessMode(mode)) previewLocal(mode);
@@ -987,7 +1015,11 @@ export function WorkspaceEditor({
                     ) : (
                       chosen &&
                       (!atLimit || !localNext) && (
-                        <button type="submit" className="p2-primary" disabled={Boolean(action) || !canPreview}>
+                        <button
+                          type="submit"
+                          className={mode === 'feedback' ? 'p2-quiet' : 'p2-primary'}
+                          disabled={Boolean(action) || !canPreview}
+                        >
                           {action === 'preview' ? '正在准备预览…' : '预览发送'}
                         </button>
                       )
