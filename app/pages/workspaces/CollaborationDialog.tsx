@@ -50,7 +50,7 @@ const suggestedFor: Record<DeliverableKind, Perspective[]> = {
 };
 const modelKey = (model: ModelOption) => `${model.endpoint}/${model.tier}`;
 const modelLabel = (model: ModelOption) =>
-  `${model.model} · ${model.endpoint === 'primary' ? '主端点' : '备用端点'} · ${model.label}`;
+  `${model.model} · ${model.endpoint === 'primary' ? '主端点' : '备用端点'} · ${model.tier === 'heavy' ? '专业' : '轻量'} · ${model.label}`;
 
 export function CollaborationDialog({
   spaceId,
@@ -98,6 +98,11 @@ export function CollaborationDialog({
     : (ready?.view.recommendation.perspectives ?? ['business', 'product']);
   const chosenPerspectives = selectedPerspectives ?? recommended;
   const chosen = ready?.models.find((option) => modelKey(option) === model);
+  const sharesModelTiers =
+    chosen &&
+    ready?.models.some(
+      (option) => option.endpoint === chosen.endpoint && option.tier !== chosen.tier && option.model === chosen.model,
+    );
   const allowed = ready?.workspace.sources.filter((item) => item.sendable && !item.unavailable) ?? [];
   const sourceScope = ready ? JSON.stringify([ready.view.contextRevision, allowed]) : '';
   const selectedKeys = sources?.scope === sourceScope ? sources.keys : [];
@@ -430,7 +435,8 @@ export function CollaborationDialog({
               <summary>
                 生成方式、视角与材料
                 <span>
-                  {model === 'local' ? '本机整理' : (chosen?.model ?? '请重选模型')}
+                  {chosen ? modelLabel(chosen) : model === 'local' ? '本机整理' : '请重选模型'}
+                  {sharesModelTiers && '（轻量和专业使用同一模型）'}
                   {selectedKeys.length > 0 && ` · ${selectedKeys.length} 份资料`}
                 </span>
               </summary>

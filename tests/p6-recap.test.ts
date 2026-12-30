@@ -232,6 +232,42 @@ test('a fictional example stays separate from actual sourcing and an ordinary si
   assert.doesNotMatch(model.body, /### 目前的情况（请核对）/u);
 });
 
+test('a fictional business case and its explicitly marked follow-up stay out of actual records', () => {
+  const firstFact = '采购员每月给同一批门店做品类月报。';
+  const secondFact = '门店归属在月初可能调整。';
+  const first = `虚构采购案例。${firstFact}现有报表能查到需要的数，但每次都要重选门店、品类和月份。有人建议让助手长期记住偏好。第一版先解决什么？请用短句说明理由，再问我一个最影响设计的问题。`;
+  const second = `补充这个虚构案例。${secondFact}采购补跑历史月报必须按当月归属，未关账月份只能看预览。请把刚才的方案改成三步能演示的流程，给一个能查出选错门店或月份的验收例子。`;
+  const actual = '实际记录：培训资料已归档。';
+  const regular = '模拟器已完成校准。虚构采购案例入选年度培训案例。今天开会。虚构案例已经加入培训讲义。';
+  const turnIds = ['first', 'follow-up', 'regular'];
+  const space = view([
+    note('first', first),
+    note('follow-up', second + actual),
+    note('regular', regular),
+    note('model-input', '模型草稿占位'),
+    answer('model-result', { summary: firstFact + secondFact }, { recapIds: turnIds, mode: 'organize' }),
+  ]);
+  const local = buildRecap(space, turnIds);
+  assert.match(
+    local.body,
+    /目前了解到的情况\n\n- 实际记录：培训资料已归档。\n- 模拟器已完成校准。\n- 虚构采购案例入选年度培训案例。\n- 今天开会。\n- 虚构案例已经加入培训讲义。\n\n###/u,
+  );
+  assert.match(local.body, /限制和修正[\s\S]*虚构采购案例[\s\S]*模拟内容 · 采购员每月[\s\S]*模拟内容 · 门店归属/u);
+  assert.equal(local.questions, '');
+  const [initial, followUp, ordinary] = JSON.parse(local.material);
+  assert.equal(initial.userText, first);
+  assert.equal(followUp.userText, second + actual);
+  assert.equal(initial.simulatedPassages.join(''), first);
+  assert.equal(followUp.simulatedPassages.join(''), second);
+  assert.equal(ordinary.userText, regular);
+  assert.equal(ordinary.simulatedPassages, undefined);
+
+  const model = buildModelRecap(space, 'model-result');
+  assert.match(model.body, /所选讨论含模拟材料/u);
+  assert.match(model.body, /限制和修正[\s\S]*模拟内容 · 采购员每月[\s\S]*模拟内容 · 门店归属/u);
+  assert.doesNotMatch(model.body, /### 目前的情况（请核对）/u);
+});
+
 test('customer fields preserve the original identity in writable Markdown without interpreting other syntax', () => {
   for (const customer of ['ACME-01', '海洋(华东)', 'C_02', '甲', 'Team _East_']) {
     const original = `客户：${customer}。复核月报。\n<em>原文字面</em> ![参考](https://example.invalid/source)`;

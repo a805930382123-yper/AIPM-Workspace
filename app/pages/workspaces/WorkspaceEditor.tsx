@@ -31,7 +31,7 @@ import { CollaborationDialog, type CollaborationScratch } from './CollaborationD
 import { DiscussionEvidence } from './DiscussionEvidence';
 import { FeishuCopyActions } from './FeishuCopyActions';
 import { MemoryPanel } from './MemoryPanel';
-import { RecapDialog } from './RecapDialog';
+import { RecapDialog, TotalCheckNote } from './RecapDialog';
 import { SpaceDialog } from './SpaceDialog';
 import { SpaceSources, sourceKey } from './SpaceSources';
 import { WorkspaceMarkdown } from './WorkspaceMarkdown';
@@ -78,6 +78,7 @@ export function WorkspaceEditor({
   const session = useSpaceSession(spaceId, Boolean(recap));
   const { view, action, draft, draftPending, conflict, text } = session;
   const id = useId();
+  const showComposerError = session.errorSource === 'composer' && view && !view.blocked && draft && !recap;
   const [pane, setPane] = useState<'talk' | 'draft'>('talk');
   const [switching, setSwitching] = useState(false);
   const [modelList, setModelList] = useState<Awaited<ReturnType<typeof getSpaceModels>> | null>(null);
@@ -160,6 +161,11 @@ export function WorkspaceEditor({
         option.tier === (mode === 'discuss' || business ? 'heavy' : 'light'),
     ) ??
     defaultOption;
+  const sharesModelTiers =
+    chosen &&
+    modelList?.options.some(
+      (option) => option.endpoint === chosen.endpoint && option.tier !== chosen.tier && option.model === chosen.model,
+    );
   const sourcesSignature = JSON.stringify(view?.sources);
   const evidence = useDiscussionEvidence(
     spaceId,
@@ -370,31 +376,35 @@ export function WorkspaceEditor({
   async function send(confirm: Confirmation) {
     setConfirmation(undefined);
     setRefs([]);
-    const sent = await session.execute('ask', async (latest, signal) => {
-      if (
-        latest.blocked ||
-        latest.revision !== confirm.request.revision ||
-        JSON.stringify(latest.sources) !== confirm.sources
-      )
-        throw Error('空间或资料已更新。请重新预览发送内容。');
-      const result = await askSpace(
-        spaceId,
-        { ...confirm.request, proof: confirm.preview.proof, operationId: confirm.operationId },
-        signal,
-      );
-      signal.throwIfAborted();
-      const turn = result.messages.at(-2);
-      if (
-        !result.blocked &&
-        evidenceFollowing &&
-        evidence.resumeKey &&
-        confirm.request.ask.mode === 'discuss' &&
-        turn?.role === 'user'
-      )
-        setSavedEvidenceTurn({ turnId: turn.id, resumeKey: evidence.resumeKey });
-      session.apply(result);
-      return result;
-    });
+    const sent = await session.execute(
+      'ask',
+      async (latest, signal) => {
+        if (
+          latest.blocked ||
+          latest.revision !== confirm.request.revision ||
+          JSON.stringify(latest.sources) !== confirm.sources
+        )
+          throw Error('空间或资料已更新。请重新预览发送内容。');
+        const result = await askSpace(
+          spaceId,
+          { ...confirm.request, proof: confirm.preview.proof, operationId: confirm.operationId },
+          signal,
+        );
+        signal.throwIfAborted();
+        const turn = result.messages.at(-2);
+        if (
+          !result.blocked &&
+          evidenceFollowing &&
+          evidence.resumeKey &&
+          confirm.request.ask.mode === 'discuss' &&
+          turn?.role === 'user'
+        )
+          setSavedEvidenceTurn({ turnId: turn.id, resumeKey: evidence.resumeKey });
+        session.apply(result);
+        return result;
+      },
+      'composer',
+    );
     if (sent && !sent.blocked) session.clearText(confirm.request.ask.text);
   }
 
@@ -613,7 +623,7 @@ export function WorkspaceEditor({
           }}
         />
       )}
-      {session.error && !recap && (
+      {session.error && !recap && !showComposerError && (
         <p className="p2-banner p2-error" role="alert">
           {session.error}
         </p>
@@ -687,7 +697,7 @@ export function WorkspaceEditor({
                   <div className="p6-pane-title">
                     <h2 id={`${id}-talk-title`}>讨论</h2>
                     <span>
-                      {chosen ? (atLimit ? '已达到本空间调用上限' : '模型可用') : modelList ? '仅本机' : '核对模型…'}
+                      {chosen ? (atLimit ? '已达到本空间调用上限' : '已配置模型') : modelList ? '仅本机' : '核对模型…'}
                     </span>
                   </div>
                   <button
@@ -909,6 +919,7 @@ export function WorkspaceEditor({
                     <details className="p2-model-options">
                       <summary>
                         模型与用量 <span>{modelName(chosen)}</span>
+                        {sharesModelTiers && <span className="p2-model-tier-note">（轻量和专业使用同一模型）</span>}
                       </summary>
                       <div className="p2-option-fields">
                         <label>
@@ -959,6 +970,11 @@ export function WorkspaceEditor({
                       {mode === 'feedback'
                         ? '「预览本机建议」会使用最近一条记录。'
                         : '本机建议将使用最近一条有文字的记录。'}
+                    </p>
+                  )}
+                  {session.error && showComposerError && (
+                    <p className="p2-banner p2-error" role="alert">
+                      {session.error}
                     </p>
                   )}
                   <div className="p2-composer-actions">
@@ -1040,6 +1056,11 @@ export function WorkspaceEditor({
                     导出 Markdown
                   </button>
                 </div>
+                {pane === 'draft' && session.error && showComposerError && (
+                  <p className="p2-banner p2-error p2-draft-send-error" role="alert">
+                    讨论发送失败，输入已保留。{session.error}
+                  </p>
+                )}
                 <FeishuCopyActions
                   key={spaceId}
                   scope={JSON.stringify([view.revision, sourcesSignature, pane, copyPaused, copyDisabled])}
@@ -1123,6 +1144,7 @@ export function WorkspaceEditor({
                 initialView={recap}
                 session={{ ...session, view, draft }}
                 model={chosen}
+                sharesModelTiers={sharesModelTiers}
                 onClose={() => setRecap(undefined)}
                 onResolveConflict={() => {
                   setRecap(undefined);
@@ -1241,6 +1263,7 @@ export function WorkspaceEditor({
                     )}
                   </div>
                 </div>
+                <TotalCheckNote text={candidate.answer.suggestion} />
                 <footer>
                   <button data-focus onClick={() => setCandidateId(undefined)}>
                     关闭

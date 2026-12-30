@@ -254,6 +254,8 @@ const simulatedTitle =
   /^(?:模拟|虚构|假设|演练)(?:内容|记录|示例|样例|案例|场景|情景|资料|访谈|数据|片段)?\s*(?:[：:]|[。.]?$)/u;
 const simulatedIntro =
   /^(?:(?:(?:以下|下文|下面|接下来|此处)(?:的)?(?:内容|文字|记录|描述|示例|案例|材料)?|(?:本|这|该)(?:个|一)?(?:段|例|内容|记录|案例|场景|情景|部分))\s*)?(?:均|都)?(?:仅(?:供|作|用于|为)|只(?:供|作|用于|是)|纯属|属于|是|为)\s*(?:一(?:个|段|份|则)\s*)?(?:模拟|虚构|假设|演练)(?:的|性)?(?:内容|记录|示例|样例|案例|场景|情景|资料|访谈|数据|片段)?\s*(?=[：:，,。.!！]|$)/u;
+const fictionalCaseTitle =
+  /^(?:补充(?:一下)?(?:这个|这一|该|本)?\s*)?虚构(?:(?!案例)[\p{L}\p{N} ])*案例\s*(?:[：:]|[。.]?$)/u;
 const actualTitle =
   /^(?:(?:以下|下文|接下来)(?:是|为)?)?(?:真实|实际)(?:内容|记录|资料|观察|访谈|数据)\s*(?:[：:]|[。.]?$)/u;
 
@@ -265,7 +267,7 @@ function noteParts(original: string, skipQuotes = false) {
       const actual = actualTitle.test(text);
       const example = simulatedTitle.test(text);
       if (actual) simulated = false;
-      const marker = example || simulatedIntro.test(text);
+      const marker = example || simulatedIntro.test(text) || fictionalCaseTitle.test(text);
       if (marker) simulated = true;
       if ((example || actual) && !/[:：].*\S/u.test(text)) return [];
       return [{ text, simulated, marker }];

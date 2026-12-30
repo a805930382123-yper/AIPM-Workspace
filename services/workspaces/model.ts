@@ -13,6 +13,50 @@ export type SpaceModelDependencies = {
   llmAttempts: LlmAttemptLedger;
 };
 
+const modelFailures = {
+  auth: ['SPACE_MODEL_AUTH_FAILED', '所选模型未通过鉴权。请核对 API Key 和模型访问权限。'],
+  rate: ['SPACE_MODEL_RATE_LIMITED', '所选模型暂时限制调用。请稍后重试。'],
+  timeout: ['SPACE_MODEL_TIMEOUT', '模型响应超时。请稍后重试。'],
+  network: ['SPACE_MODEL_NETWORK_ERROR', '连接模型服务失败。请检查网络和服务地址后重试。'],
+  invalidReply: ['SPACE_MODEL_INVALID_REPLY', '模型答复不完整或格式无效。请重试。'],
+  configuration: ['SPACE_MODEL_CONFIGURATION_INVALID', '所选模型配置不可用。请检查配置后重新预览。'],
+  unavailable: ['SPACE_MODEL_UNAVAILABLE', '模型调用失败。请稍后重试，或检查所选模型配置。'],
+} as const;
+
+export class SpaceModelFailure extends StorageError {
+  constructor(reason: keyof typeof modelFailures) {
+    const [code, message] = modelFailures[reason];
+    // Upstream failures must stay distinct from local access and configuration checks.
+    super(code, message, 502);
+  }
+}
+
+function modelFailureReason(error: unknown): keyof typeof modelFailures {
+  if (error instanceof LlmError) {
+    switch (error.code) {
+      case 'LLM_AUTH_FAILED':
+        return 'auth';
+      case 'LLM_RATE_LIMITED':
+        return 'rate';
+      case 'LLM_TIMEOUT':
+        return 'timeout';
+      case 'LLM_NETWORK_ERROR':
+        return 'network';
+      case 'LLM_NOT_CONFIGURED':
+      case 'LLM_CONFIGURATION_INVALID':
+        return 'configuration';
+      case 'LLM_EMPTY_RESULT':
+      case 'LLM_OUTPUT_TRUNCATED':
+      case 'LLM_REFUSAL':
+      case 'LLM_OUTPUT_CONTAINS_SECRET':
+        return 'invalidReply';
+      case 'LLM_PROVIDER_ERROR':
+        if (isRecord(error.details) && error.details.category === 'response_invalid') return 'invalidReply';
+    }
+  }
+  return 'unavailable';
+}
+
 const fields = ['facts', 'summary', 'inferences', 'questions', 'suggestion'];
 const entries: JsonSchemaNode = {
   type: 'array',
@@ -178,11 +222,10 @@ export function createSpaceModels({ loadRouting, llmAttempts }: SpaceModelDepend
             });
           } catch (error) {
             if (signal.aborted || (error instanceof LlmError && error.code === 'LLM_CANCELLED')) throw cancelled();
-            throw new StorageError('SPACE_MODEL_UNAVAILABLE', '模型调用失败，请检查所选模型。', 502);
+            throw new SpaceModelFailure(modelFailureReason(error));
           }
           if (signal.aborted) throw cancelled();
-          const invalidReply = () =>
-            new StorageError('SPACE_MODEL_INVALID_REPLY', '模型答复不完整或格式无效，未生成建议。', 502);
+          const invalidReply = () => new SpaceModelFailure('invalidReply');
           if (completion.finishReason !== null && completion.finishReason !== 'stop') throw invalidReply();
           const json = completion.text.trim();
           let answer: unknown;

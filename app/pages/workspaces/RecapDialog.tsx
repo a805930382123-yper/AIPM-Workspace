@@ -8,11 +8,17 @@ import type { useSpaceSession } from './useSpaceSession';
 
 type ModelConfirmation = { revision: string; ask: Ask; preview: Preview; operationId: string };
 
+export function TotalCheckNote({ text }: { text: string }) {
+  if (!/[合总]计[ \t]*(?:[为：:][ \t]*)?[+-]?(?!\p{Nd}+[ \t]*[年月日])\p{Nd}/u.test(text)) return null;
+  return <p className="p3-preview-basis">工作台未复算合计，采纳前请对照明细。</p>;
+}
+
 export function RecapDialog({
   spaceId,
   initialView,
   session,
   model,
+  sharesModelTiers,
   onClose,
   onAdopt,
   nextStepId,
@@ -23,6 +29,7 @@ export function RecapDialog({
   initialView: SpaceView;
   session: ReturnType<typeof useSpaceSession> & { view: SpaceView; draft: DraftInput };
   model?: ModelOption;
+  sharesModelTiers?: boolean;
   onClose: () => void;
   onAdopt: (result: SpaceView) => void;
   nextStepId?: string;
@@ -171,7 +178,10 @@ export function RecapDialog({
         <>
           <h3>确认模型提炼范围</h3>
           <p>
-            {confirmation.preview.model.model} · {confirmation.preview.model.label}
+            {confirmation.preview.model.endpoint === 'primary' ? '主端点' : '备用端点'} /{' '}
+            {confirmation.preview.model.tier === 'heavy' ? '专业' : '轻量'} / {confirmation.preview.model.model} ·{' '}
+            {confirmation.preview.model.label}
+            {sharesModelTiers && model?.model === confirmation.preview.model.model && '（轻量和专业使用同一模型）'}
           </p>
           {confirmation.preview.endpointUrl && (
             <p className="p3-preview-basis">调用地址 {confirmation.preview.endpointUrl}</p>
@@ -256,6 +266,7 @@ export function RecapDialog({
           {recap && (recap.body || recap.questions) && (
             <div className="p6-recap-increments">
               <p className="p3-preview-basis">采纳后，下面的新内容会加到现有工作草稿。</p>
+              <TotalCheckNote text={[recap.body, recap.questions].join('\n')} />
               {recap.body && (
                 <section>
                   <h3>这次会加到正文</h3>

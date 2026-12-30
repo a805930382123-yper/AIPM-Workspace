@@ -6,6 +6,7 @@ import { commandSpace, getSpace } from '../../api/workspaces';
 type Edit = DraftInput & { base: string };
 type Scratch = { edit?: Edit; text: string };
 type Action = 'save' | 'command' | 'preview' | 'ask' | 'export' | 'check';
+type Failure = { message: string; source?: 'composer' };
 const sameText = (a: DraftInput, b: DraftInput) => a.body === b.body && a.questions === b.questions;
 const hasSourceHistory = (view: SpaceView | null) =>
   Boolean(
@@ -32,7 +33,7 @@ export function useSpaceSession(id: string, pauseAutosave = false) {
   const [view, setView] = useState<SpaceView | null>(null);
   const current = useRef<SpaceView | null>(null);
   const [action, setAction] = useState<Action | null>(null);
-  const [error, setError] = useState('');
+  const [failure, setFailure] = useState<Failure>();
   const [storageFailed, setStorageFailed] = useState(false);
   const [readFailed, setReadFailed] = useState(false);
   const [savePaused, setSavePaused] = useState(false);
@@ -89,7 +90,7 @@ export function useSpaceSession(id: string, pauseAutosave = false) {
         current.current = null;
         setView(null);
         setReadFailed(true);
-        setError('无法重新核对工作空间。编辑内容暂存在当前浏览器标签页。');
+        setFailure({ message: '无法重新核对工作空间。编辑内容暂存在当前浏览器标签页。' });
       }
     }
   }, [id, apply]);
@@ -147,11 +148,15 @@ export function useSpaceSession(id: string, pauseAutosave = false) {
     if (!latest || latest.blocked || !edit) return;
     updateScratch({ text, edit: useMine ? { ...edit, base: latest.draft.revision } : undefined });
     setSavePaused(false);
-    setError('');
+    setFailure(undefined);
   }
 
   const execute = useCallback(
-    async <T>(name: Action, operation: (latest: SpaceView, signal: AbortSignal) => Promise<T>) => {
+    async <T>(
+      name: Action,
+      operation: (latest: SpaceView, signal: AbortSignal) => Promise<T>,
+      errorSource?: Failure['source'],
+    ) => {
       const latest = current.current;
       if (!latest || work.current) return;
       read.current?.abort();
@@ -159,7 +164,7 @@ export function useSpaceSession(id: string, pauseAutosave = false) {
       work.current = controller;
       asking.current = name === 'ask';
       setAction(name);
-      setError('');
+      setFailure((previous) => (name === 'save' && previous?.source === 'composer' ? previous : undefined));
       try {
         const result = await operation(latest, controller.signal);
         if (mounted.current && !controller.signal.aborted) return result;
@@ -170,13 +175,14 @@ export function useSpaceSession(id: string, pauseAutosave = false) {
         const check = failure instanceof ApiError && (failure.status === 409 || failure.status === 403);
         if (check || name === 'ask' || name === 'check') await refresh();
         if (mounted.current)
-          setError(
-            canceled
+          setFailure({
+            message: canceled
               ? '已请求取消。已发起的尝试可能计入额度，输入已保留。'
               : failure instanceof Error
                 ? failure.message
                 : '操作失败，请稍后重试。',
-          );
+            source: canceled ? undefined : errorSource,
+          });
       } finally {
         if (mounted.current) {
           if (asking.current) read.current?.abort();
@@ -252,7 +258,8 @@ export function useSpaceSession(id: string, pauseAutosave = false) {
     text: scratch.text,
     conflict,
     storageFailed,
-    error,
+    error: failure?.message ?? '',
+    errorSource: failure?.source,
     action,
     refresh,
     execute,

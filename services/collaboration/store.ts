@@ -2,7 +2,7 @@ import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { assertFormalWriteAllowed } from '../automation/context.ts';
 import { fingerprint } from '../memory/context.ts';
 import { SerialQueue, StorageError } from '../storage/files.ts';
-import { createSpaceModels, type SpaceModelDependencies } from '../workspaces/model.ts';
+import { createSpaceModels, SpaceModelFailure, type SpaceModelDependencies } from '../workspaces/model.ts';
 import type { SpaceSourceDependencies } from '../workspaces/sources.ts';
 import type { WorkspaceStore } from '../workspaces/store.ts';
 import { checkCustomer, createCollaborationContext } from './context.ts';
@@ -38,7 +38,7 @@ type Context = ReturnType<typeof createCollaborationContext>;
 type Snapshot = Awaited<ReturnType<Context['snapshot']>>;
 type Options = SpaceSourceDependencies & SpaceModelDependencies & { simulate?: typeof simulateHandoff };
 const now = () => new Date().toISOString();
-const safeFailure = '未完成本项。请核对材料后重新预览缺失成果。';
+const safeFailure = '未完成本项。请重新预览缺失成果后重试。';
 const stopped = '输入、授权、额度或模型有变化，请重新核对。';
 
 function requiredRun(record: CollaborationRecord, runId: string) {
@@ -418,8 +418,10 @@ export class CollaborationStore {
         } catch {
           throw new StorageError('COLLABORATION_OUTPUT_SCOPE', '本项输出范围无法核实，未保存。', 502);
         }
-        if (!validText(result.title, 120) || !result.title.trim() || !validMarkdown(result.markdown))
+        if (!validText(result.title, 120) || !result.title.trim() || !validMarkdown(result.markdown)) {
+          if (reply) throw new SpaceModelFailure('invalidReply');
           throw new Error(safeFailure);
+        }
         assertSafeMarkdown(result.markdown);
         await update(async (item, run) => {
           await verify(run);
@@ -434,14 +436,22 @@ export class CollaborationStore {
           error instanceof StorageError &&
           (error.status === 403 ||
             ['COLLABORATION_CONFLICT', 'SPACE_PREVIEW_CHANGED', 'SPACE_REPLY_SOURCE_CHANGED'].includes(error.code));
+        const reason =
+          error instanceof SpaceModelFailure ||
+          (error instanceof StorageError &&
+            [
+              'COLLABORATION_MARKDOWN_EMBED',
+              'COLLABORATION_OUTPUT_SCOPE',
+              'COLLABORATION_MODEL_INVALID_CHECKLIST',
+              'COLLABORATION_MODEL_INVALID_DRAFT',
+              'COLLABORATION_MODEL_UNGROUNDED_METRIC',
+            ].includes(error.code))
+            ? error.message
+            : safeFailure;
         await update(async (item, run) => {
           item.status = 'failed';
           item.charged = false;
-          item.error = changed
-            ? stopped
-            : error instanceof StorageError && error.code === 'COLLABORATION_MARKDOWN_EMBED'
-              ? error.message
-              : safeFailure;
+          item.error = changed ? stopped : reason;
           if (changed)
             for (const queued of run.items.filter(({ status }) => status === 'queued')) {
               queued.status = 'failed';
