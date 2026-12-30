@@ -533,16 +533,15 @@ test('全局及首页入口、Alt+N 门禁、焦点还原和保存后首页刷�
     assert.equal(container.querySelector('.quick-capture-dialog'), null);
     await click(query<HTMLButtonElement>('button[aria-label="关闭"]', importDialog));
     await click(button('今日工作', query('.sidebar')));
-    const homeHeading = query('.home-heading-actions');
-    const homeTrigger = button('快速记一条', homeHeading);
-    await click(homeTrigger);
+    assert.doesNotMatch(query('.home-heading-actions').textContent ?? '', /快速记一条/u);
+    await click(trigger);
     await type(query<HTMLTextAreaElement>('[aria-label="速记内容"]'), '合成速记');
     await click(button('保存速记'));
     assert.match(query('.quick-capture-result').textContent!, /合成速记/);
     assert.match(query('.stat-card[title="持续积累的来源材料"] strong').textContent!, /1/);
     assert.match(query('#home-panel-最近导入').textContent!, /合成速记/);
     await click(button('关闭', query('.quick-capture-result-actions')));
-    assert.equal(document.activeElement, homeTrigger);
+    assert.equal(document.activeElement, trigger);
     assert.ok(container.querySelector('.home-page'));
   } finally {
     await act(async () => root.unmount());

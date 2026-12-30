@@ -5,10 +5,13 @@
   bottom: 0;
   z-index: 100;
   width: min(490px, 100%);
-  background: #fbf9f5;
-  color: #28231d;
-  border-left: 1px solid #ded8ce;
-  box-shadow: -8px 0 30px #162c201c;
+  background: var(--surface);
+  color: var(--ink);
+  border-left: 1px solid var(--line);
+  border-radius: var(--radius-dialog) 0 0 var(--radius-dialog);
+  box-shadow:
+    var(--shadow-elevated),
+    0 0 0 100vmax var(--backdrop);
   padding: 20px;
   overflow: auto;
   overscroll-behavior: contain;
@@ -17,6 +20,14 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
+  position: sticky;
+  top: -20px;
+  z-index: 1;
+  margin: -20px -20px 14px;
+  padding: 12px 20px;
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--line);
 }
 .source-inspector pre {
   white-space: pre-wrap;
@@ -31,12 +42,42 @@
   text-align: left;
 }
 
+.source-inspector > input {
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--ink);
+}
 .source-inspector header h2 {
   min-width: 0;
+  margin: 0;
+  font-size: 18px;
   overflow-wrap: anywhere;
 }
 .source-inspector button {
+  min-height: 32px;
+  padding: 5px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--ink-soft);
+  cursor: pointer;
   overflow-wrap: anywhere;
+}
+
+.source-inspector button:hover:where(:not(:disabled)) {
+  background: var(--surface-hover);
+}
+
+.source-inspector button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.source-inspector > button {
+  min-height: 36px;
+  border-color: var(--line);
 }
 .search-categories,
 .inspector-actions {
@@ -46,13 +87,13 @@
   margin-block: 12px;
 }
 .search-categories button {
-  border-radius: 16px;
   padding-inline: 9px;
   font-size: 12px;
 }
 .search-categories button[aria-pressed='true'] {
-  background: #eee5d7;
-  border-color: #8b7660;
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
 }
 .search-empty button + button {
   margin-left: 6px;

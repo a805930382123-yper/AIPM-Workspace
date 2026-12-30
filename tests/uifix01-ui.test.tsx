@@ -374,19 +374,26 @@ test('U1-01 & U1-02: 侧栏图标去重、自动化打开草稿返回自动化�
       'Prompt 工作台',
     ]);
 
-    // 主导航页的面包屑前缀为纯文本“工作空间”
-    assert.equal(container.querySelector('.breadcrumb')?.textContent, '工作空间 / 今日工作');
+    assert.equal(container.querySelector('.sidebar > .nav-caption')?.textContent, '日常工作');
+
+    // 主导航页的面包屑前缀为纯文本“日常工作”
+    assert.equal(container.querySelector('.breadcrumb')?.textContent, '日常工作 / 今日工作');
     assert.equal(container.querySelector('.breadcrumb-back'), null);
 
-    // U1-01: workflowId 面包屑显示“更新与综合审阅”，点击“工作空间”可返回
+    await click(findButton(container.querySelector('.sidebar')!, '工作空间'));
+    assert.equal(container.querySelector('.breadcrumb')?.textContent, '日常工作 / 工作空间');
+    await click(findButton(container.querySelector('.sidebar')!, '今日工作'));
+    await waitFor(() => !!maybeButton(container, '查看工作流'), '首页工作流就绪');
+
+    // U1-01: workflowId 面包屑显示“更新与综合审阅”，点击“日常工作”可返回
     await click(findButton(container, '查看工作流'));
     await waitFor(() => container.querySelector('h1')?.textContent === '审阅综合草稿', '打开 workflow 视图');
-    assert.equal(container.querySelector('.breadcrumb')?.textContent, '工作空间 / 更新与综合审阅');
+    assert.equal(container.querySelector('.breadcrumb')?.textContent, '日常工作 / 更新与综合审阅');
     const wfBreadcrumbBack = container.querySelector('button.breadcrumb-back') as HTMLButtonElement | null;
-    assert.ok(wfBreadcrumbBack, 'workflow 覆盖视图下“工作空间”应为可点击返回按钮');
+    assert.ok(wfBreadcrumbBack, 'workflow 覆盖视图下“日常工作”应为可点击返回按钮');
     await click(wfBreadcrumbBack);
     await waitFor(() => container.querySelector('.home-page h1')?.textContent === '今日工作', '点击面包屑返回工作台');
-    assert.equal(container.querySelector('.breadcrumb')?.textContent, '工作空间 / 今日工作');
+    assert.equal(container.querySelector('.breadcrumb')?.textContent, '日常工作 / 今日工作');
 
     // U1-01: 首页打开草稿 -> 返回按钮文案为“返回工作台” -> 点击返回回到首页
     await click(findButton(container, '查看草稿'));
@@ -423,7 +430,7 @@ test('U1-01 & U1-02: 侧栏图标去重、自动化打开草稿返回自动化�
     await waitFor(() => container.querySelector('.home-page h1')?.textContent === '今日工作', '侧栏回到首页');
     await click(findButton(container, '阅读资讯'));
     await waitFor(() => container.querySelector('h1')?.textContent === '每日资讯', '进入每日资讯');
-    assert.equal(container.querySelector('.breadcrumb')?.textContent, '工作空间 / 每日资讯');
+    assert.equal(container.querySelector('.breadcrumb')?.textContent, '日常工作 / 每日资讯');
     assert.ok(container.querySelector('button.breadcrumb-back'), '每日资讯页应提供可点击面包屑返回');
     await click(findButton(container, '返回工作台'));
     await waitFor(
@@ -441,12 +448,12 @@ test('U1-01 & U1-02: 侧栏图标去重、自动化打开草稿返回自动化�
       () => container.querySelector('h1')?.textContent?.includes('审核「自动化草稿夹具」') === true,
       '从自动化打开草稿审核',
     );
-    assert.equal(container.querySelector('.breadcrumb')?.textContent, '工作空间 / AI 知识整理预览');
+    assert.equal(container.querySelector('.breadcrumb')?.textContent, '日常工作 / AI 知识整理预览');
     await click(findButton(container, '返回自动化'));
     await waitFor(() => container.querySelector('h1')?.textContent === '自动化', '点击“返回自动化”应回到自动化页面');
     assert.ok(container.querySelector('#news-candidates'), '返回后保持在自动化收件箱上下文');
 
-    // 从自动化再开草稿后点击顶部面包屑“工作空间”也应回到自动化页面
+    // 从自动化再开草稿后点击顶部面包屑“日常工作”也应回到自动化页面
     await waitFor(() => !!maybeButton(container, '审核草稿'), '再次找到审核草稿');
     await click(findButton(container, '审核草稿'));
     await waitFor(() => !!container.querySelector('button.breadcrumb-back'), '草稿下面包屑返回按钮可用');
@@ -746,7 +753,7 @@ test('U1-01 返修：真实服务端带 outcomeDigest 草稿进入 RawOutcomeRev
       '带 outcomeDigest 草稿必须走入 RawOutcomeReview',
     );
     assert.ok(container.querySelector('.raw-outcome'), '必须渲染 RawOutcomeReview 页面结构');
-    assert.equal(container.querySelector('.breadcrumb')?.textContent, '工作空间 / AI 知识整理预览');
+    assert.equal(container.querySelector('.breadcrumb')?.textContent, '日常工作 / AI 知识整理预览');
     const backBtn = findButton(container.querySelector('.draft-page .heading-actions')!, '返回自动化');
     assert.equal(backBtn.textContent, '返回自动化');
     await click(backBtn);

@@ -12,9 +12,9 @@
   justify-content: space-between;
   margin-bottom: 10px;
   padding: 8px 12px;
-  border: 1px solid var(--p2-line);
-  border-radius: 10px;
-  background: var(--p2-paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-subcard);
+  background: var(--surface-subtle);
 }
 
 .p5-entry h2 {
@@ -24,7 +24,7 @@
 .p5-entry p,
 .p5-muted,
 .p5-run-heading p {
-  color: var(--p2-muted);
+  color: var(--muted-ink);
   font-size: 13px;
 }
 
@@ -53,25 +53,25 @@
   display: flex;
   gap: 7px;
   margin-bottom: 16px;
-  border-bottom: 1px solid var(--p2-line);
+  border-bottom: 1px solid var(--line);
 }
 
 .p2-workspace .p5-tabs > button {
   border: 0;
   border-bottom: 2px solid transparent;
-  border-radius: 7px 7px 0 0;
+  border-radius: var(--radius-control) var(--radius-control) 0 0;
   background: transparent;
 }
 
 .p2-workspace .p5-tabs > button[aria-pressed='true'] {
-  border-bottom-color: var(--p2-green);
-  background: var(--p2-green-soft);
-  color: var(--p2-green);
+  border-bottom-color: var(--accent);
+  background: var(--surface-hover);
+  color: var(--accent);
 }
 
 .p5-tabs > button span {
   margin-left: 4px;
-  color: var(--p2-muted);
+  color: var(--muted-ink);
   font-weight: 400;
 }
 
@@ -118,14 +118,14 @@
   gap: 8px;
   min-width: 0;
   padding: 11px;
-  border: 1px solid var(--p2-line);
-  border-radius: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
   cursor: pointer;
 }
 
 .p5-choice[data-selected='true'] {
-  border-color: #9cb49f;
-  background: var(--p2-green-soft);
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
 }
 
 .p5-choice > input {
@@ -136,7 +136,7 @@
 .p5-choice small {
   display: block;
   margin-top: 3px;
-  color: var(--p2-muted);
+  color: var(--muted-ink);
   font-size: 12px;
 }
 
@@ -153,7 +153,7 @@
 }
 
 .p5-details {
-  border-block: 1px solid var(--p2-line);
+  border-block: 1px solid var(--line);
   font-size: 13px;
 }
 
@@ -166,7 +166,7 @@
 .p5-details > summary span {
   display: inline-block;
   margin-left: 6px;
-  color: var(--p2-muted);
+  color: var(--muted-ink);
   font-weight: 400;
 }
 
@@ -202,7 +202,7 @@
   overflow: auto;
   margin-top: 5px;
   padding: 0 4px;
-  border-top: 1px solid var(--p2-line);
+  border-top: 1px solid var(--line);
 }
 
 .p5-confirm h3,
@@ -223,8 +223,8 @@
   gap: 4px;
   margin: 0;
   padding: 10px 12px;
-  border-radius: 7px;
-  background: #eff4e9;
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
   font-size: 13px;
 }
 
@@ -257,7 +257,7 @@
 
 .p5-empty {
   padding: 14px 0;
-  color: var(--p2-muted);
+  color: var(--muted-ink);
   font-size: 14px;
 }
 
@@ -289,7 +289,7 @@
   gap: 4px 9px;
   min-height: 34px;
   padding: 4px 0;
-  border-bottom: 1px solid var(--p2-line);
+  border-bottom: 1px solid var(--line);
   font-size: 13px;
 }
 
@@ -298,34 +298,34 @@
 }
 
 .p5-status-list button[aria-pressed='true'] {
-  border-color: #9cb49f;
-  background: var(--p2-green-soft);
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
 }
 
 .p5-status-list li > p {
   width: 100%;
-  color: #803d31;
+  color: var(--danger-ink);
 }
 
 .p5-item-status {
-  color: var(--p2-muted);
+  color: var(--muted-ink);
   font-size: 12px;
 }
 
 .p5-item-status[data-status='succeeded'],
 .p5-item-status[data-status='simulated'] {
-  color: var(--p2-green);
+  color: var(--accent);
 }
 
 .p5-item-status[data-status='failed'],
 .p5-item-status[data-status='blocked'] {
-  color: #803d31;
+  color: var(--danger-ink);
 }
 
 .p5-document {
   padding: 12px;
-  border: 1px solid var(--p2-line);
-  border-radius: 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
 }
 
 .p5-markdown {
@@ -351,9 +351,9 @@
 .p5-table-scroll {
   max-width: 100%;
   overflow-x: auto;
-  border: 1px solid var(--p2-line);
-  border-radius: 6px;
-  background: var(--p2-white);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
 }
 
 .p5-table table {
@@ -365,15 +365,15 @@
 
 .p5-table :is(th, td) {
   padding: 8px 10px;
-  border-bottom: 1px solid var(--p2-line);
+  border-bottom: 1px solid var(--line);
   text-align: start;
   vertical-align: top;
   overflow-wrap: anywhere;
 }
 
 .p5-table th {
-  background: var(--p2-green-soft);
-  color: var(--p2-green);
+  background: var(--surface-hover);
+  color: var(--accent);
 }
 
 .p5-table th:first-child {
@@ -386,7 +386,7 @@
 
 .p5-table-hint {
   display: none;
-  color: var(--p2-muted);
+  color: var(--muted-ink);
   font-size: 12px;
 }
 
@@ -409,7 +409,7 @@
 
 .p5-document-field textarea {
   min-height: 180px;
-  background: var(--p2-paper);
+  background: var(--surface-subtle);
 }
 
 .p5-handoff-receipts > h3 {
@@ -427,6 +427,11 @@
 
   .p5-dialog {
     padding: 12px;
+  }
+
+  .p5-dialog > header {
+    margin: -12px -12px 12px;
+    padding-inline: 12px;
   }
 
   .p5-choices {

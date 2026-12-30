@@ -162,7 +162,6 @@ const recentLabels: Record<RecentKind, string> = {
 export { defaultHomeFilters, type HomeFilterState } from './home/homeFilters';
 
 export function HomePage({
-  onQuickCapture,
   onOpenAutomation,
   onOpenSettings,
   onOpenReminders,
@@ -196,7 +195,6 @@ export function HomePage({
   onOpenWeeklyPlan,
   onOpenSpace,
 }: {
-  onQuickCapture?: () => void;
   onOpenAutomation?: () => void;
   onOpenSettings?: () => void;
   onOpenReminders?: () => void;
@@ -781,11 +779,6 @@ export function HomePage({
             {onAskWiki && (
               <button type="button" className="secondary-button" onClick={onAskWiki}>
                 向 Wiki资料库提问
-              </button>
-            )}
-            {onQuickCapture && (
-              <button type="button" className="secondary-button" onClick={onQuickCapture}>
-                快速记一条
               </button>
             )}
             <button

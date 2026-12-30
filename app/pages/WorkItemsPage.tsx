@@ -92,13 +92,12 @@ export function WorkItemsPage({
         ) : null}
       </div>
       {mode === 'list' && (
-        <div className="work-buttons" role="tablist" aria-label="工作事项视图">
+        <div className="work-buttons work-view-tabs" role="tablist" aria-label="工作事项视图">
           <button
             id="work-list-tab"
             role="tab"
             aria-selected={!insights}
             aria-controls="work-list-panel"
-            className={!insights ? 'primary-button' : 'secondary-button'}
             onClick={() => setInsights(false)}
           >
             事项列表
@@ -108,7 +107,6 @@ export function WorkItemsPage({
             role="tab"
             aria-selected={insights}
             aria-controls="work-insights-panel"
-            className={insights ? 'primary-button' : 'secondary-button'}
             onClick={() => {
               if (!insights) setInsightActivation((value) => value + 1);
               setInsights(true);

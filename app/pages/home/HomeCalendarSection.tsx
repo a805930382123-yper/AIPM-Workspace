@@ -38,31 +38,6 @@ const refreshTime = new Intl.DateTimeFormat('zh-CN', {
   hourCycle: 'h23',
 });
 
-function CalendarLandscape() {
-  return (
-    <svg className="home-focus-landscape" viewBox="0 0 540 240" fill="none" aria-hidden="true">
-      <circle cx="408" cy="76" r="40" fill="#f6bf7a" />
-      <path d="M10 240C133 172 180 204 269 151C373 89 437 166 540 100V240Z" fill="#c2e1d7" />
-      <path d="M74 240C150 208 211 224 321 172C406 133 474 198 540 154V240Z" fill="#94cabb" />
-      <path d="M148 240C223 209 294 223 363 194C442 163 486 204 540 181V240Z" fill="#5da995" />
-      <path d="M198 240C326 208 375 230 438 203C483 183 509 194 540 191" stroke="#d2ecda" strokeWidth="2" />
-      <path d="M125 240C222 222 315 203 380 218C438 232 470 231 534 214" stroke="#c2e6d5" strokeWidth="2" />
-      <g stroke="#426f68" strokeWidth="2" strokeLinejoin="round">
-        <path d="M304 198V162L339 136L373 162V198Z" fill="#f1f5df" />
-        <path d="M373 162L339 136H420L447 162Z" fill="#517f70" />
-        <path d="M373 198V162H447V198Z" fill="#c7ded0" />
-        <path d="M324 198V173H353V198" fill="#91b3a3" />
-        <path d="M387 172H430M387 178H430M387 184H430" />
-        <path d="M430 202V184H463V202H479V197L470 187H463V202Z" fill="#f6bf7a" />
-        <path d="M430 202H479" />
-        <circle cx="440" cy="204" r="4" fill="#426f68" />
-        <circle cx="468" cy="204" r="4" fill="#426f68" />
-        <path d="M247 85Q253 82 257 88Q260 82 266 83M292 61Q298 59 301 65Q305 60 310 61" />
-      </g>
-    </svg>
-  );
-}
-
 type Draft = {
   id: string;
   source: 'local' | 'weekly';
@@ -377,7 +352,6 @@ export function HomeCalendarSection({
   return (
     <div className="home-focus">
       <section className="home-focus-hero" aria-labelledby="home-focus-title">
-        <CalendarLandscape />
         <div className="home-focus-hero-content">
           <p className="home-focus-date">
             <time dateTime={todayKey}>{formatCalendarDate(todayKey)}</time>

@@ -19,7 +19,7 @@
 
 .p9b-copy > p,
 .p9b-copy-dialog .p9b-copy-notice {
-  color: var(--p2-muted);
+  color: var(--muted-ink);
   font-size: 13px;
   overflow-wrap: anywhere;
 }
@@ -29,13 +29,13 @@
 }
 
 .p9b-copy > .p9b-copy-success {
-  color: var(--p2-green);
+  color: var(--accent);
   font-weight: 600;
 }
 
 .p9b-copy > p[role='alert'],
 .p9b-copy-dialog > p[role='alert'] {
-  color: #803d31;
+  color: var(--danger-ink);
 }
 
 .p9b-copy-dialog {
@@ -53,9 +53,9 @@
   padding: 12px;
   overflow-x: hidden;
   overflow-y: auto;
-  border: 1px solid var(--p2-line);
-  border-radius: 8px;
-  background: var(--p2-paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
   line-height: 1.6;
 }
 
@@ -88,7 +88,7 @@
 .p9b-copy-preview blockquote {
   margin-inline: 0;
   padding-inline-start: 10px;
-  border-inline-start: 2px solid var(--p2-line);
+  border-inline-start: 2px solid var(--line);
 }
 
 .p9b-copy-preview :is(ul, ol) {
@@ -121,7 +121,7 @@
     inset-inline-start: 0;
     display: block;
     margin-block-end: 4px;
-    color: var(--p2-muted);
+    color: var(--muted-ink);
     font-size: 12px;
     content: '左右滑动查看表格';
   }
@@ -129,11 +129,11 @@
 
 .p9b-copy-preview :is(th, td) {
   padding: 6px 8px;
-  border: 1px solid var(--p2-line);
+  border: 1px solid var(--line);
   text-align: start;
   vertical-align: top;
 }
 
 .p9b-copy-preview th {
-  background: var(--p2-green-soft);
+  background: var(--surface-hover);
 }

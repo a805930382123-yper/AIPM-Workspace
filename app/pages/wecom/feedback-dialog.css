@@ -1,19 +1,14 @@
 .feedback-dialog {
-  --feedback-ink: #214640;
-  --feedback-muted: #576b64;
-  --feedback-accent: #176654;
-  --feedback-edge: #dce6df;
-  --feedback-tint: #edf6f0;
   box-sizing: border-box;
   width: min(620px, calc(100% - 24px));
   max-height: min(86vh, 760px);
   max-height: min(86dvh, 760px);
   padding: 0;
-  border: 1px solid var(--feedback-edge);
-  border-radius: 16px;
-  background: #fff;
-  color: var(--feedback-ink);
-  box-shadow: 0 18px 60px #173f3933;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-dialog);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-elevated);
   overflow: hidden;
   overflow-wrap: anywhere;
 }
@@ -24,7 +19,7 @@
 }
 
 .feedback-dialog::backdrop {
-  background: #19342e68;
+  background: var(--backdrop);
 }
 
 .feedback-heading {
@@ -33,8 +28,8 @@
   align-items: flex-start;
   gap: 12px;
   padding: 14px clamp(14px, 3vw, 22px);
-  border-bottom: 1px solid var(--feedback-edge);
-  background: var(--feedback-tint);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-subtle);
 }
 
 .feedback-dialog h2 {
@@ -46,17 +41,13 @@
 .feedback-heading p,
 .feedback-hint,
 .feedback-footer p {
-  color: var(--feedback-muted);
+  color: var(--muted-ink);
   font-size: 13px;
   line-height: 1.5;
 }
 
 .feedback-dialog .feedback-heading p {
   margin: 5px 0 0;
-}
-
-.feedback-heading button {
-  flex: none;
 }
 
 .feedback-body {
@@ -93,55 +84,39 @@
   min-width: 0;
   min-height: 92px;
   resize: vertical;
-  border: 1px solid var(--feedback-edge);
-  border-radius: 8px;
-  background: #fff;
-  color: var(--feedback-ink);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--ink);
   font: inherit;
   font-size: 15px;
   line-height: 1.6;
   padding: 9px 11px;
 }
 
-.feedback-dialog :is(button, textarea):focus-visible {
-  outline: 2px solid var(--feedback-accent);
-  outline-offset: 2px;
-}
-
-.feedback-dialog .primary-button {
-  background: var(--feedback-accent);
-  border-color: var(--feedback-accent);
-  color: #fff;
-}
-
-.feedback-dialog button.primary-button:not(:disabled):hover {
-  background: #105544;
-  border-color: #105544;
-}
-
 .feedback-dialog .feedback-plan-quick button:not(:disabled):hover {
-  background: #f2f5f3;
+  background: var(--surface-hover);
 }
 
 .feedback-dialog .feedback-plan-quick button[aria-pressed='true']:not(:disabled):hover {
-  background: #d7ecdf;
+  background: var(--surface-hover);
 }
 
 .feedback-dialog .feedback-length {
   margin: 0;
-  color: var(--feedback-muted);
+  color: var(--muted-ink);
   font-size: 13px;
 }
 
 .feedback-dialog .feedback-length.is-over {
-  color: #9a352b;
+  color: var(--danger-ink);
 }
 
 .feedback-dialog .feedback-link {
   padding: 6px 0;
   border: 0;
   background: transparent;
-  color: var(--feedback-accent);
+  color: var(--accent);
   font-size: 13px;
   font-weight: 600;
   text-decoration: underline;
@@ -152,31 +127,14 @@
   opacity: 0.55;
 }
 
-.feedback-views {
+.feedback-dialog .feedback-views {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 3px;
-  padding: 3px;
-  border: 1px solid var(--feedback-edge);
-  border-radius: 9px;
-  background: #f3f7f4;
 }
 
-.feedback-views button {
+.feedback-views > button {
   min-height: 36px;
-  padding: 4px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--feedback-muted);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.feedback-views [aria-pressed='true'] {
-  border-color: var(--feedback-edge);
-  background: #fff;
-  color: var(--feedback-accent);
+  padding-inline: 4px;
 }
 
 .feedback-assessment {
@@ -185,7 +143,7 @@
 }
 
 .feedback-assessment strong {
-  color: var(--feedback-accent);
+  color: var(--accent);
 }
 
 .feedback-dialog .feedback-assessment p {
@@ -201,12 +159,12 @@
 
 .feedback-copy-status {
   font-size: 13px;
-  color: var(--feedback-ink);
+  color: var(--ink);
 }
 
 .feedback-footer {
   margin-top: 3px;
-  border-top: 1px solid var(--feedback-edge);
+  border-top: 1px solid var(--line);
   padding-top: 6px;
 }
 

@@ -459,18 +459,18 @@ try {
   assert.equal(iconAudit.allUniqueCount, 8);
   evidence.desktopChecks.push({ item: 'U1-02', iconAudit });
 
-  // U1-01 (part 1): 首页打开 workflowId -> 顶部面包屑显示 "工作空间 / 更新与综合审阅" -> 点击 "工作空间" 退回工作台
-  assert.equal((await page.locator('.breadcrumb').innerText()).replace(/\s+/g, ' ').trim(), '工作空间 / 首页');
+  // U1-01 (part 1): 首页打开 workflowId -> 顶部面包屑显示 "日常工作 / 更新与综合审阅" -> 点击 "日常工作" 退回工作台
+  assert.equal((await page.locator('.breadcrumb').innerText()).replace(/\s+/g, ' ').trim(), '日常工作 / 今日工作');
   assert.equal(await page.locator('button.breadcrumb-back').count(), 0);
   await page.locator('#home-actions .home-action-row').filter({ hasText: 'UIFIX01 综合测试工作流' }).getByRole('button', { name: '查看工作流', exact: true }).click();
   await page.getByRole('heading', { name: '审阅综合草稿', exact: true }).waitFor();
   const wfBreadcrumb = (await page.locator('.breadcrumb').innerText()).replace(/\s+/g, ' ').trim();
-  assert.equal(wfBreadcrumb, '工作空间 / 更新与综合审阅');
+  assert.equal(wfBreadcrumb, '日常工作 / 更新与综合审阅');
   const wfBackBtn = page.locator('button.breadcrumb-back');
-  assert.equal((await wfBackBtn.innerText()).trim(), '工作空间');
+  assert.equal((await wfBackBtn.innerText()).trim(), '日常工作');
   await wfBackBtn.click();
-  await page.getByRole('heading', { name: '工作台', exact: true }).waitFor();
-  assert.equal((await page.locator('.breadcrumb').innerText()).replace(/\s+/g, ' ').trim(), '工作空间 / 首页');
+  await page.getByRole('heading', { name: '今日工作', exact: true }).waitFor();
+  assert.equal((await page.locator('.breadcrumb').innerText()).replace(/\s+/g, ' ').trim(), '日常工作 / 今日工作');
   evidence.desktopChecks.push({ item: 'U1-01-workflow', wfBreadcrumb });
 
   // U1-01 (part 2): Automation 收件箱打开草稿 -> 检查真实后端返回视图中的返回按钮文案与返回路径
@@ -485,14 +485,14 @@ try {
   });
   const autoDraftHeading = (await page.locator('.draft-page h1').innerText()).trim();
   const autoDraftBreadcrumb = (await page.locator('.breadcrumb').innerText()).replace(/\s+/g, ' ').trim();
-  assert.equal(autoDraftBreadcrumb, '工作空间 / AI 知识整理预览');
+  assert.equal(autoDraftBreadcrumb, '日常工作 / AI 知识整理预览');
   const autoDraftBackBtn = page.locator('.draft-page .heading-actions button.secondary-button').first();
   const actualAutoBackLabel = (await autoDraftBackBtn.innerText()).trim();
   const autoDraftHasExpectedLabel = await page.getByRole('button', { name: '返回自动化', exact: true }).count() > 0;
   await autoDraftBackBtn.click();
   await page.getByRole('heading', { name: '自动化', exact: true }).waitFor();
   await page.locator('#news-candidates').waitFor();
-  // Re-open draft from Automation and verify breadcrumb "工作空间" back also keeps Automation context
+  // Re-open draft from Automation and verify breadcrumb "日常工作" back also keeps Automation context
   await page.locator('#news-candidates').getByRole('button', { name: '审核草稿', exact: true }).click();
   await waitFor('draft heading settled again', async () => {
     const h = await page.locator('.draft-page h1').textContent().catch(() => null);
@@ -517,7 +517,7 @@ try {
   await navClick('首页');
   await page.getByRole('button', { name: '阅读资讯', exact: true }).click();
   await page.getByRole('heading', { name: '每日资讯', exact: true }).waitFor();
-  assert.equal((await page.locator('.breadcrumb').innerText()).replace(/\s+/g, ' ').trim(), '工作空间 / 每日资讯');
+  assert.equal((await page.locator('.breadcrumb').innerText()).replace(/\s+/g, ' ').trim(), '日常工作 / 每日资讯');
   const newsBackBtn = page.getByRole('button', { name: '返回工作台', exact: true });
   await newsBackBtn.waitFor();
   const jumpNav = page.locator('nav.news-jump[aria-label="栏目定位"]');
@@ -573,7 +573,7 @@ try {
   });
 
   await newsBackBtn.click();
-  await page.getByRole('heading', { name: '工作台', exact: true }).waitFor();
+  await page.getByRole('heading', { name: '今日工作', exact: true }).waitFor();
   evidence.desktopChecks.push({ item: 'U1-04', jumpHrefs, inFlightLabels: ['正在检查更新…', '正在补抓失败来源…'], backToHome: true });
 
   // U1-03 (part 1): Raw 多来源综合居中模态框、Escape 关闭与焦点还原 + Raw 删除弹窗 Escape 关闭与焦点还原
@@ -718,7 +718,7 @@ try {
 
   // Home mobile
   await navClick('首页');
-  await page.getByRole('heading', { name: '工作台', exact: true }).waitFor();
+  await page.getByRole('heading', { name: '今日工作', exact: true }).waitFor();
   evidence.mobileChecks.push(await measureOverflow('home'));
 
   // News mobile

@@ -4,7 +4,7 @@
   min-width: 0;
   padding-top: 10px;
   scroll-margin-top: 12px;
-  border-top: 1px solid var(--p2-line);
+  border-top: 1px solid var(--line);
 }
 
 .p5-document:has(> .p9-demo-trial) > .p5-markdown {
@@ -19,9 +19,9 @@
   display: block;
   width: 100%;
   height: clamp(27rem, calc(100dvh - 13rem), 44rem);
-  border: 1px solid var(--p2-line);
-  border-radius: 8px;
-  background: var(--p2-white);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
 }
 
 .p9-demo-files {
@@ -32,13 +32,13 @@
 
 .p9-demo-files > div {
   padding: 8px;
-  border: 1px solid var(--p2-line);
-  border-radius: 8px;
-  background: var(--p2-paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
 }
 
 .p9-demo-files p {
   margin-top: 4px;
-  color: var(--p2-muted);
+  color: var(--muted-ink);
   font-size: 13px;
 }

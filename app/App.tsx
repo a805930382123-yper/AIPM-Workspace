@@ -582,8 +582,15 @@ function Workspace() {
       />
       <aside className="sidebar">
         <Brand />
-        <div className="nav-caption">工作空间</div>
-        <nav aria-label="主导航">
+        <div className="nav-caption">日常工作</div>
+        <nav
+          aria-label="主导航"
+          onFocus={({ currentTarget, target }) => {
+            if (currentTarget.scrollWidth > currentTarget.clientWidth && target.matches(':focus-visible')) {
+              target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            }
+          }}
+        >
           <button className={`nav-item ${page === 'home' ? 'active' : ''}`} onClick={() => nav('home')}>
             {page === 'home' && <SlidingIndicator layoutId="workspace-sidebar-pill" className="nav-item-pill" />}
             <Icon name="home" />
@@ -677,10 +684,10 @@ function Workspace() {
           <div className="breadcrumb">
             {canBreadcrumbBack ? (
               <button type="button" className="text-button breadcrumb-back" onClick={handleBreadcrumbBack}>
-                {page === 'workspace' ? '今日工作' : '工作空间'}
+                日常工作
               </button>
             ) : (
-              '工作空间'
+              '日常工作'
             )}{' '}
             <span>/</span> <BlurSwap swapKey={currentBreadcrumb}>{currentBreadcrumb}</BlurSwap>
           </div>
@@ -757,7 +764,6 @@ function Workspace() {
                     onOpenBlueprint={openBlueprint}
                     onOpenMeeting={openMeeting}
                     onOpenReviewReference={openReviewReference}
-                    onQuickCapture={() => setQuickCaptureOpen(true)}
                     onOpenAutomation={() => nav('automation')}
                     onOpenSettings={() => nav('settings')}
                     onOpenReminders={openReminders}
